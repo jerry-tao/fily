@@ -1,0 +1,277 @@
+package db
+
+import (
+	"path/filepath"
+
+	sq "github.com/Masterminds/squirrel"
+	"github.com/jerry-tao/fily/pkg/log"
+)
+
+// CreateBucket will set ID when return
+func (s *sqliteDB) CreateBucket(bucket *Bucket) error {
+	// TODO so we keep columns in model or here?
+	sql, args, err := sq.
+		Insert("buckets").Columns(bucket.Columns()...).
+		Values(bucket.Values()...).ToSql()
+	if err != nil {
+		return err
+	}
+	result, err := s.db.Exec(sql, args...)
+	if err != nil {
+		return wrapError(err)
+	}
+	id, err := result.LastInsertId()
+	bucket.ID = int(id)
+
+	return err
+}
+
+func (s *sqliteDB) GetBucket(id int) (*Bucket, error) {
+	sql, args, err := sq.Select("buckets.*,COALESCE(SUM(files.size), 0) AS size").
+		From("buckets").
+		LeftJoin("files ON files.bucket_id = buckets.id").
+		Where(sq.Eq{"buckets.id": id}).ToSql()
+	if err != nil {
+		return nil, err
+	}
+	bucket := new(Bucket)
+	err = s.db.Get(bucket, sql, args...)
+
+	return bucket, err
+}
+
+func (s *sqliteDB) GetBucketByName(name string) (*Bucket, error) {
+	sql, args, err := sq.Select("buckets.*,COALESCE(SUM(files.size), 0) AS size").
+		From("buckets").
+		LeftJoin("files ON files.bucket_id = buckets.id").
+		Where(sq.Eq{"buckets.name": name}).ToSql()
+	if err != nil {
+		return nil, err
+	}
+
+	bucket := new(Bucket)
+	err = s.db.Get(bucket, sql, args...)
+
+	return bucket, err
+}
+
+func (s *sqliteDB) ListBucket() ([]*Bucket, error) {
+	sql, args, err := sq.Select("buckets.*,COALESCE(SUM(files.size), 0) AS size").
+		From("buckets").
+		LeftJoin("files ON files.bucket_id = buckets.id").
+		GroupBy("buckets.id").ToSql()
+	if err != nil {
+		return nil, err
+	}
+	// we create am empty slice to avoid return null to api
+	buckets := make([]*Bucket, 0)
+	err = s.db.Select(&buckets, sql, args...)
+
+	return buckets, err
+}
+
+// TODO not allow to update location
+func (s *sqliteDB) UpdateBucket(bucket *Bucket) error {
+	sql, args, err := sq.Update("buckets").
+		SetMap(bucket.Map()).
+		Where(sq.Eq{"id": bucket.ID}).ToSql()
+	if err != nil {
+		return err
+	}
+	_, err = s.db.Exec(sql, args...)
+
+	return err
+}
+
+func (s *sqliteDB) DeleteBucket(id int) error {
+	// TODO should delete files in the same time and other join table
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	var rollbackErr error
+	deleteFilesSQL, args, err := sq.Delete("files").Where(sq.Eq{"bucket_id": id}).ToSql()
+	if err != nil {
+		rollbackErr = tx.Rollback()
+		log.Error("rollbackErr", rollbackErr)
+
+		return err
+	}
+	_, err = tx.Exec(deleteFilesSQL, args...)
+	if err != nil {
+		rollbackErr = tx.Rollback()
+		log.Error("rollbackErr", rollbackErr)
+
+		return err
+	}
+	sql, args, err := sq.Delete("buckets").Where(sq.Eq{"id": id}).ToSql()
+	if err != nil {
+		rollbackErr = tx.Rollback()
+		log.Error("rollbackErr", rollbackErr)
+
+		return err
+	}
+	_, err = tx.Exec(sql, args...)
+	if err != nil {
+		rollbackErr = tx.Rollback()
+		log.Error("rollbackErr", rollbackErr)
+
+		return err
+	}
+
+	return tx.Commit()
+}
+
+func (s *sqliteDB) CreateFile(file *File) error {
+	sql, args, err := sq.Insert("files").
+		Columns(file.Columns()...).
+		Values(file.Values()...).ToSql()
+	if err != nil {
+		return err
+	}
+	result, err := s.db.Exec(sql, args...)
+	if err != nil {
+		return err
+	}
+	id, err := result.LastInsertId()
+	file.ID = int(id)
+
+	return err
+}
+
+func (s *sqliteDB) GetFile(bucketID int, path string) (*File, error) {
+	// todo why not just use id
+	sql, args, err := sq.Select("*").
+		From("files").
+		Where(sq.Eq{"bucket_id": bucketID, "path": path}).ToSql()
+	if err != nil {
+		return nil, err
+	}
+	file := new(File)
+	err = s.db.Get(file, sql, args...)
+	if err != nil {
+		return nil, err
+	}
+
+	return file, nil
+}
+
+func (s *sqliteDB) GetFileByID(id int) (*File, error) {
+	// todo why not just use id
+	sql, args, err := sq.Select("*").
+		From("files").
+		Where(sq.Eq{"id": id}).ToSql()
+	if err != nil {
+		return nil, err
+	}
+	file := new(File)
+	err = s.db.Get(file, sql, args...)
+	if err != nil {
+		return nil, err
+	}
+
+	return file, nil
+}
+
+func (s *sqliteDB) UpdateFile(file *File) error {
+	sql, args, err := sq.Update("files").
+		SetMap(file.Map()).
+		Where(sq.Eq{"id": file.ID}).ToSql()
+	if err != nil {
+		return err
+	}
+	_, err = s.db.Exec(sql, args...)
+
+	return err
+}
+
+// todo dir size not correct
+// 主要是不知道系统分隔符是什么
+// TODO 这里的dir逻辑有问题
+// compare dir and prefix:
+// if dir is not empty, then prefix is not used.
+// dir only return files in the dir, prefix return files in the dir and sub dir.
+func (s *sqliteDB) ListFile(bucketID int, dir, prefix string, offset, limit uint64) ([]*File, int64, error) {
+	countBuilder := sq.Select("COUNT(1)").From("files").Where(sq.Eq{"bucket_id": bucketID})
+	queryBuilder := sq.Select(`
+        files.*, 
+        CASE 
+            WHEN files.is_dir THEN COALESCE(SUM(f2.size), 0) 
+            ELSE files.size 
+        END AS size`).
+		From("files").
+		LeftJoin("files f2 ON files.bucket_id = f2.bucket_id AND f2.path LIKE files.path || '" + string(filepath.Separator) + "%'").
+		Where(sq.Eq{"files.bucket_id": bucketID}).
+		GroupBy("files.id")
+
+	// 添加目录过滤条件,
+	if dir != "" {
+		queryBuilder = queryBuilder.Where(sq.Eq{"files.directory": dir})
+		countBuilder = countBuilder.Where(sq.Eq{"directory": dir})
+	} else if prefix != "" {
+		queryBuilder = queryBuilder.Where(sq.Like{"files.path": prefix + "%"})
+		countBuilder = countBuilder.Where(sq.Like{"path": prefix + "%"})
+	}
+
+	// 添加分页条件
+	if limit != 0 {
+		queryBuilder = queryBuilder.Limit(limit)
+	}
+
+	if offset != 0 {
+		queryBuilder = queryBuilder.Offset(offset)
+	}
+
+	// 生成 SQL 语句和参数
+	querySQL, queryArgs, err := queryBuilder.ToSql()
+	if err != nil {
+		return nil, 0, err
+	}
+	countSQL, countArgs, err := countBuilder.ToSql()
+	if err != nil {
+		return nil, 0, err
+	}
+
+	// 执行查询
+	files := make([]*File, 0)
+	err = s.db.Select(&files, querySQL, queryArgs...)
+	if err != nil {
+		return nil, 0, err
+	}
+
+	// 获取总记录数
+	var count int64
+	err = s.db.Get(&count, countSQL, countArgs...)
+	if err != nil {
+		return nil, 0, err
+	}
+
+	return files, count, nil
+}
+
+func (s *sqliteDB) DeleteFile(id int) error {
+	sql, args, err := sq.Delete("files").Where(sq.Eq{"id": id}).ToSql()
+	if err != nil {
+		return err
+	}
+	_, err = s.db.Exec(sql, args...)
+
+	return err
+}
+
+func (s *sqliteDB) SearchFile(key, ext string) ([]*File, error) {
+	query := sq.Select("*").
+		From("files").
+		Where(sq.Like{"path": key + "%"})
+	if ext != "" {
+		query = query.Where(sq.Eq{"ext": ext})
+	}
+	sql, args, err := query.ToSql()
+	if err != nil {
+		return nil, err
+	}
+	files := make([]*File, 0)
+	err = s.db.Select(&files, sql, args...)
+
+	return files, err
+}
