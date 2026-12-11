@@ -19,6 +19,7 @@ import (
 	"github.com/jerry-tao/fily/pkg/fs"
 	"github.com/jerry-tao/fily/pkg/http"
 	"github.com/jerry-tao/fily/pkg/log"
+	"github.com/jerry-tao/fily/pkg/media"
 	"github.com/jerry-tao/fily/pkg/people"
 	"github.com/jerry-tao/fily/pkg/photos"
 	"github.com/jerry-tao/fily/pkg/pprof"
@@ -107,6 +108,7 @@ type Service struct {
 	server                             *http2.Server
 	activeEncryptedSyncs               atomic.Int64
 	hashAllFiles                       atomic.Bool
+	media                              *media.Service
 	people                             *people.Service
 	photos                             *photos.Service
 	root                               string
@@ -177,10 +179,15 @@ func (s *Service) Start(addr string, staticFS iofs.FS) error {
 		pprof.Start(paddr, s.auth.Protect)
 	}
 
+	s.media, err = media.New(s.root, s.db, func(id int) error { return s.queueBucketTask(id, true) })
+	if err != nil {
+		return err
+	}
 	s.photos = photos.NewService(s.db)
 	s.fs = fs.NewFSWithHashPolicy(s.db, s.hashAllFiles.Load)
 	if err := s.reloadBuckets(); err != nil {
 		s.stopBucketJobs()
+		s.media.Close()
 		return err
 	}
 	eventbus.Register("bucket.bound", func(args ...interface{}) {
@@ -199,6 +206,7 @@ func (s *Service) Start(addr string, staticFS iofs.FS) error {
 
 	if err := s.startHTTPServer(addr, staticFS); err != nil {
 		s.stopBucketJobs()
+		s.media.Close()
 		return err
 	}
 	return nil
@@ -233,6 +241,7 @@ func (s *Service) startHTTPServer(addr string, staticFS iofs.FS) error {
 		return tasks
 	})
 	httpService.Register("/api/auth/", s.auth.Routes())
+	httpService.Register("/api/media/", s.auth.Protect(http.NewMediaAPI(s.media)))
 	httpService.Register("/api/photos/people/", s.auth.Protect(http.NewPeopleAPI(s.people)))
 	httpService.Register("/api/photos/", s.auth.Protect(http.NewPhotosAPI(photoService)))
 	httpService.Register("/api/", s.auth.Protect(api))
@@ -294,6 +303,9 @@ func (s *Service) Stop() error {
 		s.people.Stop()
 	}
 	s.stopBucketJobs()
+	if s.media != nil {
+		s.media.Close()
+	}
 	err := s.db.Close()
 	if err != nil {
 		log.Error("close db fail:", err)

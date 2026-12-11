@@ -5,6 +5,7 @@ import {
   ChevronRight,
   Database,
   FolderOpen,
+  Film,
   HardDrive,
   Layers3,
   Images,
@@ -27,6 +28,7 @@ const navigation = [
   { href: "/buckets", name: "存储桶", icon: Database },
   { href: "/files", name: "文件浏览", icon: FolderOpen },
   { href: "/photos", name: "照片", icon: Images },
+  { href: "/media", name: "媒体", icon: Film },
   { href: "/settings", name: "设置", icon: Settings },
 ];
 

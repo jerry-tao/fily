@@ -1,0 +1,143 @@
+package http
+
+import (
+	"bytes"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"mime"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+
+	"github.com/jerry-tao/fily/pkg/media"
+)
+
+func NewMediaAPI(s *media.Service) http.Handler {
+	m := http.NewServeMux()
+	m.HandleFunc("GET /sources", func(w http.ResponseWriter, r *http.Request) {
+		rows, err := s.Sources()
+		mediaResult(w, rows, err)
+	})
+	m.HandleFunc("POST /sources", func(w http.ResponseWriter, r *http.Request) {
+		var src media.Source
+		typ, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
+		if typ != "application/json" || json.NewDecoder(http.MaxBytesReader(w, r.Body, 16384)).Decode(&src) != nil {
+			ErrorResponse(ErrInvalidParam, w)
+			return
+		}
+		id, err := s.Add(src)
+		if err != nil {
+			code := 400
+			if errors.Is(err, media.ErrOverlap) {
+				code = 409
+			}
+			jsonResponse(code, Error{Code: code, Err: err.Error()}, w)
+			return
+		}
+		jsonResponse(201, map[string]int{"id": id}, w)
+	})
+	m.HandleFunc("DELETE /sources/{id}", func(w http.ResponseWriter, r *http.Request) {
+		id, _ := strconv.Atoi(r.PathValue("id"))
+		mediaResult(w, nil, s.Remove(id))
+	})
+	m.HandleFunc("POST /sources/{id}/refresh", func(w http.ResponseWriter, r *http.Request) {
+		id, _ := strconv.Atoi(r.PathValue("id"))
+		mediaResult(w, nil, s.Refresh(id))
+	})
+	m.HandleFunc("POST /sources/{id}/rebind", func(w http.ResponseWriter, r *http.Request) {
+		id, _ := strconv.Atoi(r.PathValue("id"))
+		if err := s.Rebind(id); err != nil {
+			jsonResponse(409, Error{Code: 409, Err: err.Error()}, w)
+			return
+		}
+		JSONResponse(nil, w)
+	})
+	m.HandleFunc("GET /sources/{id}/issues", func(w http.ResponseWriter, r *http.Request) {
+		id, _ := strconv.Atoi(r.PathValue("id"))
+		rows, err := s.Issues(id)
+		mediaResult(w, rows, err)
+	})
+	m.HandleFunc("GET /catalog", func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		offset, _ := strconv.Atoi(q.Get("offset"))
+		kind := q.Get("kind")
+		if offset < 0 || (kind != "movie" && kind != "show") {
+			ErrorResponse(ErrInvalidParam, w)
+			return
+		}
+		rows, err := s.Catalog(kind, q.Get("q"), offset)
+		more := len(rows) > 60
+		if more {
+			rows = rows[:60]
+		}
+		mediaResult(w, map[string]any{"items": rows, "more": more}, err)
+	})
+	m.HandleFunc("GET /items/{id}", func(w http.ResponseWriter, r *http.Request) {
+		v, err := s.Detail(r.PathValue("id"))
+		mediaResult(w, v, err)
+	})
+	m.HandleFunc("GET /items/{id}/{role}", func(w http.ResponseWriter, r *http.Request) {
+		role := r.PathValue("role")
+		f, err := s.Open(r.PathValue("id"), role)
+		if err != nil {
+			mediaResult(w, nil, err)
+			return
+		}
+		defer f.Close()
+		st, err := f.Stat()
+		if err != nil {
+			mediaResult(w, nil, err)
+			return
+		}
+		ext := strings.ToLower(filepath.Ext(st.Name()))
+		types := map[string]string{".mkv": "video/x-matroska", ".m4v": "video/mp4", ".ts": "video/mp2t", ".m2ts": "video/mp2t", ".mov": "video/quicktime", ".avi": "video/x-msvideo", ".tbn": "image/jpeg"}
+		typ := types[ext]
+		if typ == "" {
+			typ = mime.TypeByExtension(ext)
+		}
+		if typ != "" {
+			w.Header().Set("Content-Type", typ)
+		}
+		disposition := "inline"
+		if role == "download" {
+			disposition = "attachment"
+		}
+		w.Header().Set("Content-Disposition", mime.FormatMediaType(disposition, map[string]string{"filename": st.Name()}))
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Content-Security-Policy", "sandbox; default-src 'none'")
+		if role == "poster" {
+			data, err := s.Poster(r.Context(), r.PathValue("id"), f, st)
+			if err != nil {
+				mediaResult(w, nil, err)
+				return
+			}
+			if len(data) > 0 {
+				w.Header().Set("Content-Type", "image/jpeg")
+				w.Header().Set("Content-Disposition", "inline")
+				http.ServeContent(w, r, "poster.jpg", st.ModTime(), bytes.NewReader(data))
+				return
+			}
+		}
+		http.ServeContent(w, r, st.Name(), st.ModTime(), f)
+	})
+	return m
+}
+func mediaResult(w http.ResponseWriter, value any, err error) {
+	if err == nil {
+		JSONResponse(value, w)
+		return
+	}
+	code := 500
+	switch {
+	case errors.Is(err, sql.ErrNoRows), errors.Is(err, os.ErrNotExist):
+		code = 404
+	case errors.Is(err, os.ErrPermission):
+		code = 403
+	case errors.Is(err, media.ErrOffline):
+		code = 503
+	}
+	jsonResponse(code, Error{Code: code, Err: err.Error()}, w)
+}

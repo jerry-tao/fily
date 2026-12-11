@@ -1,0 +1,90 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import type Artplayer from "artplayer";
+
+async function playbackProblem(src: string, code: number | undefined, signal: AbortSignal) {
+  const response = await fetch(src, { method: "HEAD", cache: "no-store", signal });
+  switch (response.status) {
+    case 401:
+      return "登录已过期，请重新登录。";
+    case 404:
+      return "文件已不存在，请刷新媒体库。";
+    case 503:
+      return "来源离线，请检查挂载后重试。";
+  }
+  if (!response.ok) return "读取文件失败，请重试。";
+  return code === MediaError.MEDIA_ERR_NETWORK
+    ? "网络连接中断，请重试。"
+    : "当前浏览器无法播放此文件，可下载原文件。";
+}
+
+export function MediaPlayer({ src, title }: { src: string; title: string }) {
+  const container = useRef<HTMLDivElement>(null);
+  const [problem, setProblem] = useState("");
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    const target = container.current;
+    if (!target) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    let player: Artplayer | undefined;
+
+    async function reportError(code?: number) {
+      const message = await playbackProblem(src, code, signal).catch(() => "网络连接中断，请重试。");
+      if (!signal.aborted) setProblem(message);
+    }
+
+    import("artplayer").then(({ default: Artplayer }) => {
+      if (signal.aborted) return;
+      // Fily diagnoses source failures and lets the viewer decide when to retry.
+      Artplayer.RECONNECT_TIME_MAX = 0;
+      const art = new Artplayer({
+        container: target,
+        url: src,
+        lang: "zh-cn",
+        theme: "#a3d59c",
+        cssVar: { "--art-border-radius": "12px" },
+        autoplay: true,
+        playsInline: true,
+        hotkey: true,
+        setting: true,
+        playbackRate: true,
+        pip: Boolean(document.pictureInPictureEnabled || "webkitSetPresentationMode" in HTMLVideoElement.prototype),
+        fullscreen: Boolean(document.fullscreenEnabled),
+        fullscreenWeb: !document.fullscreenEnabled,
+      });
+      player = art;
+      art.video.setAttribute("aria-label", title);
+      art.once("video:error", () => void reportError(art.video.error?.code));
+    }).catch(() => {
+      if (!signal.aborted) setProblem("播放器加载失败，请重试。");
+    });
+
+    return () => {
+      controller.abort();
+      player?.destroy();
+    };
+  }, [src, title, attempt]);
+
+  return (
+    <>
+      <div ref={container} className="media-player" role="region" aria-label={title + " 播放器"} />
+      {problem && (
+        <p className="error-box" role="alert">
+          {problem}{" "}
+          <button
+            className="btn"
+            onClick={() => {
+              setProblem("");
+              setAttempt((value) => value + 1);
+            }}
+          >
+            重试
+          </button>
+        </p>
+      )}
+    </>
+  );
+}

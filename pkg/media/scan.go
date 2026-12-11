@@ -1,0 +1,507 @@
+package media
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"hash"
+	"io/fs"
+	"os"
+	"path"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/jerry-tao/fily/pkg/db"
+	filfs "github.com/jerry-tao/fily/pkg/fs"
+)
+
+type collection struct {
+	readErr error
+	root    string
+	source  Source
+	dirs    map[string]map[string]string
+	videos  map[string][]string
+	items   map[string]*Item
+	issues  map[Issue]bool
+}
+
+func ignoredDir(name string) bool {
+	switch strings.ToLower(name) {
+	case "extras", "trailers", "featurettes", "behind the scenes", "deleted scenes", "extrafanart", "samples":
+		return true
+	}
+	return strings.HasPrefix(name, ".") || strings.HasSuffix(strings.ToLower(name), ".trickplay")
+}
+func videoFile(name string) bool {
+	switch strings.ToLower(path.Ext(name)) {
+	case ".mkv", ".mp4", ".mov", ".webm", ".m4v", ".avi", ".ts", ".m2ts", ".wmv", ".mpg", ".mpeg":
+	default:
+		return false
+	}
+	stem := strings.ToLower(strings.TrimSuffix(name, path.Ext(name)))
+	for _, suffix := range []string{"-trailer", "-sample", "-featurette", "-behindthescenes", "-deleted"} {
+		if strings.HasSuffix(stem, suffix) {
+			return false
+		}
+	}
+	return true
+}
+func (c *collection) record(rel string) {
+	dir, name := path.Split(rel)
+	dir = path.Clean(dir)
+	for _, d := range strings.Split(dir, "/") {
+		if d != "." && ignoredDir(d) {
+			return
+		}
+	}
+	if strings.HasPrefix(name, ".") {
+		return
+	}
+	ext := strings.ToLower(path.Ext(name))
+	if videoFile(name) {
+		c.videos[dir] = append(c.videos[dir], rel)
+	} else if ext != ".nfo" && !imageExt(ext) {
+		return
+	}
+	if c.dirs[dir] == nil {
+		c.dirs[dir] = map[string]string{}
+	}
+	c.dirs[dir][strings.ToLower(name)] = rel
+}
+func (c *collection) issue(rel, reason string) { c.issues[Issue{rel, reason}] = true }
+func (c *collection) node(kind, key, rel string) *Item {
+	hash := sha256.Sum256([]byte(fmt.Sprintf("%d/%s/%s", c.source.ID, kind, key)))
+	id := hex.EncodeToString(hash[:16])
+	if v := c.items[id]; v != nil {
+		return v
+	}
+	v := &Item{ID: id, SourceID: c.source.ID, Kind: kind, Path: rel, Season: -1, Episode: -1}
+	c.items[id] = v
+	return v
+}
+func (c *collection) movies(dir string) {
+	videos := c.videos[dir]
+	single := len(videos) == 1
+	generic := c.named(dir, "movie.nfo")
+	if !single {
+		if generic != "" {
+			c.issue(generic, "多部电影共用目录，通用 NFO 归属不明")
+		}
+		for _, name := range []string{"poster", "folder", "cover", "fanart", "backdrop"} {
+			if image := c.image(dir, name); image != "" {
+				c.issue(image, "多部电影共用目录，图片归属不明")
+			}
+		}
+	}
+	for _, rel := range videos {
+		stem := strings.TrimSuffix(path.Base(rel), path.Ext(rel))
+		v := c.node("movie", rel, rel)
+		v.NFO = c.named(dir, stem+".nfo")
+		if !single && v.NFO == generic {
+			v.NFO = ""
+		}
+		if v.NFO == "" && single {
+			v.NFO = generic
+		}
+		n := c.readNFO(v.NFO, "movie", rel)
+		v.Metadata = n.metadata(stem)
+		if v.Year == "" {
+			if m := yearPattern.FindStringSubmatch(stem); m != nil {
+				v.Year = m[1]
+			}
+		}
+		c.artwork(v, n, dir, stem, single)
+	}
+}
+func (c *collection) showFolder(dir string) string {
+	for d := dir; ; d = path.Dir(d) {
+		if c.named(d, "tvshow.nfo") != "" {
+			return d
+		}
+		if d == "." {
+			break
+		}
+	}
+	if c.named(dir, "season.nfo") != "" || seasonPattern.MatchString(path.Base(dir)) || strings.EqualFold(path.Base(dir), "Specials") {
+		return path.Dir(dir)
+	}
+	return dir
+}
+func (c *collection) episodes(dir string) {
+	showDir := c.showFolder(dir)
+	show := c.node("show", showDir, showDir)
+	if show.Title == "" {
+		show.NFO = c.named(showDir, "tvshow.nfo")
+		n := c.readNFO(show.NFO, "tvshow", showDir)
+		name := path.Base(showDir)
+		if showDir == "." {
+			name = filepath.Base(c.root)
+		}
+		show.Metadata = n.metadata(name)
+		c.artwork(show, n, showDir, "", true)
+	}
+	seasonFile := c.named(dir, "season.nfo")
+	var seasonNFO nfo
+	if seasonFile != "" {
+		seasonNFO = c.readNFO(seasonFile, "season", dir)
+	}
+	for _, rel := range c.videos[dir] {
+		stem := strings.TrimSuffix(path.Base(rel), path.Ext(rel))
+		v := c.node("episode", rel, rel)
+		v.ShowID = show.ID
+		v.NFO = c.named(dir, stem+".nfo")
+		n := c.readNFO(v.NFO, "episodedetails", rel)
+		v.Metadata = n.metadata(stem)
+		v.Season, v.Episode = number(n.Season), number(n.Episode)
+		if m := episodePattern.FindStringSubmatch(stem); m != nil {
+			ss, ep := number(m[1]), number(m[2])
+			if (v.Season >= 0 && v.Season != ss) || (v.Episode >= 0 && v.Episode != ep) {
+				c.issue(rel, "NFO 与文件名的季集编号冲突，已采用 NFO")
+			}
+			if v.Season < 0 {
+				v.Season = ss
+			}
+			if v.Episode < 0 {
+				v.Episode = ep
+			}
+			if last := number(m[3]); v.Episode == ep && last > ep {
+				v.EndEpisode = last
+			}
+		}
+		if v.Season < 0 {
+			v.Season = number(first(seasonNFO.SeasonNumber, seasonNFO.Season))
+		}
+		if v.Season < 0 {
+			if m := seasonPattern.FindStringSubmatch(path.Base(dir)); m != nil {
+				v.Season = number(m[1])
+			} else if strings.EqualFold(path.Base(dir), "Specials") {
+				v.Season = 0
+			}
+		}
+		if end := number(n.EndEpisode); end > v.Episode && end > 0 {
+			v.EndEpisode = end
+		}
+		if v.Season < 0 || v.Episode < 0 {
+			c.issue(rel, "无法确定季集编号")
+			v.Season = -1
+		}
+		season := c.node("season", showDir+"/"+strconv.Itoa(v.Season), dir)
+		if season.Title == "" {
+			season.ShowID, season.Season = show.ID, v.Season
+			title := fmt.Sprintf("第 %d 季", v.Season)
+			if v.Season == 0 {
+				title = "特别篇"
+			} else if v.Season < 0 {
+				title = "待归类"
+			}
+			sn := seasonNFO
+			season.NFO = seasonFile
+			if declared := number(first(sn.SeasonNumber, sn.Season)); declared >= 0 && declared != v.Season {
+				sn = nfo{}
+				season.NFO = ""
+			}
+			season.Metadata = sn.metadata(title)
+			c.artwork(season, sn, dir, "", dir != showDir)
+			if season.Poster == "" {
+				season.Poster = c.image(showDir, fmt.Sprintf("season%02d-poster", v.Season))
+			}
+		}
+		c.artwork(v, n, dir, stem, false)
+	}
+}
+
+func (s *Service) scan(ctx context.Context, src Source, scopes map[string]bool) error {
+	root, err := s.root(src)
+	if err != nil {
+		return err
+	}
+	committed := false
+	c := collection{root: root, source: src, dirs: map[string]map[string]string{}, videos: map[string][]string{}, items: map[string]*Item{}, issues: map[Issue]bool{}}
+	// A source can itself be one series, in which case its seasons share a parent.
+	if src.Kind == "show" && scopes != nil {
+		var rootShow bool
+		if err := s.db.QueryRow("SELECT EXISTS(SELECT 1 FROM items WHERE source=? AND kind='show' AND path='.')", src.ID).Scan(&rootShow); err != nil {
+			return err
+		}
+		if rootShow {
+			scopes = nil
+		}
+		for scope := range scopes {
+			if seasonPattern.MatchString(scope) || strings.EqualFold(scope, "Specials") {
+				scopes = nil
+				break
+			}
+		}
+	}
+	if src.BucketID != 0 {
+		if err = s.collectIndex(ctx, &c, scopes); err != nil {
+			return err
+		}
+	} else {
+		s.mu.Lock()
+		previous := s.snapshots[src.ID]
+		s.mu.Unlock()
+		var current directorySnapshot
+		current, scopes, err = c.walk(ctx, previous)
+		if err != nil {
+			return err
+		}
+		// Publish the snapshot only after its rows have committed successfully.
+		defer func() {
+			if committed {
+				s.mu.Lock()
+				s.snapshots[src.ID] = current
+				s.mu.Unlock()
+			}
+		}()
+	}
+	for _, dir := range keys(c.videos) {
+		group, _, _ := strings.Cut(dir, "/")
+		if scopes != nil && !scopes[group] {
+			continue
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if src.Kind == "movie" {
+			c.movies(dir)
+		} else {
+			c.episodes(dir)
+		}
+	}
+	if c.readErr != nil {
+		return c.readErr
+	}
+	if _, err = s.root(src); err != nil {
+		return err
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	// Keep stable item rows (and cached posters) across scans. The temporary
+	// membership set belongs to this transaction's SQLite connection.
+	if _, err = tx.Exec("CREATE TEMP TABLE IF NOT EXISTS media_scan_ids(id TEXT PRIMARY KEY); DELETE FROM media_scan_ids"); err != nil {
+		return err
+	}
+	clearScope := func(query string) error {
+		if scopes == nil {
+			_, err := tx.Exec(query, src.ID)
+			return err
+		}
+		for scope := range scopes {
+			if _, err := tx.Exec(query+" AND scope=?", src.ID, scope); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if err = clearScope("DELETE FROM issues WHERE source=?"); err != nil {
+		return err
+	}
+	for _, v := range c.items {
+		payload, err := json.Marshal(v)
+		if err != nil {
+			return err
+		}
+		scope, _, _ := strings.Cut(v.Path, "/")
+		if _, err = tx.Exec("INSERT INTO media_scan_ids(id) VALUES(?)", v.ID); err != nil {
+			return err
+		}
+		_, err = tx.Exec(`INSERT INTO items(id,source,scope,kind,title,original,path,show_id,data) VALUES(?,?,?,?,?,?,?,?,?)
+   ON CONFLICT(id) DO UPDATE SET scope=excluded.scope,title=excluded.title,original=excluded.original,
+   path=excluded.path,show_id=excluded.show_id,data=excluded.data WHERE items.data<>excluded.data`, v.ID, src.ID, scope, v.Kind, v.Title, v.Original, v.Path, v.ShowID, string(payload))
+		if err != nil {
+			return err
+		}
+	}
+	if err = clearScope("DELETE FROM items WHERE source=? AND id NOT IN (SELECT id FROM media_scan_ids)"); err != nil {
+		return err
+	}
+	for v := range c.issues {
+		scope, _, _ := strings.Cut(v.Path, "/")
+		if _, err = tx.Exec("INSERT INTO issues(source,scope,path,reason) VALUES(?,?,?,?)", src.ID, scope, v.Path, v.Reason); err != nil {
+			return err
+		}
+	}
+	if _, err = tx.Exec("UPDATE sources SET scanned=?,state='ready',message='' WHERE id=?", time.Now().UTC().Format(time.RFC3339Nano), src.ID); err != nil {
+		return err
+	}
+	err = tx.Commit()
+	committed = err == nil
+	return err
+}
+func (s *Service) collectIndex(ctx context.Context, c *collection, scopes map[string]bool) error {
+	prefix := path.Join("/", c.source.Path)
+	targets := keys(scopes)
+	if scopes == nil {
+		targets = []string{""}
+	}
+	for _, scope := range targets {
+		key := path.Join(prefix, scope)
+		var rows []*db.File
+		var err error
+		if key == "/" {
+			rows, err = s.buckets.IndexedFiles(c.source.BucketID)
+		} else {
+			rows, err = s.buckets.IndexedSubtree(c.source.BucketID, key)
+		}
+		if err != nil {
+			return err
+		}
+		for _, row := range rows {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if row.IsDir || !row.Mod.IsRegular() {
+				continue
+			}
+			rel := strings.TrimPrefix(row.Path, strings.TrimRight(prefix, "/")+"/")
+			c.record(rel)
+		}
+	}
+	return nil
+}
+
+// Directory signatures contain names and file metadata, never video payloads.
+type directorySnapshot struct {
+	identity   string
+	groups     map[string]string
+	artwork    string
+	sharedShow bool
+}
+
+func (current directorySnapshot) changed(previous directorySnapshot) map[string]bool {
+	if previous.identity != current.identity || previous.artwork != current.artwork {
+		return nil
+	}
+	changed := map[string]bool{}
+	for group, value := range current.groups {
+		if previous.groups[group] != value {
+			changed[group] = true
+		}
+	}
+	for group := range previous.groups {
+		if _, ok := current.groups[group]; !ok {
+			changed[group] = true
+		}
+	}
+	if changed["."] || (len(changed) > 0 && (previous.sharedShow || current.sharedShow)) {
+		return nil
+	}
+	return changed
+}
+func (c *collection) walk(ctx context.Context, previous directorySnapshot) (directorySnapshot, map[string]bool, error) {
+	versions := map[string]os.FileInfo{}
+	current := directorySnapshot{identity: c.source.identity, groups: map[string]string{}}
+	digests := map[string]hash.Hash{}
+	artwork := sha256.New()
+	err := filepath.WalkDir(c.root, func(name string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if d.IsDir() {
+			if name != c.root && ignoredDir(d.Name()) {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		if !d.Type().IsRegular() {
+			return nil
+		}
+		ext := strings.ToLower(filepath.Ext(d.Name()))
+		video := videoFile(d.Name())
+		if !video && ext != ".nfo" && !imageExt(ext) {
+			return nil
+		}
+		local, err := filepath.Rel(c.root, name)
+		if err != nil {
+			return err
+		}
+		rel := filepath.ToSlash(local)
+		c.record(rel)
+		group, _, nested := strings.Cut(rel, "/")
+		if !nested {
+			group = "."
+		}
+		if digests[group] == nil {
+			digests[group] = sha256.New()
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(digests[group], "%q/%d/%d/%d;", rel, info.Size(), info.ModTime().UnixNano(), info.Mode())
+		if imageExt(ext) {
+			fmt.Fprintf(artwork, "%q;", rel)
+		} else {
+			versions[rel] = info
+		}
+		return nil
+	})
+	if err != nil {
+		return current, nil, err
+	}
+	current.artwork = hex.EncodeToString(artwork.Sum(nil))
+	for key, h := range digests {
+		current.groups[key] = hex.EncodeToString(h.Sum(nil))
+	}
+	if c.source.Kind == "show" {
+		for dir := range c.videos {
+			if c.showFolder(dir) == "." {
+				current.sharedShow = true
+				break
+			}
+		}
+	}
+	changed := current.changed(previous)
+	for rel := range versions {
+		group, _, nested := strings.Cut(rel, "/")
+		if !nested {
+			group = "."
+		}
+		if changed != nil && !changed[group] {
+			delete(versions, rel)
+		}
+	}
+	if len(versions) > 0 {
+		select {
+		case <-ctx.Done():
+			return current, nil, ctx.Err()
+		case <-time.After(filfs.FileQuietPeriod):
+		}
+		for rel, version := range versions {
+			if err := ctx.Err(); err != nil {
+				return current, nil, err
+			}
+			filename := filepath.Join(c.root, filepath.FromSlash(rel))
+			var err error
+			if runtime.GOOS == "windows" {
+				var f *os.File
+				f, err = filfs.OpenFileVersion(filename, version)
+				if err == nil {
+					err = f.Close()
+				}
+			} else {
+				err = filfs.CheckFileVersion(filename, version)
+			}
+			if err != nil {
+				if errors.Is(err, os.ErrNotExist) {
+					err = filfs.ErrFileChanging
+				}
+				return current, nil, err
+			}
+		}
+	}
+	return current, changed, nil
+}

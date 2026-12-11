@@ -251,6 +251,9 @@ func (s *Service) runBucket(id int, w *bucketWorker) {
 			var indexed []string
 			var err error
 			indexed, retry, err = fs.IndexBucketPaths(s.db, &source, changes, s.hashAllFiles.Load())
+			if s.media != nil && err == nil {
+				s.media.BucketChanged(id, changes)
+			}
 			if s.photos != nil && len(indexed) > 0 {
 				s.photos.ScanPaths(&source, indexed)
 			}
@@ -295,6 +298,9 @@ func (s *Service) indexFullBucket(id int, name string) []string {
 	var partial fs.IndexFailures
 	busy := errors.As(err, &deferred)
 	failedEntries := errors.As(err, &partial)
+	if s.media != nil && (err == nil || busy || errors.Is(err, fs.ErrBucketOffline)) {
+		s.media.BucketChanged(id, nil)
+	}
 	if err == nil || busy || failedEntries {
 		eventbus.Emit("bucket.indexed", id)
 	}
