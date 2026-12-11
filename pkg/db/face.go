@@ -78,10 +78,11 @@ func (s *sqliteDB) DeleteFace(id int) error {
 
 // ListFaces list all faces with more than n recognitions
 func (s *sqliteDB) ListFaces(n int) ([]*Face, error) {
-	sql, args, err := sq.Select("*").
-		From("faces").
-		Where("id IN (SELECT face_id FROM face_recognition GROUP BY face_id HAVING COUNT(*) > ?) AND (tag is NULL OR tag = '')", n).
-		ToSql()
+	recognized := sq.Select("face_id").From("face_recognition").Join("photos AS p ON p.id=face_recognition.photo_id").
+		Where(sq.Expr("photo_id IN (?)", s.photoRows("photos.id"))).
+		GroupBy("face_id").Having("COUNT(DISTINCT "+distinctPhoto+") >= ?", n)
+	sql, args, err := sq.Select("id", "name", "tag").Column(s.visibleCover()).From("faces").
+		Where(sq.Expr("id IN (?)", recognized)).Where("(tag IS NULL OR tag = '')").ToSql()
 	if err != nil {
 		return nil, err
 	}
@@ -105,34 +106,32 @@ func (s *sqliteDB) UpdateFace(face *Face) error {
 	return err
 }
 
-// TODO photo id is not expected, should be recognition id
-func (s *sqliteDB) DeleteRecognize(photoID int) error {
-	sql, args, err := sq.Delete("face_recognition").Where(sq.Eq{"photo_id": photoID}).ToSql()
-	if err != nil {
-		return err
-	}
-	_, err = s.db.Exec(sql, args...)
-
+// DeleteRecognize removes one detection, including its cached features.
+func (s *sqliteDB) DeleteRecognize(id int) error {
+	_, err := s.db.Exec("DELETE FROM face_recognition WHERE id=?", id)
 	return err
 }
 
-func (s *sqliteDB) ReRecognize(id int) error {
-	err := s.DeleteRecognize(id)
+// Keep existing memberships while the replacement scan is pending.
+func (s *sqliteDB) ReRecognize(photoID int) error {
+	tx, err := s.db.Begin()
 	if err != nil {
 		return err
 	}
-	sql, args, err := sq.Delete("face_detected").Where(sq.Eq{"photo_id": id}).ToSql()
-	if err != nil {
+	defer tx.Rollback()
+	if _, err = tx.Exec("DELETE FROM face_scans WHERE photo_id=?", photoID); err != nil {
 		return err
 	}
-	_, err = s.db.Exec(sql, args...)
-
-	return err
+	if _, err = tx.Exec("DELETE FROM face_detected WHERE photo_id=?", photoID); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (s *sqliteDB) ListRecognize(id int) ([]*Recognition, error) {
 	sql, args, err := sq.Select("*").
 		From("face_recognition").
+		Where(sq.Expr("photo_id IN (?)", s.photoRows("photos.id"))).
 		Where(sq.Eq{"face_id": id}).
 		ToSql()
 	if err != nil {
@@ -147,11 +146,9 @@ func (s *sqliteDB) ListRecognize(id int) ([]*Recognition, error) {
 // CNN face detect 5k*8k爆显存了
 // TODO not support video yet, but could be
 func (s *sqliteDB) ListUndetectedPhotos(offset, limit uint64) ([]*Photo, int64, error) {
-	sqlBuilder := sq.Select("id").
-		From("photos").
-		Where("id NOT IN (SELECT photo_id FROM face_detected)").
-		Where(sq.Eq{"video": false}).
-		OrderBy("id")
+	base := s.photoRows().Where("photos.id NOT IN (SELECT photo_id FROM face_detected)").
+		Where(sq.Eq{"photos.video": false})
+	sqlBuilder := base.Columns("photos.id").OrderBy("photos.id")
 	if limit != 0 {
 		sqlBuilder = sqlBuilder.Limit(limit)
 	}
@@ -169,11 +166,7 @@ func (s *sqliteDB) ListUndetectedPhotos(offset, limit uint64) ([]*Photo, int64, 
 	if err != nil {
 		return nil, 0, err
 	}
-	countSQL, countArgs, err := sq.Select("COUNT(1)").
-		From("photos").
-		Where("id NOT IN (SELECT photo_id FROM face_detected)").
-		Where(sq.Eq{"video": false}).
-		ToSql()
+	countSQL, countArgs, err := base.Columns("COUNT(*)").ToSql()
 	if err != nil {
 		return nil, 0, err
 	}

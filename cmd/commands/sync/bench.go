@@ -2,8 +2,6 @@ package sync
 
 import (
 	"compress/gzip"
-	"crypto/aes"
-	"crypto/cipher"
 	"crypto/rand"
 	"fmt"
 	"io"
@@ -57,16 +55,18 @@ func benchEncrypt() {
 	_, _ = rand.Read(block)
 
 	var total int64
-	key := make([]byte, synced.KeyLength)     // 256 bit key for aes-256
-	nonce := make([]byte, synced.NonceLength) // 128 bit nonce for aes
-	_, _ = rand.Read(key)
-	_, _ = rand.Read(nonce)
-	c, err := aes.NewCipher(key)
+	key, err := synced.GenerateKey()
 	if err != nil {
 		panic(err)
 	}
-	stream := cipher.NewCTR(c, nonce)
-	w := &cipher.StreamWriter{S: stream, W: io.Discard}
+	primitive, err := synced.NewBackupCipher(key)
+	if err != nil {
+		panic(err)
+	}
+	w, err := primitive.NewEncryptingWriter(io.Discard, []byte("Fily benchmark"))
+	if err != nil {
+		panic(err)
+	}
 
 	for time.Since(now) < benchDuration {
 		n, err := w.Write(block)
@@ -76,5 +76,8 @@ func benchEncrypt() {
 		total += int64(n)
 	}
 
+	if err := w.Close(); err != nil {
+		panic(err)
+	}
 	fmt.Printf("encrypt: %.2f MB/s\n", float64(total)/1024/1024/benchDuration.Seconds())
 }

@@ -1,35 +1,12 @@
 package pkg
 
-import (
-	"os"
-	"strings"
-	"testing"
+import "testing"
 
-	"github.com/jerry-tao/fily/pkg/log"
-)
-
-func TestPrintVersionOutputsCorrectVersion(t *testing.T) {
-	expected := "Version: 0.0.1"
-	output := captureOutput(PrintVersion)
-	if !strings.Contains(output, expected) {
-		t.Errorf("expected %q, got %q", expected, output)
+func TestVersionStringUsesPackagedCommit(t *testing.T) {
+	previous := Commit
+	t.Cleanup(func() { Commit = previous })
+	Commit = "123456789abcdef"
+	if got, want := VersionString(), "Version: "+Version+" Commit: "+Commit; got != want {
+		t.Errorf("got %q, want %q", got, want)
 	}
-}
-
-func captureOutput(f func()) string {
-	file, err := os.Create("test.txt")
-	if err != nil {
-		return ""
-	}
-	defer func() {
-		os.RemoveAll("test.txt")
-	}()
-	log.SetOutput(file)
-	f()
-	file.Close()
-	o, err := os.ReadFile("test.txt")
-	if err != nil {
-		return ""
-	}
-	return string(o)
 }

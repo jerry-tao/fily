@@ -3,13 +3,16 @@ package fs
 import (
 	"database/sql"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -61,13 +64,11 @@ func (d *dbs) Size() int64 {
 }
 
 func (d *dbs) Mode() fs.FileMode {
-	// TODO implement me
-	panic("implement me")
+	return d.stat.Mode()
 }
 
 func (d *dbs) ModTime() time.Time {
-	// TODO implement me
-	panic("implement me")
+	return d.stat.ModTime()
 }
 
 func (d *dbs) IsDir() bool {
@@ -75,8 +76,7 @@ func (d *dbs) IsDir() bool {
 }
 
 func (d *dbs) Sys() any {
-	// TODO implement me
-	panic("implement me")
+	return d.stat.Sys()
 }
 
 func (d *dbs) AbsPath() string {
@@ -84,17 +84,20 @@ func (d *dbs) AbsPath() string {
 }
 
 type dbb struct {
-	db     db.Database
-	bucket *db.Bucket
+	incremental bool
+	hashAll     bool
+	db          db.Database
+	bucket      *db.Bucket
 }
 
 type dbf struct {
-	db       db.Database
-	f        *os.File
-	file     *db.File
-	tmpKey   string
-	location string
-	callback func(*dbf) error
+	db            db.Database
+	f             *os.File
+	file          *db.File
+	writeErr      error
+	strictReaddir bool
+	location      string
+	callback      func(*dbf) error
 }
 
 func (d *dbf) Readdir(count int) ([]fs.FileInfo, error) {
@@ -105,7 +108,10 @@ func (d *dbf) Readdir(count int) ([]fs.FileInfo, error) {
 	infos := make([]fs.FileInfo, 0, len(files))
 	for _, file := range files {
 		stat, err := os.Stat(filepath.Join(d.location, file.Path))
-		// maybe some new file not indexed yet, just log and continue
+		// A recursive copy must fail if an indexed child cannot be read.
+		if err != nil && d.strictReaddir {
+			return nil, err
+		}
 		if err != nil {
 			log.Error(err)
 			continue
@@ -139,11 +145,19 @@ func (d *dbf) SetChecksum(checksum []byte) {
 }
 
 func (d *dbf) Write(p []byte) (int, error) {
-	return d.f.Write(p)
+	n, err := d.f.Write(p)
+	if err != nil {
+		d.writeErr = err
+	}
+	return n, err
 }
 
 func (d *dbf) ReadFrom(r io.Reader) (int64, error) {
-	return d.f.ReadFrom(r)
+	n, err := d.f.ReadFrom(r)
+	if err != nil {
+		d.writeErr = err
+	}
+	return n, err
 }
 
 func (d *dbf) Stat() (fs.FileInfo, error) {
@@ -155,14 +169,16 @@ func (d *dbf) Read(bytes []byte) (int, error) {
 }
 
 func (d *dbf) Close() error {
-	err := d.f.Close()
-	if err != nil {
+	if d.callback == nil {
+		return d.f.Close()
+	}
+	defer os.Remove(d.f.Name())
+	if err := d.f.Close(); err != nil {
 		return err
 	}
-	if d.callback == nil {
-		return nil
+	if d.writeErr != nil {
+		return d.writeErr
 	}
-
 	return d.callback(d)
 }
 
@@ -172,6 +188,14 @@ func (d *dbf) Size() int64 {
 
 // TODO does all create tmp first?
 func (d *dbb) Create(name string) (File, error) {
+	f, err := d.stageFile(name, 0o666)
+	if err != nil {
+		return nil, err
+	}
+	return f, nil
+}
+
+func (d *dbb) stageFile(name string, perm os.FileMode) (*dbf, error) {
 	err := d.makeSureTmpDirExist()
 	if err != nil {
 		return nil, err
@@ -180,22 +204,23 @@ func (d *dbb) Create(name string) (File, error) {
 		tmpFileKeyLen = 12
 	)
 	tmpKey := util.GenRandomKey(tmpFileKeyLen)
-	tmpFile, err := os.Create(filepath.Join(d.TmpDir(), tmpKey))
+	tmpFile, err := os.OpenFile(filepath.Join(d.TmpDir(), tmpKey), os.O_CREATE|os.O_EXCL|os.O_RDWR, perm)
 	if err != nil {
 		return nil, err
 	}
 
+	name = d.cleanName(name)
 	return &dbf{
-		f:      tmpFile,
-		tmpKey: tmpKey,
+		f: tmpFile,
 		file: &db.File{
 			BucketID:  d.bucket.ID,
-			Name:      filepath.Base(d.cleanName(name)),
-			Path:      d.cleanName(name),
-			Directory: filepath.Dir(d.cleanName(name)),
+			Name:      path.Base(name),
+			Path:      name,
+			Directory: path.Dir(name),
+			Ext:       strings.ToLower(path.Ext(name)),
 		},
-		location: d.cleanName(name),
-		callback: d.onFileClosed, //
+		location: name,
+		callback: d.onFileClosed,
 	}, nil
 }
 
@@ -207,10 +232,17 @@ func (d *dbb) TmpDir() string {
 // it should be created when the bucket is created
 func (d *dbb) makeSureTmpDirExist() error {
 	// if it's exist, we won't change it hidden anymore.
-	if _, err := os.Stat(d.TmpDir()); err == nil {
+	if info, err := os.Lstat(d.TmpDir()); err == nil {
+		if !info.IsDir() {
+			return os.ErrInvalid
+		}
 		return nil
 	}
-	_ = os.MkdirAll(filepath.Join(d.bucket.Location, ".tmp"), os.ModePerm)
+	// Create only the staging directory. A missing bucket may be on an
+	// unmounted disk and must not become an empty source for the next sync.
+	if err := os.Mkdir(d.TmpDir(), os.ModePerm); err != nil && !errors.Is(err, os.ErrExist) {
+		return err
+	}
 	// if windows {
 	if runtime.GOOS == "windows" {
 		cmd := exec.Command("attrib", "+h", d.TmpDir())
@@ -223,29 +255,34 @@ func (d *dbb) makeSureTmpDirExist() error {
 }
 
 func (d *dbb) onFileClosed(file *dbf) error {
+	if err := CheckBucketMarker(d.bucket.Location, d.bucket.MarkerID); err != nil {
+		return err
+	}
 	target := filepath.Join(d.bucket.Location, file.location)
-	// TODO maybe 0755 is better
-	_ = os.MkdirAll(filepath.Dir(target), os.ModePerm)
-	// TODO should be move
-	err := CopyFile(filepath.Join(d.TmpDir(), file.tmpKey), filepath.Join(d.bucket.Location, file.location))
+	if err := os.MkdirAll(filepath.Dir(target), os.ModePerm); err != nil {
+		return err
+	}
+	return d.storeFile(file, target)
+}
+
+func (d *dbb) storeFile(file *dbf, target string) error {
+	staged := file.f.Name()
+	info, err := os.Stat(staged)
 	if err != nil {
 		return err
 	}
-	if len(file.file.Checksum) == 0 {
-		file.file.Checksum, err = Hash("xxh3", filepath.Join(d.bucket.Location, file.location))
+	if d.hashAll && len(file.file.Checksum) != 8 {
+		file.file.Checksum, err = Hash("xxh3", staged)
 		if err != nil {
 			return err
 		}
 	}
-	if file.file.Size == 0 {
-		stat, err := os.Stat(filepath.Join(d.bucket.Location, file.location))
-		if err != nil {
-			return err
-		}
-		file.file.Size = stat.Size()
-	}
-
-	return d.db.CreateFile(file.file)
+	file.file.Size = info.Size()
+	file.file.ModTime = info.ModTime()
+	file.file.Mod = info.Mode()
+	return d.install(staged, target, true, false, func(publish func() error) error {
+		return d.db.StoreUploadedFile(file.file, publish)
+	})
 }
 
 func (d *dbb) Stat(name string) (FileInfo, error) {
@@ -276,6 +313,9 @@ func (d *dbb) Stat(name string) (FileInfo, error) {
 
 // Not allowed to create "/"
 func (d *dbb) MkdirAll(name string, perm fs.FileMode) error {
+	publishMu.Lock()
+	defer publishMu.Unlock()
+	defer treeRevision.Add(1)
 	name = d.cleanName(name)
 	err := os.MkdirAll(filepath.Join(d.bucket.Location, name), perm)
 	if err != nil {
@@ -316,28 +356,17 @@ func (d *dbb) MkdirAll(name string, perm fs.FileMode) error {
 
 // TODO final used for implements trash, not implemented yet.
 func (d *dbb) RemoveAll(file string, final bool) error {
-	// Remove file first, even the remove from db failed, it will be removed when sync.
-	// TODO dir/ or dir?
-	file = d.cleanName(file)
-	// make sure the file exists
-	_, err := d.Stat(file)
+	publishMu.Lock()
+	defer publishMu.Unlock()
+	defer treeRevision.Add(1)
+	info, err := d.Stat(file)
 	if err != nil {
 		return err
 	}
-	err = os.RemoveAll(filepath.Join(d.bucket.Location, file))
-	if err != nil {
+	if err := os.RemoveAll(info.AbsPath()); err != nil {
 		return err
 	}
-	files, _, err := d.db.ListFile(d.bucket.ID, "", file, 0, 0)
-	if err != nil {
-		return err
-	}
-
-	for _, f := range files {
-		_ = d.db.DeleteFile(f.ID)
-	}
-
-	return nil
+	return d.db.DeleteFileTree(d.bucket.ID, path.Clean("/"+d.cleanName(file)))
 }
 
 func (d *dbb) cleanName(name string) string {
@@ -359,22 +388,11 @@ func (d *dbb) Walk(root string, fn WalkFunc) error {
 func (d *dbb) walkInternal(root string, fn filepath.WalkFunc) error {
 	root = d.cleanName(root)
 
-	return filepath.Walk(filepath.Join(d.bucket.Location, root), func(path string, info fs.FileInfo, err error) error {
-		if IsHidden(path) {
-			if info.IsDir() {
-				return filepath.SkipDir
-			}
-
-			return nil
+	return WalkBucketFiles(d.bucket.Location, root, &d.bucket.MarkerID, func(rel string, info os.FileInfo) error {
+		if rel == "." {
+			return fn("", info, nil)
 		}
-		file := path[len(d.bucket.Location):]
-		// TODO create buckets should make the .tmp dir and set its hidden
-		// The tmp file may not
-		if file == ".tmp" {
-			return filepath.SkipDir
-		}
-
-		return fn(file, info, err)
+		return fn(string(filepath.Separator)+rel, info, nil)
 	})
 }
 
@@ -412,62 +430,119 @@ func (d *dbb) collectFiles() (map[string]os.FileInfo, error) {
 	return indexes, err
 }
 
+// IndexFailures counts entries that could not be written during a completed walk.
+type IndexFailures int
+
+func (n IndexFailures) Error() string {
+	return fmt.Sprintf("%d 个文件或目录未能更新索引", n)
+}
+
 func (d *dbb) Index() error {
+	if err := CheckBucketMarker(d.bucket.Location, d.bucket.MarkerID); err != nil {
+		return err
+	}
 	if err := d.makeSureTmpDirExist(); err != nil {
 		return err
 	}
+	revision := treeRevision.Load()
 	indexes, err := d.collectFiles()
 	if err != nil {
 		return err
 	}
 
-	files, _, err := d.db.ListFile(d.bucket.ID, "", "", 0, 0)
+	files, err := d.db.IndexedFiles(d.bucket.ID)
 	if err != nil {
 		log.Println(err)
 		return err
 	}
-	dbfiles := make(map[string]*db.File)
+	_, retry, err := d.reconcile(indexes, files, revision)
+	if len(retry) > 0 {
+		return errors.Join(err, DeferredPaths(retry))
+	}
+	return err
+}
 
-	log.Infof("full file in db: %d", len(files))
-
+// Reconcile a complete snapshot of the selected paths. Only changed regular
+// files need a second observation; all of them share one quiet interval.
+func (d *dbb) reconcile(indexes map[string]os.FileInfo, files []*db.File, revision uint64) (indexed, retry []string, err error) {
+	dbfiles := make(map[string]*db.File, len(files))
 	for _, file := range files {
 		if _, ok := indexes[file.Path]; !ok {
-			err = d.db.DeleteFile(file.ID)
-			if err != nil {
-				log.Println(err)
-				return err
+			if err := d.removeMissingIndexEntry(file, revision); err != nil {
+				return nil, nil, err
 			}
 		} else {
 			dbfiles[file.Path] = file
 		}
 	}
-
-	for file, info := range indexes {
-		log.Debugf("index file:%s", file)
-		dbf, ok := dbfiles[file]
-		if !ok {
-			if err = d.createFile(file, info); err != nil {
-				log.Error("create file fail:", err)
-			}
-
-			continue
+	paths := slices.Sorted(maps.Keys(indexes))
+	var failures IndexFailures
+	var waitUntil time.Time
+	for _, file := range paths {
+		info := indexes[file]
+		if info.Mode().IsRegular() && !d.indexCurrent(info, dbfiles[file]) {
+			waitUntil = time.Now().Add(FileQuietPeriod)
+			break
 		}
-		// We only recalculate the checksum when the file is modified
-		if dbf.Size != info.Size() || !info.ModTime().Equal(dbf.ModTime) {
-			// TODO folder->file & file->folder 同名文件删了换成文件夹
-			if err = d.updateFile(file, info, dbf); err != nil {
-				log.Error("update file fail:", err)
+	}
+	// Publish directories immediately so the first scan can be browsed.
+	for _, dirs := range []bool{true, false} {
+		if !dirs && !waitUntil.IsZero() {
+			time.Sleep(time.Until(waitUntil))
+		}
+		for _, file := range paths {
+			info := indexes[file]
+			if info.IsDir() != dirs {
+				continue
+			}
+			if err := d.indexEntry(file, info, dbfiles[file]); err != nil {
+				if errors.Is(err, ErrFileChanging) {
+					retry = append(retry, file)
+				} else {
+					failures++
+					log.Errorf("index %s: %v", file, err)
+				}
+			} else if d.incremental && !dirs {
+				indexed = append(indexed, file)
 			}
 		}
 	}
+	if failures > 0 {
+		return indexed, retry, failures
+	}
+	return indexed, retry, nil
+}
 
-	return nil
+// A transfer may have published or moved this row since the directory walk.
+func (d *dbb) removeMissingIndexEntry(file *db.File, revision uint64) error {
+	publishMu.Lock()
+	defer publishMu.Unlock()
+	if err := CheckBucketMarker(d.bucket.Location, d.bucket.MarkerID); err != nil {
+		return err
+	}
+	if treeRevision.Load() == revision {
+		return d.db.DeleteFile(file.ID)
+	}
+	if _, err := os.Lstat(filepath.Join(d.bucket.Location, file.Path)); !os.IsNotExist(err) {
+		return err
+	}
+	current, err := d.db.GetFile(d.bucket.ID, file.Path)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil || current.ID != file.ID {
+		return err
+	}
+	return d.db.DeleteFile(file.ID)
 }
 
 func (d *dbb) Open(name string) (File, error) {
 	name = d.cleanName(name)
 	// TODO What's the point of query db anyway?
 	dbFile, err := d.db.GetFile(d.bucket.ID, name)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, os.ErrNotExist
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -484,10 +559,29 @@ func (d *dbb) Open(name string) (File, error) {
 	}, nil
 }
 
-func (d *dbb) createFile(file string, info os.FileInfo) error {
-	var err error
-	// TODO if we using slash on windows, will filepath work?
-	newFile := &db.File{
+func (d *dbb) verifyCachedHash(info os.FileInfo, existing *db.File) bool {
+	// An editor or sync tool can preserve both size and timestamp. A real
+	// notification invalidates a cached digest even when these fields match.
+	return d.incremental && info.Mode().IsRegular() && existing != nil && len(existing.Checksum) > 0
+}
+
+func (d *dbb) indexCurrent(info os.FileInfo, existing *db.File) bool {
+	// A watcher event can be the only indication of an in-place edit. Publish
+	// the observed version to invalidate its visual signature even in lazy hash mode.
+	if d.incremental && existing != nil && existing.HasImageFingerprint {
+		return false
+	}
+	return existing != nil && !d.verifyCachedHash(info, existing) && existing.IsDir == info.IsDir() &&
+		existing.Mod.Type() == info.Mode().Type() && existing.ModTime.Equal(info.ModTime()) &&
+		(info.IsDir() || (existing.Size == info.Size() && (!d.hashAll || len(existing.Checksum) == 8)))
+}
+
+func (d *dbb) indexEntry(file string, info os.FileInfo, existing *db.File) error {
+	if d.indexCurrent(info, existing) {
+		return nil
+	}
+
+	entry := &db.File{
 		BucketID:  d.bucket.ID,
 		Name:      path.Base(file),
 		Size:      info.Size(),
@@ -498,36 +592,50 @@ func (d *dbb) createFile(file string, info os.FileInfo) error {
 		IsDir:     info.IsDir(),
 		Mod:       info.Mode(),
 	}
-	if !newFile.IsDir {
-		// 18G才54s，
-		newFile.Checksum, err = Hash("xxh3", filepath.Join(d.bucket.Location, newFile.Path))
+	filename := filepath.Join(d.bucket.Location, file)
+	if info.Mode().IsRegular() {
+		f, err := OpenFileVersion(filename, info)
 		if err != nil {
-			log.Error(err)
+			return err
 		}
+		defer f.Close()
+		if d.hashAll || d.verifyCachedHash(info, existing) {
+			entry.Checksum, err = XXHash(f)
+			if err != nil {
+				return err
+			}
+		}
+	} else if d.hashAll && !entry.IsDir {
+		checksum, err := Hash("xxh3", filename)
+		if err != nil {
+			return err
+		}
+		entry.Checksum = checksum
 	}
 
-	log.Debug("create file:", file)
-
-	return d.db.CreateFile(newFile)
-}
-
-func (d *dbb) updateFile(file string, info os.FileInfo, dbf *db.File) error {
-	var (
-		checksum []byte
-		err      error
-	)
-	if !dbf.IsDir {
-		checksum, err = Hash("xxh3", filepath.Join(d.bucket.Location, file))
-		if err != nil {
-			log.Error(err)
-		}
+	// Hash outside the publication lock. A move during the scan must not
+	// recreate an index entry at the old location.
+	publishMu.Lock()
+	defer publishMu.Unlock()
+	if err := CheckBucketMarker(d.bucket.Location, d.bucket.MarkerID); err != nil {
+		return err
 	}
-
-	return d.db.UpdateFile(&db.File{
-		BucketID: d.bucket.ID,
-		Name:     file,
-		Size:     info.Size(),
-		Checksum: checksum,
-		ModTime:  info.ModTime(),
-	})
+	current, err := os.Lstat(filename)
+	if file == "/" {
+		current, err = os.Stat(d.bucket.Location)
+	}
+	if err != nil {
+		return err
+	}
+	if !os.SameFile(current, info) {
+		return ErrFileChanging
+	}
+	if !entry.IsDir && (current.Size() != entry.Size || !current.ModTime().Equal(entry.ModTime)) {
+		return ErrFileChanging
+	}
+	if existing == nil {
+		return d.db.CreateFile(entry)
+	}
+	entry.ID = existing.ID
+	return d.db.UpdateFile(entry)
 }

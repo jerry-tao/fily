@@ -20,6 +20,9 @@ type ID int
 // Directory /fily/
 // Ext md
 type File struct {
+	HasImageFingerprint bool   `db:"has_image_fingerprint" json:"-"` // Populated for paths reported by the file watcher.
+	PreviewType         string `db:"-" json:"previewType,omitempty"` // MIME type served by the file preview.
+
 	ID        int       `db:"id"        json:"id"`
 	BucketID  int       `db:"bucket_id" json:"bucketId"`
 	Name      string    `db:"name"      json:"name"` // filepath.Base(filename)
@@ -112,6 +115,8 @@ func (b Backups) Value() (driver.Value, error) {
 }
 
 type Bucket struct {
+	MarkerID     string `db:"marker_id" json:"-"`
+	MarkerStatus string `db:"-" json:"markerStatus,omitempty"`
 	// TODO support bucket level setting
 	ID          int     `db:"id"          json:"id"`
 	Name        string  `db:"name"        json:"name"` // currently the bucket name is used for url path, so it should be unique and url friendly
@@ -189,18 +194,21 @@ func (e ExifTags) Value() (driver.Value, error) {
 // TODO omitempty or use new struct for only id
 // should at width and height
 type Photo struct {
-	ID              int    `db:"id"                json:"id"`
-	FileID          *int   `db:"file_id"           json:"fileId"` // TODO could it scan null to 0?
-	Checksum        []byte `db:"checksum"          json:"checksum"`
-	Width           int    `db:"width"             json:"width"`
-	Height          int    `db:"height"            json:"height"`
-	Make            string `db:"make"              json:"make"`      // 设备制造商
-	Model           string `db:"model"             json:"model"`     // 设备型号
-	LensMake        string `db:"lens_make"         json:"lensMake"`  // 镜头制造商
-	LensModel       string `db:"lens_model"        json:"lensModel"` // 镜头型号
-	PixelXDimension uint32 `db:"pixel_x_dimension" json:"pixelXDimension"`
-	PixelYDimension uint32 `db:"pixel_y_dimension" json:"pixelYDimension"`
-	Orientation     uint32 `db:"orientation"       json:"orientation"` // 0/1
+	SourceSize        *int64     `db:"source_size" json:"-"`
+	SourceModTime     *time.Time `db:"source_mod_time" json:"-"`
+	NeedsMetadataScan bool       `db:"needs_metadata_scan" json:"-"`
+	ID                int        `db:"id"                json:"id"`
+	FileID            *int       `db:"file_id"           json:"fileId"` // TODO could it scan null to 0?
+	Checksum          []byte     `db:"checksum"          json:"checksum"`
+	Width             int        `db:"width"             json:"width"`
+	Height            int        `db:"height"            json:"height"`
+	Make              string     `db:"make"              json:"make"`      // 设备制造商
+	Model             string     `db:"model"             json:"model"`     // 设备型号
+	LensMake          string     `db:"lens_make"         json:"lensMake"`  // 镜头制造商
+	LensModel         string     `db:"lens_model"        json:"lensModel"` // 镜头型号
+	PixelXDimension   uint32     `db:"pixel_x_dimension" json:"pixelXDimension"`
+	PixelYDimension   uint32     `db:"pixel_y_dimension" json:"pixelYDimension"`
+	Orientation       uint32     `db:"orientation"       json:"orientation"` // 0/1
 
 	ExposureProgram string    `db:"exposure_program" json:"exposureProgram"` // 曝光程序
 	Time            time.Time `db:"time"             json:"time"`
@@ -219,15 +227,18 @@ type Photo struct {
 
 	ExposureTimeNumerator   uint32 `db:"exposure_time_numerator"   json:"-"`            // 曝光时间分子
 	ExposureTimeDenominator uint32 `db:"exposure_time_denominator" json:"-"`            // 曝光时间分母
-	ExposureTime            string `db:"-"                         json:"exposureTime"` // ExposureTimeNumerator/ExposureTimeDenominator
+	ExposureTime            string `db:"exposure_display"          json:"exposureTime"` // ExposureTimeNumerator/ExposureTimeDenominator
 	// Location rgeo.Location  `json:"location"`
 	GPSInfo  *GPSInfo `db:"gps_info"  json:"gpsInfo"`  // TODO this is json unfriendly, should be a string
 	ExifTags ExifTags `db:"exif_tags" json:"exifTags"` // TODO this is json unfriendly, should be a string
 
 	// This is join from file
+	FileSize int64  `db:"file_size" json:"fileSize,omitempty"`
 	FileName string `db:"file_name" json:"fileName"`
 	FilePath string `db:"file_path" json:"filePath"`
 	// This is join from bucket
+	BucketID       int    `db:"bucket_id" json:"bucketId,omitempty"`
+	BucketName     string `db:"bucket_name" json:"bucketName,omitempty"`
 	BucketLocation string `db:"bucket_location" json:"bucketLocation"`
 }
 
@@ -250,6 +261,7 @@ type Photo struct {
 
 func (p *Photo) Columns() []string {
 	return []string{
+		"source_size", "source_mod_time",
 		"file_id",
 		"checksum",
 		"width",
@@ -284,6 +296,7 @@ func (p *Photo) Columns() []string {
 
 func (p *Photo) Values() []interface{} {
 	return []interface{}{
+		p.SourceSize, p.SourceModTime,
 		p.FileID,
 		p.Checksum,
 		p.Width,

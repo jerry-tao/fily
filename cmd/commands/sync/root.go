@@ -19,7 +19,7 @@ var syncCmd = &cobra.Command{
 }
 
 func init() {
-	syncCmd.PersistentFlags().StringP("config", "c", "", "config file(required)")
+	syncCmd.PersistentFlags().StringP("config", "c", "", "sync configuration or recovery key file")
 	viper.BindPFlag("config", syncCmd.PersistentFlags().Lookup("config"))
 
 }

@@ -1,14 +1,33 @@
 package pkg
 
 import (
-	"github.com/jerry-tao/fily/pkg/log"
+	"fmt"
+	"runtime/debug"
 )
 
-// Commit is got from  `go run -ldflags="-X github.com/jerry-tao/fily/pkg.Commit=$(git rev-parse HEAD)"`
+// Commit can be set by the packager with -ldflags=-X.
 var Commit string
 
 const Version = "0.0.1"
 
+func buildCommit() string {
+	if Commit != "" {
+		return Commit
+	}
+	if info, ok := debug.ReadBuildInfo(); ok {
+		for _, setting := range info.Settings {
+			if setting.Key == "vcs.revision" {
+				return setting.Value
+			}
+		}
+	}
+	return "unknown"
+}
+
+func VersionString() string {
+	return fmt.Sprintf("Version: %s Commit: %s", Version, buildCommit())
+}
+
 func PrintVersion() {
-	log.Println("Version:", Version, "Commit:", Commit)
+	fmt.Println(VersionString())
 }

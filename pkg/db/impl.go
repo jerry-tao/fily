@@ -3,6 +3,7 @@ package db
 import (
 	"database/sql"
 	"errors"
+	"net/url"
 	"path/filepath"
 
 	"github.com/jerry-tao/fily/pkg/db/migrations"
@@ -13,7 +14,8 @@ import (
 var _ Database = &sqliteDB{}
 
 type sqliteDB struct {
-	db sqlxDB
+	db           sqlxDB
+	photoBuckets []int
 }
 
 func (s *sqliteDB) Close() error {
@@ -23,7 +25,8 @@ func (s *sqliteDB) Close() error {
 func (s *sqliteDB) Debug() Database {
 	if db, ok := s.db.(*sqlx.DB); ok {
 		return &sqliteDB{
-			db: &logDB{db},
+			db:           &logDB{db},
+			photoBuckets: s.photoBuckets,
 		}
 	}
 
@@ -31,21 +34,19 @@ func (s *sqliteDB) Debug() Database {
 }
 
 func Initialize(root string) (Database, error) {
-	var db *sqlx.DB
-	var err error
+	dsn := ":memory:"
+	if root != ":memory:" {
+		path := &url.URL{Path: filepath.ToSlash(filepath.Join(root, "fily.db"))}
+		dsn = "file:" + path.EscapedPath()
+	}
+	// Our explicit transactions write. Reserve the writer before reading so photo
+	// indexing cannot invalidate the snapshot used to assign faces to people.
+	db, err := sqlx.Open("sqlite3", dsn+"?_foreign_keys=on&_txlock=immediate")
+	if err != nil {
+		return nil, err
+	}
 	if root == ":memory:" {
-		db, err = sqlx.Open("sqlite3", root)
-	} else {
-		db, err = sqlx.Open("sqlite3", filepath.Join(root, "fily.db"))
-	}
-	if err != nil {
-		return nil, err
-	}
-
-	// todo this should always be true
-	_, err = db.Exec("PRAGMA foreign_keys = ON")
-	if err != nil {
-		return nil, err
+		db.SetMaxOpenConns(1)
 	}
 
 	_, err = db.Exec(`CREATE TABLE IF NOT EXISTS migrations (timestamp INTEGER PRIMARY KEY  NOT NULL  UNIQUE )`)

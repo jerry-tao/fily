@@ -22,100 +22,35 @@ const (
 var _ FileSystem = &fsDB{}
 
 func NewFS(db db.Database) FileSystem {
-	return &fsDB{db: db}
+	return NewFSWithHashPolicy(db, nil)
+}
+
+// NewFSWithHashPolicy snapshots the current policy at the start of each bucket operation.
+func NewFSWithHashPolicy(db db.Database, hashAll func() bool) FileSystem {
+	return &fsDB{db: db, hashAll: hashAll}
 }
 
 type fsDB struct {
-	db db.Database
+	hashAll func() bool
+	db      db.Database
 }
 
 var ErrInvalidPath = errors.New("invalid path")
 
 func (fs *fsDB) Rename(source, target string) error {
-	sourceBucket, err := fs.bucket(source)
-	if err != nil {
-		return err
+	// Other filesystem callers can pass an existing directory as a container.
+	if info, err := fs.Stat(target); err == nil && info.IsDir() {
+		target = path.Join(target, path.Base(source))
 	}
-	sourceFile, err := sourceBucket.Stat(source)
-	if err != nil {
-		return err
-	}
-
-	targetBucket, err := fs.bucket(target)
-	if err != nil {
-		return err
-	}
-	var dirTarget bool
-	targetFile, err := targetBucket.Stat(target)
-	switch {
-	case err == nil:
-		dirTarget = targetFile.IsDir()
-		if !dirTarget {
-			if err = fs.RemoveAll(target); err != nil {
-				return err
-			}
-		}
-	case errors.Is(err, os.ErrNotExist):
-		// do nothing
-	default:
-		return err
-	}
-	targetPath := filepath.Join(targetBucket.bucket.Location, targetBucket.cleanName(target))
-	if dirTarget {
-		targetPath = filepath.Join(targetPath, sourceFile.Name())
-	}
-	if err = os.Rename(sourceFile.AbsPath(), targetPath); err != nil {
-		return err
-	}
-
-	// TODO add a way to query include self
-	// todo cleanname return the path should start with "/"
-	files, _, err := fs.db.ListFile(targetBucket.bucket.ID, "/"+sourceBucket.cleanName(source), "", 0, 0)
-	if err != nil {
-		return err
-	}
-	if dbStatus, ok := sourceFile.(*dbs); ok {
-		files = append(files, dbStatus.file)
-	}
-	for _, file := range files {
-		// source /dir/source   target /to/target (isdir)
-		// after /to/target/source
-		// source /dir/source   target /to/target (isfile)
-		// after /to/target (replace dir/source
-		// source /dir/source/file.txt
-		// target /to/target
-
-		file.Path = fs.getTargetPath(file.Path, sourceBucket.cleanName(source), targetBucket.cleanName(target), dirTarget)
-		file.Directory = path.Dir(file.Path)
-		file.Name = path.Base(file.Path)
-		file.BucketID = targetBucket.bucket.ID
-		err = fs.db.UpdateFile(file)
-		if err != nil {
-			return err
-		}
-	}
-
-	return nil
-}
-
-func (fs *fsDB) getTargetPath(sourcePath, source, target string, isDir bool) string {
-	if isDir {
-		if !strings.HasPrefix(target, "/") {
-			target = "/" + target
-		}
-		if !strings.HasSuffix(target, "/") {
-			target = target + "/"
-		}
-
-		return strings.Replace(sourcePath, path.Dir("/"+source), target, 1)
-	}
-
-	return strings.Replace(sourcePath, source, target, 1)
+	return fs.renameTree(source, target, true, false)
 }
 
 func (fs *fsDB) OpenFile(name string, flag int, perm os.FileMode) (File, error) {
 	name = strings.TrimPrefix(name, "/")
 	if name == "" {
+		if flag&(os.O_CREATE|os.O_TRUNC) != 0 {
+			return nil, os.ErrPermission
+		}
 		buckets, err := fs.db.ListBucket()
 		if err != nil {
 			return nil, err
@@ -152,6 +87,36 @@ func (fs *fsDB) OpenFile(name string, flag int, perm os.FileMode) (File, error) 
 		return nil, err
 	}
 
+	if flag&(os.O_CREATE|os.O_TRUNC) != 0 {
+		if flag != os.O_RDWR|os.O_CREATE|os.O_TRUNC {
+			return nil, os.ErrInvalid
+		}
+		target, err := resolveDAVPath(bucket, name, false)
+		if err != nil {
+			return nil, err
+		}
+		info, err := os.Lstat(target)
+		if err == nil {
+			if !info.Mode().IsRegular() {
+				return nil, os.ErrPermission
+			}
+			perm = info.Mode().Perm()
+		} else if !os.IsNotExist(err) {
+			return nil, err
+		}
+		stage, err := bucket.stageFile(name, perm)
+		if err != nil {
+			return nil, err
+		}
+		stage.callback = func(file *dbf) error {
+			target, err := resolveDAVPath(bucket, name, false)
+			if err != nil {
+				return err
+			}
+			return bucket.storeFile(file, target)
+		}
+		return stage, nil
+	}
 	return bucket.Open(name)
 }
 
@@ -223,7 +188,11 @@ func (fs *fsDB) Move(source string, target string) error {
 		}
 	}
 	// We al
-	err = os.Rename(sourceFile.AbsPath(), filepath.Join(targetFile.AbsPath(), sourceFile.Name()))
+	dst := filepath.Join(targetFile.AbsPath(), sourceFile.Name())
+	if IsBucketMarker(targetBucket.bucket.Location, dst) {
+		return os.ErrPermission
+	}
+	err = os.Rename(sourceFile.AbsPath(), dst)
 	if err != nil {
 		return err
 	}
@@ -269,7 +238,7 @@ func (fs *fsDB) WalkFile(root string, walkFn filepath.WalkFunc) error {
 	}
 
 	for _, bucket := range buckets {
-		b := &dbb{fs.db, bucket}
+		b := fs.bucketFS(bucket)
 		err := b.walkInternal("/", walkFn)
 		if err != nil {
 			return err
@@ -395,13 +364,23 @@ func (fs *fsDB) bucket(name string) (*dbb, error) {
 		// TODO wrap error
 		return nil, err
 	}
-	d := &dbb{fs.db, b}
-
+	d := fs.bucketFS(b)
+	relative := strings.TrimPrefix(path.Clean("/"+d.cleanName(name)), "/")
+	top, _, _ := strings.Cut(relative, "/")
+	if strings.EqualFold(top, ".tmp") {
+		return nil, os.ErrPermission
+	}
+	if IsBucketMarker(b.Location, filepath.Join(b.Location, d.cleanName(name))) {
+		return nil, os.ErrPermission
+	}
+	if err := CheckBucketMarker(b.Location, b.MarkerID); err != nil {
+		return nil, err
+	}
 	return d, nil
 }
 
 func (fs *fsDB) walkBucket(b *db.Bucket, root string, fn WalkFunc) error {
-	d := &dbb{fs.db, b}
+	d := fs.bucketFS(b)
 
 	return d.Walk(root, fn)
 }
@@ -413,17 +392,32 @@ func (fs *fsDB) Index() error {
 		return err
 	}
 
+	var failures IndexFailures
+	var deferred error
 	for _, b := range buckets {
 		if err := fs.indexBucket(b); err != nil {
-			return err
+			var partial IndexFailures
+			var pending DeferredPaths
+			if errors.As(err, &pending) {
+				deferred = errors.Join(deferred, pending)
+			}
+			if errors.As(err, &partial) {
+				failures += partial
+			} else if len(pending) == 0 {
+				return err
+			}
 		}
 	}
+	if failures > 0 {
+		return errors.Join(deferred, failures)
+	}
+	return deferred
+}
 
-	return nil
+func (fs *fsDB) bucketFS(b *db.Bucket) *dbb {
+	return &dbb{db: fs.db, bucket: b, hashAll: fs.hashAll != nil && fs.hashAll()}
 }
 
 func (fs *fsDB) indexBucket(b *db.Bucket) error {
-	buckets := &dbb{fs.db, b}
-
-	return buckets.Index()
+	return fs.bucketFS(b).Index()
 }

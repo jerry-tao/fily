@@ -372,6 +372,10 @@ func TestFsDB_Index(t *testing.T) {
 		Name:     "test",
 		Location: filepath.Join(base, "buckets", "tb"),
 	}
+	bucket.MarkerID, err = BindBucketMarker(bucket.Location, "")
+	if err != nil {
+		t.Fatal(err)
+	}
 	err = database.CreateBucket(bucket)
 	fileSystem := NewFS(database)
 	err = fileSystem.Index()
@@ -445,25 +449,16 @@ func TestMain(m *testing.M) {
 		fmt.Println("exit here", err)
 		os.Exit(1)
 	}
-	err = d.CreateBucket(&db.Bucket{
-		Name:     "test",
-		Location: path,
-	})
-	if err != nil {
-		fmt.Println("exit there", err)
-		os.RemoveAll("testdata")
-		os.Exit(1)
+	for _, b := range []db.Bucket{{Name: "test", Location: path}, {Name: "test2", Location: path2}} {
+		b.MarkerID, err = BindBucketMarker(b.Location, "")
+		if err == nil {
+			err = d.CreateBucket(&b)
+		}
+		if err != nil {
+			panic(err)
+		}
 	}
-	err = d.CreateBucket(&db.Bucket{
-		Name:     "test2",
-		Location: path2,
-	})
-	if err != nil {
-		fmt.Println("exit there", err)
-		os.RemoveAll("testdata")
-		os.Exit(1)
-	}
-	tf = NewFS(d)
+	tf = NewFSWithHashPolicy(d, func() bool { return true })
 	time.Sleep(1 * time.Second)
 	m.Run()
 }

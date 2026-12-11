@@ -81,3 +81,43 @@ func SHA256(in io.Reader) ([]byte, error) {
 
 	return hash.Sum(nil), nil
 }
+
+const sampleBlock = 64 << 10
+
+// HashFileVersion reads the regular file seen by the metadata walk. A replacement
+// or edit during the read must not be cached as that version's checksum.
+func HashFileVersion(path string, expected os.FileInfo) ([]byte, error) {
+	return readFileVersion(path, expected, false)
+}
+
+func readFileVersion(path string, expected os.FileInfo, sample bool) ([]byte, error) {
+	if !expected.Mode().IsRegular() {
+		return nil, ErrFileChanging
+	}
+	f, err := OpenFileVersion(path, expected)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	h := xxh3.New()
+	if sample {
+		last := expected.Size() - sampleBlock
+		for _, offset := range []int64{0, last / 2, last} {
+			if _, err := io.CopyN(h, io.NewSectionReader(f, offset, sampleBlock), sampleBlock); err != nil {
+				return nil, err
+			}
+		}
+	} else {
+		n, err := io.Copy(h, f)
+		if err != nil {
+			return nil, err
+		}
+		if n != expected.Size() {
+			return nil, ErrFileChanging
+		}
+	}
+	if err := CheckFileVersion(path, expected); err != nil {
+		return nil, err
+	}
+	return h.Sum(nil), nil
+}

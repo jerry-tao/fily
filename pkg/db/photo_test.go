@@ -9,6 +9,7 @@ import (
 
 	"github.com/dsoprea/go-exif/v3"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestSqliteDB_CreatePhoto(t *testing.T) {
@@ -21,12 +22,14 @@ func TestSqliteDB_CreatePhoto(t *testing.T) {
 		BucketID:  bucket.ID,
 		Directory: "/",
 		Name:      "test.jpg",
+		Size:      8192,
 		Path:      "/test.jpg",
 	}
 	assert.NoError(t, db.CreateFile(file))
 	photo := &Photo{
-		FileID: &file.ID,
-		Time:   time.Now(),
+		FileID:                &file.ID,
+		ExposureTimeNumerator: 1, ExposureTimeDenominator: 170,
+		Time: time.Now(),
 		GPSInfo: (*GPSInfo)(&exif.GpsInfo{
 			Timestamp: time.Now(),
 		}),
@@ -40,6 +43,9 @@ func TestSqliteDB_CreatePhoto(t *testing.T) {
 	assert.NoError(t, db.CreatePhoto(photo))
 	p1, err := db.GetPhoto(photo.ID)
 	assert.Nil(t, err)
+
+	require.Equal(t, "1/170", p1.ExposureTime)
+	require.EqualValues(t, 8192, p1.FileSize)
 
 	p2, err := db.GetPhotoByFileID(file.ID)
 	assert.Nil(t, err)
@@ -272,7 +278,7 @@ func TestListPhotosReturnsPhotosWithinTimeRange(t *testing.T) {
 	}
 }
 
-func TestListOutdatedPhoto(t *testing.T) {
+func TestDeleteFileRemovesPhotoIndex(t *testing.T) {
 	os.MkdirAll("testdata", os.ModePerm)
 	defer os.RemoveAll("testdata")
 	db := initTestDatabase(t)
@@ -301,11 +307,11 @@ func TestListOutdatedPhoto(t *testing.T) {
 	if err != nil {
 		t.Errorf("expected no error, got %v", err)
 	}
-	if count != 3 {
-		t.Errorf("expected 3 photos, got %d", count)
+	if count != 0 {
+		t.Errorf("expected no outdated photos, got %d", count)
 	}
-	if len(photos) != 3 {
-		t.Errorf("expected 3 photos, got %d", len(photos))
+	if len(photos) != 0 {
+		t.Errorf("expected no outdated photos, got %d", len(photos))
 	}
 }
 
@@ -412,5 +418,38 @@ func TestCreateAlbumSuccessfully(t *testing.T) {
 	}
 	if len(albums) != 0 {
 		t.Errorf("expected 0 album, got %d", len(albums))
+	}
+}
+
+func TestGroupPhotoPagesMatchCountsAndCovers(t *testing.T) {
+	database, err := Initialize(t.TempDir())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, database.Close()) })
+	bucket := &Bucket{Name: "library", Location: t.TempDir()}
+	require.NoError(t, database.CreateBucket(bucket))
+	var ids []int
+	for i, city := range []string{"", "", "Shanghai"} {
+		file := &File{BucketID: bucket.ID, Name: fmt.Sprintf("%d.jpg", i), Path: fmt.Sprintf("/%d.jpg", i), Directory: "/"}
+		require.NoError(t, database.CreateFile(file))
+		photo := &Photo{FileID: &file.ID, City: city, Time: time.Date(2026, 12, 10, 14, 5, 0, 0, time.UTC)}
+		require.NoError(t, database.CreatePhoto(photo))
+		ids = append(ids, photo.ID)
+	}
+	reader := database.PhotosInBuckets([]int{bucket.ID})
+	page, count, err := reader.ListPhotos(0, 0, "", nil, PhotoTypeAll, nil, 1, 1)
+	require.NoError(t, err)
+	require.EqualValues(t, 3, count)
+	require.Len(t, page, 1)
+	require.Equal(t, ids[1], page[0].ID)
+	for _, kind := range []string{"city", "date"} {
+		groups, err := reader.GetPhotoGroup(kind)
+		require.NoError(t, err)
+		for _, group := range groups {
+			page, count, err := reader.ListGroupPhotos(kind, group.Key, 0, 0)
+			require.NoError(t, err)
+			require.EqualValues(t, group.Count, count)
+			require.Len(t, page, group.Count)
+			require.Equal(t, group.Cover.ID, page[len(page)-1].ID)
+		}
 	}
 }

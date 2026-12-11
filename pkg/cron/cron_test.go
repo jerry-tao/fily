@@ -42,6 +42,9 @@ func TestUpdateTaskAddsNewTask(t *testing.T) {
 	if _, ok := defaultCron.jobs[job.Name]; !ok {
 		t.Errorf("expected job %s to be added", job.Name)
 	}
+	assert.NotNil(t, NextRun(job.Name))
+	RemoveTask(job.Name)
+	assert.Nil(t, NextRun(job.Name))
 }
 
 func TestUpdateTaskReplacesExistingTask(t *testing.T) {

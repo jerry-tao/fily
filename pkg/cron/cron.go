@@ -22,16 +22,15 @@ func (s1 *singleton) updateTask(job *Job) error {
 	s1.m.Lock()
 	defer s1.m.Unlock()
 
-	if id, ok := s1.jobs[job.Name]; ok {
-		s1.c.Remove(id)
-	}
-
 	id, err := s1.c.AddFunc(job.Spec, s1.generateFunc(job))
 	if err != nil {
 		log.Errorf("failed to add task %s: %v", job.Name, err)
 		return err
 	}
 
+	if previous, ok := s1.jobs[job.Name]; ok {
+		s1.c.Remove(previous)
+	}
 	s1.jobs[job.Name] = id
 
 	return nil
@@ -90,7 +89,33 @@ func UpdateTask(j *Job) error {
 	return defaultCron.updateTask(j)
 }
 
+func RemoveTask(name string) {
+	s := defaultCron
+	s.m.Lock()
+	defer s.m.Unlock()
+	if id, ok := s.jobs[name]; ok {
+		s.c.Remove(id)
+		delete(s.jobs, name)
+	}
+}
+
 func ValidateSpec(spec string) error {
 	_, err := cron.ParseStandard(spec)
 	return err
+}
+
+// NextRun returns the scheduler's next trigger, or nil for an unscheduled job.
+func NextRun(name string) *time.Time {
+	s := defaultCron
+	s.m.Lock()
+	defer s.m.Unlock()
+	id, ok := s.jobs[name]
+	if !ok {
+		return nil
+	}
+	next := s.c.Entry(id).Next
+	if next.IsZero() {
+		return nil
+	}
+	return &next
 }

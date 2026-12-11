@@ -3,6 +3,7 @@
 package fs
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/jerry-tao/fily/pkg/log"
 	"github.com/shirou/gopsutil/v4/disk"
+	"golang.org/x/sys/windows"
 )
 
 func IsHidden(path string) bool {
@@ -93,9 +95,30 @@ func CopyFile(src, dst string) error {
 }
 
 func MakeHidden(path string) error {
-	cmd := exec.Command("attrib", "+h", path)
-	if err := cmd.Run(); err != nil {
-		log.Error("create hidden fold fail", err)
+	p, err := syscall.UTF16PtrFromString(path)
+	if err != nil {
+		return err
 	}
-	return nil
+	attrs, err := syscall.GetFileAttributes(p)
+	if err != nil {
+		return err
+	}
+	return syscall.SetFileAttributes(p, attrs|syscall.FILE_ATTRIBUTE_HIDDEN)
+}
+
+// Omit FILE_SHARE_WRITE to detect an open writer even while a copy is paused.
+func openStableFile(filename string) (*os.File, error) {
+	name, err := windows.UTF16PtrFromString(filename)
+	if err != nil {
+		return nil, err
+	}
+	handle, err := windows.CreateFile(name, windows.GENERIC_READ,
+		windows.FILE_SHARE_READ|windows.FILE_SHARE_DELETE, nil, windows.OPEN_EXISTING, windows.FILE_ATTRIBUTE_NORMAL, 0)
+	if err != nil {
+		if errors.Is(err, windows.ERROR_SHARING_VIOLATION) {
+			err = errors.Join(ErrFileChanging, err)
+		}
+		return nil, &os.PathError{Op: "open", Path: filename, Err: err}
+	}
+	return os.NewFile(uintptr(handle), filename), nil
 }

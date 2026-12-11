@@ -1,14 +1,9 @@
 package sync
 
 import (
-	"encoding/json"
-	"errors"
 	"fmt"
-	"os"
 
-	"github.com/jerry-tao/fily/pkg/synced"
 	"github.com/spf13/cobra"
-	"github.com/spf13/viper"
 )
 
 var indexCmd = &cobra.Command{
@@ -20,23 +15,7 @@ var indexCmd = &cobra.Command{
 }
 
 func executeIndex(cmd *cobra.Command, args []string) error {
-	configFile := viper.GetString("config")
-	if configFile == "" {
-		return errors.New("config is required")
-	}
-	file, err := os.Open(configFile)
-	if err != nil {
-		return err
-	}
-	defer file.Close()
-
-	var config synced.Config
-	err = json.NewDecoder(file).Decode(&config)
-	if err != nil {
-		return err
-	}
-
-	service, err := synced.NewService(&config)
+	service, err := loadRecoveryService()
 	if err != nil {
 		return err
 	}

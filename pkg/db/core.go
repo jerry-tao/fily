@@ -2,6 +2,7 @@ package db
 
 import (
 	"path/filepath"
+	"strings"
 
 	sq "github.com/Masterminds/squirrel"
 	"github.com/jerry-tao/fily/pkg/log"
@@ -9,28 +10,49 @@ import (
 
 // CreateBucket will set ID when return
 func (s *sqliteDB) CreateBucket(bucket *Bucket) error {
-	// TODO so we keep columns in model or here?
+	return s.RegisterBucket(bucket, nil)
+}
+
+// RegisterBucket checks database constraints before publishing a source
+// marker. A failed binding rolls back the registration.
+func (s *sqliteDB) RegisterBucket(bucket *Bucket, bind func(string) error) error {
+	var marker any = bucket.MarkerID
+	if bucket.MarkerID == "" {
+		marker = sq.Expr("lower(hex(randomblob(16)))")
+	}
 	sql, args, err := sq.
-		Insert("buckets").Columns(bucket.Columns()...).
-		Values(bucket.Values()...).ToSql()
+		Insert("buckets").Columns(append(bucket.Columns(), "marker_id")...).
+		Values(append(bucket.Values(), marker)...).ToSql()
 	if err != nil {
 		return err
 	}
-	result, err := s.db.Exec(sql, args...)
+	tx, err := s.db.Begin()
 	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var id int
+	var markerID string
+	if err = tx.QueryRow(sql+" RETURNING id, marker_id", args...).Scan(&id, &markerID); err != nil {
 		return wrapError(err)
 	}
-	id, err := result.LastInsertId()
-	bucket.ID = int(id)
-
-	return err
+	if bind != nil {
+		if err := bind(markerID); err != nil {
+			return err
+		}
+	}
+	if err = tx.Commit(); err != nil {
+		return err
+	}
+	bucket.ID, bucket.MarkerID = id, markerID
+	return nil
 }
 
 func (s *sqliteDB) GetBucket(id int) (*Bucket, error) {
 	sql, args, err := sq.Select("buckets.*,COALESCE(SUM(files.size), 0) AS size").
 		From("buckets").
 		LeftJoin("files ON files.bucket_id = buckets.id").
-		Where(sq.Eq{"buckets.id": id}).ToSql()
+		Where(sq.Eq{"buckets.id": id}).GroupBy("buckets.id").ToSql()
 	if err != nil {
 		return nil, err
 	}
@@ -78,8 +100,14 @@ func (s *sqliteDB) UpdateBucket(bucket *Bucket) error {
 	if err != nil {
 		return err
 	}
-	_, err = s.db.Exec(sql, args...)
-
+	result, err := s.db.Exec(sql, args...)
+	if err != nil {
+		return err
+	}
+	rows, err := result.RowsAffected()
+	if err == nil && rows == 0 {
+		return ErrNotFound
+	}
 	return err
 }
 
@@ -139,6 +167,33 @@ func (s *sqliteDB) CreateFile(file *File) error {
 	return err
 }
 
+// StoreUploadedFile keeps the same file ID on overwrite. Holding the write
+// transaction through the rename orders concurrent uploads to the same path.
+func (s *sqliteDB) StoreUploadedFile(file *File, publish func() error) error {
+	query, args, err := sq.Insert("files").
+		Columns(file.Columns()...).
+		Values(file.Values()...).
+		Suffix(`ON CONFLICT(bucket_id, path) DO UPDATE SET
+			name = excluded.name, directory = excluded.directory, is_dir = excluded.is_dir,
+			checksum = excluded.checksum, size = excluded.size, mod_time = excluded.mod_time,
+			mod = excluded.mod, ext = excluded.ext`).ToSql()
+	if err != nil {
+		return err
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err = tx.Exec(query, args...); err != nil {
+		return err
+	}
+	if err = publish(); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 func (s *sqliteDB) GetFile(bucketID int, path string) (*File, error) {
 	// todo why not just use id
 	sql, args, err := sq.Select("*").
@@ -185,6 +240,12 @@ func (s *sqliteDB) UpdateFile(file *File) error {
 	return err
 }
 
+func (s *sqliteDB) IndexedFiles(bucketID int) ([]*File, error) {
+	var files []*File
+	err := s.db.Select(&files, "SELECT * FROM files WHERE bucket_id=?", bucketID)
+	return files, err
+}
+
 // todo dir size not correct
 // 主要是不知道系统分隔符是什么
 // TODO 这里的dir逻辑有问题
@@ -206,8 +267,8 @@ func (s *sqliteDB) ListFile(bucketID int, dir, prefix string, offset, limit uint
 
 	// 添加目录过滤条件,
 	if dir != "" {
-		queryBuilder = queryBuilder.Where(sq.Eq{"files.directory": dir})
-		countBuilder = countBuilder.Where(sq.Eq{"directory": dir})
+		queryBuilder = queryBuilder.Where(sq.Eq{"files.directory": dir}).Where(sq.NotEq{"files.path": dir})
+		countBuilder = countBuilder.Where(sq.Eq{"directory": dir}).Where(sq.NotEq{"path": dir})
 	} else if prefix != "" {
 		queryBuilder = queryBuilder.Where(sq.Like{"files.path": prefix + "%"})
 		countBuilder = countBuilder.Where(sq.Like{"path": prefix + "%"})
@@ -256,6 +317,13 @@ func (s *sqliteDB) DeleteFile(id int) error {
 	}
 	_, err = s.db.Exec(sql, args...)
 
+	return err
+}
+
+// DeleteFileTree matches the indexed path and its descendants literally.
+func (s *sqliteDB) DeleteFileTree(bucketID int, path string) error {
+	_, err := s.db.Exec(`DELETE FROM files WHERE bucket_id = ?
+		AND (path = ? OR instr(path, ?) = 1)`, bucketID, path, strings.TrimSuffix(path, "/")+"/")
 	return err
 }
 

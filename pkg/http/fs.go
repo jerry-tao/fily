@@ -1,0 +1,177 @@
+package http
+
+import (
+	"encoding/hex"
+	"mime"
+	"net/http"
+	"os"
+
+	"github.com/jerry-tao/fily/pkg/fs"
+	"github.com/jerry-tao/fily/pkg/log"
+)
+
+func NewFileService(fs fs.FileSystem) *FileService {
+	return &FileService{fs: fs}
+}
+
+type FileService struct {
+	fs fs.FileSystem
+}
+
+func (s *FileService) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
+	switch request.Method {
+	case http.MethodGet:
+		s.GetFile(writer, request)
+	case http.MethodPost, http.MethodPut:
+		s.PostFile(writer, request)
+	case http.MethodDelete:
+		s.DeleteFile(writer, request)
+	}
+}
+
+// GetFile is a http handler to get file from file system
+// Currently, it only support get file, not support get dir.
+func (s *FileService) GetFile(writer http.ResponseWriter, request *http.Request) {
+	// So we assume the file is /{bucketName}/{filePath} or /{bucketId}/{fileId}
+	// if we use id based, just use the id will be enough.
+	// To be honest, id based is easier to implement. but name based is more user friendly.
+	// don't make it too complex, just use ID based.
+	path := request.URL.Path
+	if path == "" || path == "/" {
+		writer.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	fileStat, err := s.fs.Stat(path)
+	if err != nil {
+		writer.WriteHeader(http.StatusNotFound)
+		return
+	}
+	if fileStat.IsDir() {
+		writer.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	if request.URL.Query().Get("preview") == "1" {
+		s.servePreview(writer, request, fileStat)
+		return
+	}
+	file, err := s.fs.Open(path)
+	if err != nil {
+		writer.WriteHeader(http.StatusInternalServerError)
+		return
+	}
+	defer file.Close()
+	// Set the Content-Disposition header to suggest a filename
+	writer.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": fileStat.Name()}))
+	http.ServeContent(writer, request, fileStat.Name(), fileStat.ModTime(), file)
+}
+
+func (s *FileService) PostFile(writer http.ResponseWriter, request *http.Request) {
+	// If it's dir, we used query param to create dir.
+	q := request.URL.Query()
+	isCopy := q.Has("copy")
+	isMove := q.Has("move")
+	isDir := q.Has("dir")
+	fileName := q.Get("file")
+	source := q.Get("source")
+	// TODO it's should not be a handle(w,r) func
+	if isCopy {
+		if err := s.handleCopy(source, fileName); err != nil {
+			ErrorResponse(err, writer)
+		}
+
+		writer.WriteHeader(http.StatusOK)
+
+		return
+	}
+	if isMove {
+		if err := s.handleMove(source, fileName); err != nil {
+			ErrorResponse(err, writer)
+		}
+
+		writer.WriteHeader(http.StatusOK)
+
+		return
+	}
+	if isDir {
+		if err := s.handleDir(fileName); err != nil {
+			ErrorResponse(err, writer)
+		}
+
+		writer.WriteHeader(http.StatusOK)
+
+		return
+	}
+
+	s.handleUpload(request, writer)
+}
+
+// TODO why do we need a db anyway
+// TODO 返回的err不是404，而是500
+func (s *FileService) DeleteFile(writer http.ResponseWriter, request *http.Request) {
+	file := request.URL.Path
+	if file == "" || file == "/" {
+		writer.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	err := s.fs.RemoveAll(file)
+	if err != nil {
+		writer.WriteHeader(http.StatusInternalServerError)
+		return
+	}
+
+	writer.WriteHeader(http.StatusOK)
+}
+
+func (s *FileService) handleCopy(source, target string) error {
+	return s.fs.Copy(source, target)
+}
+
+func (s *FileService) handleMove(source, target string) error {
+	return s.fs.Move(source, target)
+}
+
+func (s *FileService) handleDir(dir string) error {
+	return s.fs.MkdirAll(dir, os.ModePerm)
+}
+
+func (s *FileService) handleUpload(request *http.Request, writer http.ResponseWriter) {
+	fileName := request.URL.Query().Get("file")
+	file, handler, err := request.FormFile("file")
+
+	if err != nil {
+		http.Error(writer, "Unable to retrieve file", http.StatusBadRequest)
+		return
+	}
+	defer file.Close()
+	targetFile, err := s.fs.Create(fileName)
+	if err != nil {
+		log.Error(err.Error())
+		writer.WriteHeader(http.StatusInternalServerError)
+
+		return
+	}
+
+	checksumStr := request.Header.Get("Content-Checksum")
+	if checksumStr != "" {
+		checksum, err := hex.DecodeString(checksumStr)
+		if err != nil {
+			log.Error(err.Error())
+		}
+
+		targetFile.SetChecksum(checksum)
+	}
+
+	targetFile.SetSize(handler.Size)
+	if _, err = targetFile.ReadFrom(file); err != nil {
+		_ = targetFile.Close()
+		log.Error(err)
+		writer.WriteHeader(http.StatusInternalServerError)
+		return
+	}
+	if err = targetFile.Close(); err != nil {
+		log.Error(err)
+		writer.WriteHeader(http.StatusInternalServerError)
+		return
+	}
+	writer.WriteHeader(http.StatusOK)
+}

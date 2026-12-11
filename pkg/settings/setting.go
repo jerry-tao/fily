@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"strconv"
 
@@ -153,6 +154,12 @@ type SettingItem struct {
 }
 
 func Register(setting Setting) error {
+	// Preserve the defaults when merging values from an existing data directory.
+	setting.Items = slices.Clone(setting.Items)
+	for i, item := range setting.Items {
+		copy := *item
+		setting.Items[i] = &copy
+	}
 	err := setting.Validate()
 	if err != nil {
 		return err
@@ -263,39 +270,75 @@ var (
 )
 
 func Update(setting *Setting) error {
-	defer eventbus.Emit("settings.update", setting.Group)
-
-	return db.Update(func(tx *bolt.Tx) error {
-		bucket := tx.Bucket([]byte(settingsBucket))
-		raw := bucket.Get([]byte(setting.Group))
-		if raw == nil {
-			return ErrSettingNotFound
-		}
-
-		var existSetting Setting
-		if err := json.Unmarshal(raw, &existSetting); err != nil {
-			return err
-		}
-
+	return editSetting(setting.Group, func(existSetting *Setting) (bool, error) {
 		for _, i := range setting.Items {
 			for _, item := range existSetting.Items {
 				if item.Key == i.Key {
 					var err error
 					item.Value, err = resolveValue(item.Type, i.Value)
 					if err != nil {
-						return err
+						return false, err
 					}
 				}
 			}
 		}
 
-		raw, err := json.Marshal(&existSetting)
+		return true, nil
+	})
+}
+
+// FilterListInt removes obsolete IDs without overwriting concurrent setting changes.
+func FilterListInt(group, key string, keep func(int) bool) error {
+	return UpdateListInt(group, key, func(ids []int) ([]int, error) {
+		return slices.DeleteFunc(ids, func(id int) bool { return !keep(id) }), nil
+	})
+}
+
+// UpdateListInt applies a change against the latest stored list in one transaction.
+func UpdateListInt(group, key string, update func([]int) ([]int, error)) error {
+	return editSetting(group, func(setting *Setting) (bool, error) {
+		for _, item := range setting.Items {
+			if item.Key == key && item.Type == SettingTypeList {
+				before := setting.ListInt(key)
+				after, err := update(slices.Clone(before))
+				if err != nil || slices.Equal(before, after) {
+					return false, err
+				}
+				item.Value = after
+				return true, nil
+			}
+		}
+		return false, ErrSettingNotFound
+	})
+}
+
+func editSetting(group string, edit func(*Setting) (bool, error)) error {
+	var changed bool
+	err := db.Update(func(tx *bolt.Tx) error {
+		bucket := tx.Bucket([]byte(settingsBucket))
+		raw := bucket.Get([]byte(group))
+		if raw == nil {
+			return ErrSettingNotFound
+		}
+		var stored Setting
+		if err := json.Unmarshal(raw, &stored); err != nil {
+			return err
+		}
+		var err error
+		changed, err = edit(&stored)
+		if err != nil || !changed {
+			return err
+		}
+		raw, err = json.Marshal(&stored)
 		if err != nil {
 			return err
 		}
-
-		return bucket.Put([]byte(existSetting.Group), raw)
+		return bucket.Put([]byte(group), raw)
 	})
+	if err == nil && changed {
+		eventbus.Emit("settings.update", group)
+	}
+	return err
 }
 
 var ErrNilValue = errors.New("nil value")

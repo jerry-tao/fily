@@ -166,14 +166,15 @@ func TestSqliteDB_ReRecognition(t *testing.T) {
 	assert.Nil(t, err)
 	assert.Len(t, re, 1)
 
-	err = db.ReRecognize(face.ID)
+	err = db.ReRecognize(photo.ID)
+	assert.NoError(t, err)
 	_, total, err = db.ListUndetectedPhotos(0, 0)
 	assert.Nil(t, err)
 	assert.Equal(t, int64(1), total)
 
 	re, err = db.ListRecognize(face.ID)
 	assert.Nil(t, err)
-	assert.Len(t, re, 0)
+	assert.Len(t, re, 1, "a pending scan must preserve existing membership")
 }
 
 func TestSqliteDB_DeleteRecognition(t *testing.T) {

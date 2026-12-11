@@ -2,6 +2,7 @@ package db
 
 import (
 	"errors"
+	"strings"
 	"time"
 
 	sq "github.com/Masterminds/squirrel"
@@ -23,7 +24,7 @@ func Limit(limit uint64) Options {
 func Offset(offset uint64) Options {
 	return func(sb sq.SelectBuilder) sq.SelectBuilder {
 		if offset != 0 {
-			sb.Offset(offset)
+			return sb.Offset(offset)
 		}
 
 		return sb
@@ -64,23 +65,42 @@ func If(condition bool, f func() Options) Options {
 }
 
 func (s *sqliteDB) CreatePhoto(photo *Photo) error {
+	var assignments []string
+	for _, column := range photo.Columns() {
+		assignments = append(assignments, column+"=excluded."+column)
+	}
+	assignments = append(assignments, "needs_metadata_scan=0")
 	sql, args, err := sq.
 		Insert("photos").
 		Columns(photo.Columns()...).
 		Values(photo.Values()...).
+		Suffix("ON CONFLICT(file_id) DO UPDATE SET " + strings.Join(assignments, ",") + " RETURNING id").
 		ToSql()
 	if err != nil {
 		return err
 	}
-	result, err := s.db.Exec(sql, args...)
-	if err != nil {
-		return err
-	}
-	id, err := result.LastInsertId()
-	photo.ID = int(id)
-
-	return err
+	return s.db.QueryRow(sql, args...).Scan(&photo.ID)
 }
+
+// PhotosInBuckets returns a reader for one snapshot of the configured sources.
+func (s *sqliteDB) PhotosInBuckets(ids []int) PhotoReader {
+	return &sqliteDB{db: s.db, photoBuckets: append([]int{}, ids...)}
+}
+
+func (s *sqliteDB) photoRows(columns ...string) sq.SelectBuilder {
+	rows := sq.Select(columns...).From("photos").
+		Join("files ON files.id = photos.file_id").
+		Join("buckets ON buckets.id = files.bucket_id")
+	if s.photoBuckets != nil {
+		rows = rows.Where(sq.Eq{"files.bucket_id": s.photoBuckets})
+	}
+	return rows
+}
+
+const photoColumns = `photos.*, files.name AS file_name, files.path AS file_path, coalesce(files.size, 0) AS file_size,
+ buckets.id AS bucket_id, buckets.name AS bucket_name,
+ CASE WHEN photos.exposure_time_numerator > 0 AND photos.exposure_time_denominator > 0
+ THEN printf('%d/%d', photos.exposure_time_numerator, photos.exposure_time_denominator) ELSE '' END AS exposure_display`
 
 func (s *sqliteDB) ListPhotos(
 	bucketID int,
@@ -91,20 +111,64 @@ func (s *sqliteDB) ListPhotos(
 	live *bool,
 	offset, limit uint64,
 ) ([]*Photo, int64, error) {
-	// 构建查询
-	queryBuilder := sq.Select("photos.*, files.name as file_name, files.path as file_path").
-		From("photos").
-		InnerJoin("files ON photos.file_id = files.id")
-	countBuilder := sq.Select("COUNT(1)").From("photos").InnerJoin("files ON photos.file_id = files.id")
-	opts := buildPhotoOptions(bucketID, albumID, city, timeRange, photoType, live, offset, limit)
-
-	for _, opt := range opts {
-		queryBuilder = opt(queryBuilder)
-		countBuilder = opt(countBuilder)
+	base := s.photoRows()
+	for _, opt := range buildPhotoOptions(bucketID, albumID, city, timeRange, photoType, live) {
+		base = opt(base)
 	}
-	// TODO make it param
-	queryBuilder.OrderBy("photos.time DESC")
+	return s.photoPage(base, offset, limit)
+}
 
+func (s *sqliteDB) ListGroupPhotos(group, key string, offset, limit uint64) ([]*Photo, int64, error) {
+	column, err := photoGroupKey(group)
+	if err != nil {
+		return nil, 0, err
+	}
+	return s.photoPage(s.photoRows().Where(sq.Eq{column: key}), offset, limit)
+}
+
+// Count media directly in each indexed directory, including empty folders and sources.
+type PhotoFolder struct {
+	BucketID   int    `db:"bucket_id" json:"bucketId"`
+	BucketName string `db:"bucket_name" json:"bucketName"`
+	Path       string `db:"folder_path" json:"path"`
+	Count      int    `db:"count" json:"count"`
+}
+
+const photoDirectory = "coalesce(nullif(rtrim(files.directory, '/'), ''), '/')"
+
+func (s *sqliteDB) ListPhotoFolders() ([]PhotoFolder, error) {
+	rows := sq.Select("buckets.id AS bucket_id", "buckets.name AS bucket_name",
+		"CASE WHEN files.is_dir THEN files.path ELSE "+photoDirectory+" END AS folder_path", "count(photos.id) AS count").
+		From("buckets").
+		LeftJoin("files ON files.bucket_id = buckets.id").
+		LeftJoin("photos ON photos.file_id = files.id").
+		GroupBy("buckets.id", "folder_path").
+		OrderBy("buckets.name COLLATE NOCASE", "buckets.id", "folder_path")
+	if s.photoBuckets != nil {
+		rows = rows.Where(sq.Eq{"buckets.id": s.photoBuckets})
+	}
+	query, args, err := rows.ToSql()
+	if err != nil {
+		return nil, err
+	}
+	folders := make([]PhotoFolder, 0)
+	err = s.db.Select(&folders, query, args...)
+	return folders, err
+}
+
+func (s *sqliteDB) ListFolderPhotos(bucketID int, directory string, offset, limit uint64) ([]*Photo, int64, error) {
+	rows := s.photoRows().Where(sq.Eq{"files.bucket_id": bucketID, photoDirectory: directory})
+	return s.photoPage(rows, offset, limit)
+}
+
+func (s *sqliteDB) photoPage(base sq.SelectBuilder, offset, limit uint64) ([]*Photo, int64, error) {
+	queryBuilder := base.Columns(photoColumns).OrderBy("photos.time DESC", "photos.id DESC")
+	countBuilder := base.Columns("COUNT(*)")
+	if limit > 0 {
+		queryBuilder = queryBuilder.Limit(limit).Offset(offset)
+	} else if offset > 0 {
+		queryBuilder = queryBuilder.Suffix("LIMIT -1 OFFSET ?", offset)
+	}
 	querySQL, queryArgs, err := queryBuilder.ToSql()
 	if err != nil {
 		return nil, 0, err
@@ -129,10 +193,8 @@ func (s *sqliteDB) ListPhotos(
 	return photos, count, nil
 }
 
-func buildPhotoOptions(bucketID int, albumID int, city string, timeRange []int64, photoType PhotoType, live *bool, offset, limit uint64) []Options {
+func buildPhotoOptions(bucketID int, albumID int, city string, timeRange []int64, photoType PhotoType, live *bool) []Options {
 	return []Options{
-		Limit(limit),
-		Offset(offset),
 		Eq("files.bucket_id", bucketID, 0),
 		Eq("photos.city", city, ""),
 		If(len(timeRange) == 2, func() Options {
@@ -205,18 +267,8 @@ func (s *sqliteDB) OutdatedPhotos(offset, limit uint64) ([]ID, int64, error) {
 	return photos, count, nil
 }
 
-// Can't be nil
-// If the file already be deleted, the photo will be deleted when check the buckets,
-// so we just return norows here..
 func (s *sqliteDB) GetPhoto(id int) (*Photo, error) {
-	sql, args, err := sq.Select("photos.*",
-		"files.name as file_name",
-		"files.path as file_path",
-		//"buckets.id as bucket_id",
-		"buckets.location as bucket_location").
-		From("photos").
-		InnerJoin("files ON photos.file_id = files.id").
-		InnerJoin("buckets ON files.bucket_id = buckets.id").
+	sql, args, err := s.photoRows(photoColumns, "buckets.location AS bucket_location").
 		Where(sq.Eq{"photos.id": id}).
 		ToSql()
 	if err != nil {
@@ -233,57 +285,48 @@ func (s *sqliteDB) GetPhoto(id int) (*Photo, error) {
 
 var ErrInvalidGroup = errors.New("invalid group")
 
-func (s *sqliteDB) GetPhotoGroup(group string) ([]TypeItem, error) {
-	var exp string
-
+func photoGroupKey(group string) (string, error) {
 	switch group {
 	case "city":
-		exp = "city as key"
+		return "photos.city", nil
 	case "date":
-		exp = "date(time) as key"
+		return "date(photos.time)", nil
 	default:
-		return nil, ErrInvalidGroup
+		return "", ErrInvalidGroup
 	}
+}
 
-	sql, args, err := sq.Select(exp, "COUNT(1) AS count").
-		From("photos").
-		GroupBy("key").
-		OrderBy("key DESC").
-		ToSql()
+func (s *sqliteDB) GetPhotoGroup(group string) ([]TypeItem, error) {
+	key, err := photoGroupKey(group)
 	if err != nil {
 		return nil, err
 	}
 
-	items := make([]TypeItem, 0)
-	err = s.db.Select(&items, sql, args...)
+	// Select the count and a surviving cover from the same read snapshot.
+	groups := s.photoRows(key+" AS key", "COUNT(*) AS count", "MIN(photos.id) AS cover_id").
+		GroupBy("key")
+	query, args, err := sq.Select("groups.key", "groups.count", photoColumns).
+		FromSelect(groups, "groups").
+		Join("photos ON photos.id = groups.cover_id").
+		Join("files ON files.id = photos.file_id").
+		Join("buckets ON buckets.id = files.bucket_id").
+		OrderBy("groups.key DESC").ToSql()
 	if err != nil {
 		return nil, err
 	}
-	// TODO support set cover
-	for i := range items {
-		var photo Photo
-		queryBuilder := sq.Select("photos.*, files.name as file_name, files.path as file_path").
-			From("photos").
-			LeftJoin("files ON photos.file_id = files.id")
 
-		switch group {
-		case "city":
-			queryBuilder = queryBuilder.Where(sq.Eq{"city": items[i].Key})
-		case "date":
-			queryBuilder = queryBuilder.Where(sq.Eq{"date(time)": items[i].Key})
-		}
-		sql, args, err := queryBuilder.ToSql()
-		if err != nil {
-			return nil, err
-		}
-		err = s.db.Get(&photo, sql, args...)
-		if err != nil {
-			return nil, err
-		}
-
-		items[i].Cover = &photo
+	var rows []struct {
+		Key   string
+		Count int
+		Photo
 	}
-
+	if err := s.db.Select(&rows, query, args...); err != nil {
+		return nil, err
+	}
+	items := make([]TypeItem, len(rows))
+	for i := range rows {
+		items[i] = TypeItem{Key: rows[i].Key, Count: rows[i].Count, Cover: &rows[i].Photo}
+	}
 	return items, nil
 }
 
@@ -312,9 +355,7 @@ func (s *sqliteDB) DeletePhoto(id int) error {
 }
 
 func (s *sqliteDB) GetPhotoByFileID(id int) (*Photo, error) {
-	sql, args, err := sq.Select("photos.*, files.name as file_name, files.path as file_path").
-		From("photos").
-		LeftJoin("files ON photos.file_id = files.id").
+	sql, args, err := s.photoRows(photoColumns).
 		Where(sq.Eq{"photos.file_id": id}).
 		ToSql()
 	if err != nil {
@@ -330,18 +371,18 @@ func (s *sqliteDB) GetPhotoByFileID(id int) (*Photo, error) {
 }
 
 func (s *sqliteDB) ListPhotoFile(bucketID int, offset, limit uint64) ([]*File, int64, error) {
-	queryBuilder := sq.Select("files.*").
+	base := sq.Select().
 		From("files").
 		LeftJoin("photos ON photos.file_id = files.id").
-		Where(sq.Eq{"files.bucket_id": bucketID}).
-		Where(sq.Eq{"files.is_dir": false}).
-		Where("photos.id IS NULL OR files.checksum != photos.checksum")
-	countBuilder := sq.Select("COUNT(1)").
-		From("files").
-		LeftJoin("photos ON photos.file_id = files.id").
-		Where(sq.Eq{"files.bucket_id": bucketID}).
-		Where(sq.Eq{"files.is_dir": false}).
-		Where("photos.id IS NULL OR files.checksum != photos.checksum")
+		Where(sq.Eq{"files.bucket_id": bucketID, "files.is_dir": false}).
+		Where(sq.Or{
+			sq.Expr("photos.id IS NULL"),
+			sq.Expr(`coalesce(length(files.checksum),0)=0 AND (photos.source_size IS NOT files.size OR photos.source_mod_time IS NOT files.mod_time)`),
+			sq.Expr("files.checksum IS NOT photos.checksum"),
+			sq.Eq{"photos.needs_metadata_scan": true},
+		})
+	queryBuilder := base.Columns("files.*").OrderBy("files.id")
+	countBuilder := base.Columns("COUNT(1)")
 
 	if limit != 0 {
 		queryBuilder = queryBuilder.Limit(limit)
@@ -395,9 +436,16 @@ func (s *sqliteDB) CreateAlbum(album *Album) error {
 	return err
 }
 
+func (s *sqliteDB) visibleCover() sq.Sqlizer {
+	if s.photoBuckets == nil {
+		return sq.Expr("cover_id")
+	}
+	return sq.Expr("CASE WHEN cover_id IN (?) THEN cover_id ELSE 0 END AS cover_id", s.photoRows("photos.id"))
+}
+
 func (s *sqliteDB) ListAlbum() ([]*Album, error) {
-	sql, args, err := sq.Select("*").
-		From("albums").
+	sql, args, err := sq.Select("id", "name", "description").
+		Column(s.visibleCover()).From("albums").
 		OrderBy("id").
 		ToSql()
 	if err != nil {

@@ -107,48 +107,6 @@ func MakeHidden(path string) error {
 	return nil
 }
 
-// touch will trigger a create event but no write event
-// mkdir will trigger a create event but no write event
-// mv will trigger a create event(new name) and a rename event(old name)
-// big file will trigger a create->chmod->write*n->chmod event
-// more to trash will trigger rename event(on mac)
-// no sub dir support
-// so watch the dir and check the file status may not a good idea
-
-// func (b *Bucket) watch() {
-// 	watcher, err := fsnotify.NewWatcher()
-// 	if err != nil {
-// 		log.Fatal(err)
-// 	}
-// 	defer watcher.Close()
-
-// 	done := make(chan bool)
-// 	go func() {
-// 		for {
-// 			select {
-// 			case event, ok := <-watcher.Events:
-// 				if !ok {
-// 					return
-// 				}
-// 				fmt.Println("event:", event)
-// 				fmt.Println("event.Op:", event.Op)
-
-// 				if event.Op&fsnotify.Write == fsnotify.Write {
-// 					fmt.Println("modified file:", event.Name)
-// 				}
-// 			case err, ok := <-watcher.Errors:
-// 				if !ok {
-// 					return
-// 				}
-// 				log.Println("error:", err)
-// 			}
-// 		}
-// 	}()
-
-// 	err = watcher.Add("/path/to/directory")
-// 	if err != nil {
-// 		log.Fatal(err)
-// 	}
-// 	<-done
-// 	return
-// }
+func openStableFile(filename string) (*os.File, error) {
+	return os.Open(filename)
+}
