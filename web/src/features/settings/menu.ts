@@ -1,0 +1,28 @@
+import { Clock3, FolderCog, KeyRound, ScanFace } from "lucide-react";
+
+export const settingsMenu = [
+  {
+    href: "/settings/schedules",
+    name: "任务调度",
+    description: "设置文件索引、自动备份和重复文件检测的运行时间。",
+    icon: Clock3,
+  },
+  {
+    href: "/settings/keys",
+    name: "密钥管理",
+    description: "管理所有存储桶共用的备份密钥。",
+    icon: KeyRound,
+  },
+  {
+    href: "/settings/faces",
+    name: "人脸识别",
+    description: "启用或暂停后台扫描，调整提醒张数和重试失败照片。",
+    icon: ScanFace,
+  },
+  {
+    href: "/settings/sources",
+    name: "照片来源",
+    description: "选择照片库收录的存储桶。",
+    icon: FolderCog,
+  },
+];

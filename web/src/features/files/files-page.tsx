@@ -1,0 +1,267 @@
+"use client";
+
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  ChevronRight,
+  Download,
+  Eye,
+  File,
+  Folder,
+  FolderOpen,
+  LoaderCircle,
+  RotateCw,
+  Upload,
+} from "lucide-react";
+import Link from "next/link";
+import { useSearchParams } from "next/navigation";
+import { Fragment, useRef, useState } from "react";
+import { Loading, PageHeading, QueryError } from "@/components/workspace";
+import { BucketWorkspace } from "@/features/buckets/bucket-workspace";
+import { bucketsQuery, type Bucket } from "@/features/buckets/api";
+import { formatBytes, formatTime } from "@/lib/format";
+import { directoryQuery, transferUrl, uploadFile, type FileEntry } from "./api";
+import { FilePreview } from "./file-preview";
+
+function directoryUrl(id: number, path: string) {
+  return "/files?" + new URLSearchParams({ bucket: String(id), path });
+}
+
+type UploadProgress = {
+  file: File;
+  position: number;
+  total: number;
+  percent: number | undefined;
+};
+
+function Directory({ bucket, path }: { bucket: Bucket; path: string }) {
+  const client = useQueryClient();
+  const query = useQuery(directoryQuery(bucket.id, path));
+  const input = useRef<HTMLInputElement>(null);
+  const [dragging, setDragging] = useState(false);
+  const [progress, setProgress] = useState<UploadProgress | null>(null);
+  const [preview, setPreview] = useState<FileEntry | null>(null);
+  const entries = query.data?.files ?? [];
+  const upload = useMutation({
+    mutationFn: async (files: File[]) => {
+      const failures: string[] = [];
+      for (const [i, file] of files.entries()) {
+        const current = { file, position: i + 1, total: files.length };
+        setProgress({ ...current, percent: 0 });
+        try {
+          await uploadFile(bucket.name, path, file, (percent) => {
+            setProgress({ ...current, percent });
+          });
+        } catch (error) {
+          failures.push(`${file.name} · ${error instanceof Error ? error.message : "上传失败"}`);
+        }
+      }
+      setProgress(null);
+      return { count: files.length - failures.length, failures };
+    },
+    onSettled: async () => {
+      await Promise.all([
+        client.invalidateQueries({ queryKey: ["directory", bucket.id] }),
+        client.invalidateQueries({ queryKey: bucketsQuery.queryKey }),
+      ]);
+    },
+  });
+  function start(files: File[]) {
+    if (!files.length || upload.isPending || !query.data?.isDir) return;
+    if (
+      files.some((file) => entries.some((entry) => entry.name === file.name && !entry.isDir)) &&
+      !window.confirm("所选文件与当前目录中的文件同名，继续上传会覆盖同名文件。是否继续？")
+    )
+      return;
+    upload.mutate(files);
+  }
+
+  const segments = path.split("/").filter(Boolean);
+  return (
+    <section className="panel">
+      <div className="panel-bar">
+        <nav className="crumbs" aria-label="文件目录">
+          <FolderOpen size={18} />
+          <Link href={directoryUrl(bucket.id, "/")}>根目录</Link>
+          {segments.map((name, index) => (
+            <Fragment key={index}>
+              <ChevronRight size={13} />
+              <Link href={directoryUrl(bucket.id, "/" + segments.slice(0, index + 1).join("/"))}>
+                {name}
+              </Link>
+            </Fragment>
+          ))}
+        </nav>
+        <button
+          className="btn square"
+          aria-label="刷新目录"
+          disabled={query.isFetching}
+          onClick={() => query.refetch()}
+        >
+          <RotateCw size={15} />
+        </button>
+      </div>
+      {query.isPending ? (
+        <Loading />
+      ) : query.isError ? (
+        <QueryError error={query.error} retry={query.refetch} />
+      ) : !query.data.isDir ? (
+        <div className="error-box">
+          请选择一个目录。<Link href={directoryUrl(bucket.id, "/")}>返回根目录</Link>
+        </div>
+      ) : (
+        <>
+          <div
+            className={`dropzone${dragging ? " dragging" : ""}`}
+            onDragOver={(e) => {
+              e.preventDefault();
+              setDragging(true);
+            }}
+            onDragLeave={() => setDragging(false)}
+            onDrop={(e) => {
+              e.preventDefault();
+              setDragging(false);
+              start(Array.from(e.dataTransfer.files));
+            }}
+          >
+            <span className="upload-icon">
+              <Upload size={23} />
+            </span>
+            <div>
+              <strong>上传到当前目录</strong>
+              <p>将文件拖到这里，或从设备中选择多个文件。</p>
+            </div>
+            <input
+              aria-label="待上传文件"
+              ref={input}
+              type="file"
+              hidden
+              multiple
+              onChange={(e) => {
+                start(Array.from(e.target.files ?? []));
+                e.target.value = "";
+              }}
+            />
+            <button
+              className="btn primary"
+              disabled={upload.isPending}
+              onClick={() => input.current?.click()}
+            >
+              {upload.isPending ? <LoaderCircle size={15} className="spin" /> : <Upload size={15} />}
+              选择文件
+            </button>
+          </div>
+          {upload.isPending && progress && (
+            <div className="notice upload-progress">
+              <span role="status">
+                {progress.percent === 100 ? "等待服务器确认" : "正在上传"} {progress.position} / {progress.total}
+                {" · "}{progress.file.name}（{formatBytes(progress.file.size)}）
+              </span>
+              {progress.percent !== undefined && <strong>{progress.percent}%</strong>}
+              <progress
+                aria-label={`${progress.file.name} 上传进度`}
+                max={100}
+                value={progress.percent}
+              />
+            </div>
+          )}
+          {upload.isSuccess && (
+            <div className="notice" role="status">
+              已上传 {upload.data.count} 个文件。
+              {upload.data.failures.map((message, i) => (
+                <p className="error-text" key={i}>
+                  {message}
+                </p>
+              ))}
+            </div>
+          )}
+          <div className="file-count">
+            目录内容 <span>{entries.length}</span>
+          </div>
+          {entries.length === 0 ? (
+            <div className="empty compact">
+              <FolderOpen size={30} />
+              <h3>此目录为空</h3>
+            </div>
+          ) : (
+            <div className="table-wrap">
+              <table className="file-table">
+                <thead>
+                  <tr>
+                    <th>名称</th>
+                    <th>大小</th>
+                    <th>修改时间</th>
+                    <th>操作</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {entries.map((entry) => (
+                    <tr key={entry.id}>
+                      <td>
+                        {entry.isDir ? (
+                          <Link className="item-link" href={directoryUrl(bucket.id, entry.path)}>
+                            <span className="file-icon">
+                              <Folder size={17} />
+                            </span>
+                            {entry.name}
+                            <ChevronRight size={13} />
+                          </Link>
+                        ) : entry.previewType ? (
+                          <button
+                            className="item-link file-preview-link"
+                            title="预览"
+                            aria-label={`预览 ${entry.name}`}
+                            onClick={() => setPreview(entry)}
+                          >
+                            <span className="file-icon"><Eye size={17} /></span>
+                            {entry.name}
+                          </button>
+                        ) : (
+                          <span className="item-link">
+                            <span className="file-icon neutral">
+                              <File size={17} />
+                            </span>
+                            {entry.name}
+                          </span>
+                        )}
+                      </td>
+                      <td className="numeric">{entry.isDir ? "—" : formatBytes(entry.size)}</td>
+                      <td className="numeric">{formatTime(entry.modTime)}</td>
+                      <td>
+                        {entry.isDir ? (
+                          "—"
+                        ) : (
+                          <a
+                            className="icon-btn"
+                            title="下载"
+                            aria-label={`下载 ${entry.name}`}
+                            download={entry.name}
+                            href={transferUrl(bucket.name, entry.path)}
+                          >
+                            <Download size={17} />
+                          </a>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </>
+      )}
+      {preview && <FilePreview file={preview} bucket={bucket.name} close={() => setPreview(null)} />}
+    </section>
+  );
+}
+
+export function FilesPage() {
+  const path = useSearchParams().get("path") || "/";
+  return (
+    <>
+      <PageHeading title="文件浏览" description="浏览存储桶目录，预览、上传或下载文件。" />
+      <BucketWorkspace>
+        {(bucket) => <Directory key={bucket.id + ":" + path} bucket={bucket} path={path} />}
+      </BucketWorkspace>
+    </>
+  );
+}

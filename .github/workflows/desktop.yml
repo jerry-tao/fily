@@ -1,0 +1,89 @@
+name: Desktop installers
+
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            target: macos
+            suffix: dmg
+          - os: windows-latest
+            target: windows
+            suffix: exe
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - if: runner.os == 'macOS'
+        run: brew install vips dylibbundler pkg-config cmake ninja
+      - if: runner.os == 'Windows'
+        uses: msys2/setup-msys2@v2
+        id: msys2
+        with:
+          msystem: UCRT64
+          install: mingw-w64-ucrt-x86_64-gcc
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Join-Path '${{ steps.msys2.outputs.msys2-location }}' 'ucrt64\bin' >> $env:GITHUB_PATH
+          choco install nsis ninja -y --no-progress
+      - run: python packaging/desktop/build.py ${{ matrix.target }}
+      - run: go test ./cmd/desktop
+      - name: Verify filesystem events and in-progress copies
+        run: go test ./pkg/fily ./pkg/fs ./pkg/synced -run "TestWatchUpdatesOnlyChangedPaths|TestWatchRecoversAfterDisconnect|TestIndexDefersActiveCopy|TestBackupKeepsPreviousVersionDuringCopy|TestScheduledBackupRetriesBusyFile|TestIndexEventRevalidatesCachedChecksum|TestPausedWindowsWriter"
+      - if: runner.os == 'macOS'
+        run: |
+          hdiutil verify build/*.dmg
+          volume="$(mktemp -d)"
+          hdiutil attach -readonly -nobrowse -mountpoint "$volume" build/*.dmg
+          trap 'hdiutil detach "$volume"' EXIT
+          ditto "$volume/Fily.app" "$RUNNER_TEMP/Fily.app"
+          codesign --verify --deep --strict "$RUNNER_TEMP/Fily.app"
+          python packaging/desktop/verify_face.py "$RUNNER_TEMP/Fily.app/Contents/MacOS/Fily"
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $installer = (Get-ChildItem build/*-Setup.exe).FullName
+          $install = Start-Process $installer -ArgumentList '/S' -Wait -PassThru
+          if ($install.ExitCode -ne 0) { throw "Install failed: $($install.ExitCode)" }
+          $dir = Join-Path $env:LOCALAPPDATA 'Programs/Fily'
+          python packaging/desktop/verify_face.py "$dir/Fily.exe"
+          if ($LASTEXITCODE -ne 0) { throw "Installed face recognition failed" }
+          $process = Start-Process "$dir/Fily.exe" -ArgumentList '--login' -PassThru
+          try {
+            $portFile = Join-Path $env:LOCALAPPDATA 'Fily/Data/desktop.port'
+            for ($i = 0; $i -lt 60 -and !(Test-Path $portFile); $i++) {
+              if ($process.HasExited) { throw "Fily exited during startup" }
+              Start-Sleep -Seconds 1
+            }
+            $url = 'http://127.0.0.1:' + (Get-Content $portFile)
+            if (!(Invoke-RestMethod "$url/api/auth/status").needsSetup) { throw "Expected first-run setup" }
+            if ((Invoke-WebRequest "$url/settings/").StatusCode -ne 200) { throw "Missing workspace" }
+          } finally {
+            if (!$process.HasExited) { Stop-Process -Id $process.Id -Force; $process.WaitForExit() }
+            Start-Process "$dir/Uninstall.exe" -ArgumentList '/S', "_?=$dir" -Wait
+          }
+          if ((Test-Path "$dir/Fily.exe") -or (Test-Path "$dir/*.dll")) { throw "Uninstall left executable files" }
+          if (!(Test-Path "$env:LOCALAPPDATA/Fily/Data/fily.db")) { throw "Missing user data after uninstall" }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Fily-${{ matrix.target }}
+          path: build/*.${{ matrix.suffix }}
+          if-no-files-found: error

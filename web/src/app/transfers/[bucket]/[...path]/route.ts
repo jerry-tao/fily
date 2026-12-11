@@ -1,0 +1,67 @@
+import { type NextRequest } from "next/server";
+import { sessionHeaders } from "@/lib/session-headers";
+
+type Params = { params: Promise<{ bucket: string; path: string[] }> };
+
+// Stream multipart uploads and range downloads without materialising a file in
+// the Next.js process. Fily expects the upload path in the query string.
+async function transfer(request: NextRequest, { params }: Params) {
+  const { bucket, path } = await params;
+  const parts = [bucket, ...path];
+  if (
+    parts.some(
+      (part) =>
+        !part ||
+        part === "." ||
+        part === ".." ||
+        part.includes("/") ||
+        part.includes("\\") ||
+        part.includes("\0"),
+    )
+  ) {
+    return Response.json({ error: "文件路径无效" }, { status: 400 });
+  }
+  const upload = request.method === "POST";
+  if (upload && request.headers.get("sec-fetch-site") === "cross-site") {
+    return Response.json({ error: "请求来源无效" }, { status: 403 });
+  }
+  const base = process.env.FILY_API_URL || "http://127.0.0.1:8000";
+  const target = new URL("/file/" + parts.map(encodeURIComponent).join("/"), base);
+  if (upload) target.searchParams.set("file", "/" + parts.join("/"));
+  if (!upload && request.nextUrl.searchParams.get("preview") === "1") {
+    target.searchParams.set("preview", "1");
+  }
+  const headers = sessionHeaders(request);
+  headers.set("Accept-Encoding", "identity");
+  for (const name of ["content-type", "content-length", "range", "if-range"]) {
+    const value = request.headers.get(name);
+    if (value) headers.set(name, value);
+  }
+  const options: RequestInit & { duplex: "half" } = {
+    method: request.method,
+    headers,
+    body: upload ? request.body : undefined,
+    duplex: "half",
+    cache: "no-store",
+    signal: request.signal,
+    redirect: "error",
+  };
+  const upstream = await fetch(target, options);
+  const resultHeaders = new Headers({ "Cache-Control": "no-store" });
+  for (const name of [
+    "content-type",
+    "content-length",
+    "content-range",
+    "accept-ranges",
+    "content-disposition",
+    "content-security-policy",
+    "x-content-type-options",
+    "last-modified",
+  ]) {
+    const value = upstream.headers.get(name);
+    if (value) resultHeaders.set(name, value);
+  }
+  return new Response(upstream.body, { status: upstream.status, headers: resultHeaders });
+}
+
+export { transfer as GET, transfer as POST };

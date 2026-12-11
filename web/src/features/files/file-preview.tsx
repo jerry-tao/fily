@@ -1,0 +1,39 @@
+import { Download, ImageOff } from "lucide-react";
+import Image from "next/image";
+import { useState } from "react";
+import { Dialog, Loading } from "@/components/workspace";
+import { transferUrl, type FileEntry } from "./api";
+
+export function FilePreview({ file, bucket, close }: { file: FileEntry; bucket: string; close: () => void }) {
+  const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
+  const original = transferUrl(bucket, file.path);
+  const src = original + "?preview=1";
+
+  return (
+    <Dialog title={file.name} className="file-preview-dialog" busy={false} close={close}>
+      <div className="file-preview-stage">
+        {status === "error" ? (
+          <div className="empty compact" role="alert">
+            <ImageOff size={28} />
+            <p>无法预览此文件，可下载原文件查看。</p>
+            <button className="btn" onClick={() => setStatus("loading")}>重试</button>
+          </div>
+        ) : (
+          <>
+            {file.previewType?.startsWith("video/") ? (
+              <video controls playsInline preload="metadata" src={src} aria-label={file.name}
+                     onLoadedMetadata={() => setStatus("ready")} onError={() => setStatus("error")} />
+            ) : (
+              <Image unoptimized fill loading="eager" sizes="90vw" src={src} alt={file.name}
+                     onLoad={() => setStatus("ready")} onError={() => setStatus("error")} />
+            )}
+            {status === "loading" && <Loading />}
+          </>
+        )}
+      </div>
+      <div className="actions">
+        <a className="btn" href={original} download={file.name}><Download size={16} />下载原文件</a>
+      </div>
+    </Dialog>
+  );
+}
