@@ -1,0 +1,182 @@
+package http
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"github.com/gorilla/mux"
+	"github.com/jerry-tao/fily/pkg/db"
+	"github.com/jerry-tao/fily/pkg/fs"
+	"github.com/jerry-tao/fily/pkg/music"
+	"mime"
+	"net/http"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+)
+
+type accountContextKey struct{}
+
+func musicResponse(w http.ResponseWriter, v any, err error) {
+	if err == nil {
+		JSONResponse(v, w)
+		return
+	}
+	code := 422
+	switch {
+	case errors.Is(err, music.ErrRepresentation):
+		code = 415
+	case errors.Is(err, sql.ErrNoRows), errors.Is(err, os.ErrNotExist):
+		code = 404
+	case errors.Is(err, fs.ErrBucketOffline):
+		code = 409
+	case errors.Is(err, context.Canceled):
+		code = 408
+	}
+	jsonResponse(code, Error{Code: code, Err: err.Error()}, w)
+}
+func musicBody(w http.ResponseWriter, r *http.Request, v any) bool {
+	contentType, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if contentType != "application/json" {
+		w.WriteHeader(http.StatusUnsupportedMediaType)
+		return false
+	}
+	err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 2<<20)).Decode(v)
+	if err != nil {
+		ErrorResponse(ErrInvalidParam, w)
+		return false
+	}
+	return true
+}
+func NewMusicAPI(s *music.Service, store *db.MusicStore) http.Handler {
+	router := mux.NewRouter()
+	router.HandleFunc("/library", func(w http.ResponseWriter, r *http.Request) {
+		out, err := s.Library(r.Context())
+		musicResponse(w, out, err)
+	}).Methods("GET")
+	router.HandleFunc("/source", func(w http.ResponseWriter, r *http.Request) {
+		var input struct {
+			db.MusicSource
+			Enabled bool `json:"enabled"`
+		}
+		if !musicBody(w, r, &input) {
+			return
+		}
+		musicResponse(w, true, s.Source(input.MusicSource, input.Enabled))
+	}).Methods("POST")
+	router.HandleFunc("/playback", func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		id, _ := strconv.Atoi(q.Get("id"))
+		v, err := s.Playback(r.Context(), id, q.Get("track"))
+		musicResponse(w, v, err)
+	}).Methods("GET")
+	router.HandleFunc("/preparation", func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		id, _ := strconv.Atoi(q.Get("id"))
+		state, err := s.Preparation(id, q.Get("version"), q.Get("mode"))
+		musicResponse(w, state, err)
+	}).Methods("GET")
+	router.HandleFunc("/prepare", func(w http.ResponseWriter, r *http.Request) {
+		var v struct {
+			ID            int
+			Version, Mode string
+		}
+		if !musicBody(w, r, &v) {
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), time.Hour)
+		defer cancel()
+		a, err := s.Prepare(ctx, v.ID, v.Version, v.Mode)
+		musicResponse(w, a, err)
+	}).Methods("POST")
+	router.HandleFunc("/cover", func(w http.ResponseWriter, r *http.Request) {
+		id, _ := strconv.Atoi(r.URL.Query().Get("id"))
+		if err := s.Cover(w, r, id); err != nil {
+			musicResponse(w, nil, err)
+		}
+	}).Methods("GET")
+	router.HandleFunc("/collection", func(w http.ResponseWriter, r *http.Request) {
+		account, ok := r.Context().Value(accountContextKey{}).(int)
+		if !ok {
+			w.WriteHeader(401)
+			return
+		}
+		if r.Method == "GET" {
+			v, err := store.Collection(account)
+			musicResponse(w, v, err)
+			return
+		}
+		var v db.MusicCollection
+		if !musicBody(w, r, &v) {
+			return
+		}
+		if v.Revision < 0 || !validCollection(v.Contents) {
+			ErrorResponse(ErrInvalidParam, w)
+			return
+		}
+		saved, err := store.SaveCollection(account, v)
+		if err == nil && !saved {
+			jsonResponse(409, Error{Code: 409, Err: "收藏已在其他窗口更改，请刷新后重试"}, w)
+			return
+		}
+		v.Revision++
+		musicResponse(w, v, err)
+	}).Methods("GET", "PUT")
+	return router
+}
+
+// Keep malformed clients from saving a document that the library cannot read.
+func validCollection(data json.RawMessage) bool {
+	var contents struct {
+		Favorites []string
+		Playlists []struct {
+			ID, Name string
+			Tracks   []string
+		}
+		Edits map[string]struct {
+			Title, Artist, Album, AlbumArtist, Group string
+			CoverID                                  int
+		}
+		Snapshots map[string]music.Track
+	}
+	if len(data) == 0 || data[0] != '{' || json.Unmarshal(data, &contents) != nil {
+		return false
+	}
+	for id, t := range contents.Snapshots {
+		if t.FileID <= 0 || id != t.ID {
+			return false
+		}
+	}
+	seen := make(map[string]bool)
+	for _, p := range contents.Playlists {
+		if p.ID == "" || p.Name == "" || seen[p.ID] {
+			return false
+		}
+		seen[p.ID] = true
+	}
+	return true
+}
+
+func MusicFiles(s *music.Service, files http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mode := r.URL.Query().Get("music")
+		if mode == "" {
+			files.ServeHTTP(w, r)
+			return
+		}
+		if r.Method != "GET" && r.Method != "HEAD" {
+			w.WriteHeader(405)
+			return
+		}
+		bucket, p, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/"), "/")
+		id, err := s.FileID(bucket, "/"+p)
+		if err == nil {
+			err = s.ServeAudio(w, r, id, r.URL.Query().Get("version"), mode)
+		}
+		if err != nil {
+			musicResponse(w, nil, err)
+		}
+	})
+}

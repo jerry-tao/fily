@@ -31,6 +31,9 @@ async function transfer(request: NextRequest, { params }: Params) {
   if (!upload && request.nextUrl.searchParams.get("preview") === "1") {
     target.searchParams.set("preview", "1");
   }
+  if (!upload && request.nextUrl.searchParams.has("music")) {
+    for (const key of ["music", "version"]) target.searchParams.set(key, request.nextUrl.searchParams.get(key) || "");
+  }
   const headers = sessionHeaders(request);
   headers.set("Accept-Encoding", "identity");
   for (const name of ["content-type", "content-length", "range", "if-range"]) {

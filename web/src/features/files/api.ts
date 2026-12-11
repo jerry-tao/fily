@@ -9,6 +9,7 @@ export type FileEntry = {
   modTime: string;
   size: number;
   previewType?: string;
+  playableAudio?: boolean;
   files: FileEntry[] | null;
 };
 

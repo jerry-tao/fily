@@ -63,6 +63,7 @@ func (m *mockDB) Close() error {
 }
 
 func (m *mockDB) People() *db.PeopleStore    { panic("unexpected People call") }
+func (m *mockDB) Music() *db.MusicStore      { panic("unexpected Music call") }
 func (m *mockDB) Accounts() *db.AccountStore { panic("unexpected Accounts call") }
 
 func (m *mockDB) Debug() db.Database {

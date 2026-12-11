@@ -8,6 +8,7 @@ import {
   File,
   Folder,
   FolderOpen,
+  Music2,
   LoaderCircle,
   RotateCw,
   Upload,
@@ -20,6 +21,8 @@ import { BucketWorkspace } from "@/features/buckets/bucket-workspace";
 import { bucketsQuery, type Bucket } from "@/features/buckets/api";
 import { formatBytes, formatTime } from "@/lib/format";
 import { directoryQuery, transferUrl, uploadFile, type FileEntry } from "./api";
+import { usePlayer } from "@/features/music/player";
+import { fileTrack } from "@/features/music/api";
 import { FilePreview } from "./file-preview";
 
 function directoryUrl(id: number, path: string) {
@@ -40,6 +43,7 @@ function Directory({ bucket, path }: { bucket: Bucket; path: string }) {
   const [dragging, setDragging] = useState(false);
   const [progress, setProgress] = useState<UploadProgress | null>(null);
   const [preview, setPreview] = useState<FileEntry | null>(null);
+  const music = usePlayer();
   const entries = query.data?.files ?? [];
   const upload = useMutation({
     mutationFn: async (files: File[]) => {
@@ -205,6 +209,19 @@ function Directory({ bucket, path }: { bucket: Bucket; path: string }) {
                             {entry.name}
                             <ChevronRight size={13} />
                           </Link>
+                        ) : entry.playableAudio ? (
+                          <button
+                            className="item-link file-preview-link"
+                            aria-label={`播放 ${entry.name}`}
+                            onClick={() => {
+                              const tracks = entries.filter((file) => file.playableAudio)
+                                .map((file) => fileTrack(file, bucket.name));
+                              music.start(tracks, tracks.findIndex((track) => track.fileId === entry.id));
+                            }}
+                          >
+                            <span className="file-icon"><Music2 size={17} /></span>
+                            {entry.name}
+                          </button>
                         ) : entry.previewType ? (
                           <button
                             className="item-link file-preview-link"

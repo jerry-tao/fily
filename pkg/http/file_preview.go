@@ -10,6 +10,7 @@ import (
 
 	"github.com/jerry-tao/fily/pkg/db"
 	"github.com/jerry-tao/fily/pkg/fs"
+	"github.com/jerry-tao/fily/pkg/music"
 	"github.com/jerry-tao/fily/pkg/photos"
 )
 
@@ -44,10 +45,12 @@ func previewFor(name string) previewFormat {
 func writeFileInfo(info *db.File, writer http.ResponseWriter) {
 	if !info.IsDir {
 		info.PreviewType = previewFor(info.Name).mediaType
+		info.PlayableAudio = music.IsAudio(info.Name)
 	}
 	for _, child := range info.Files {
 		if !child.IsDir {
 			child.PreviewType = previewFor(child.Name).mediaType
+			child.PlayableAudio = music.IsAudio(child.Name)
 		}
 	}
 	JSONResponse(info, writer)

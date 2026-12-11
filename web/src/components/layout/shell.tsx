@@ -9,6 +9,7 @@ import {
   HardDrive,
   Layers3,
   Images,
+  Music2,
   LayoutDashboard,
   LogOut,
   PanelLeft,
@@ -23,12 +24,17 @@ import { bucketsQuery } from "@/features/buckets/api";
 import { settingsMenu } from "@/features/settings/menu";
 import { fetchResponse, jsonBody } from "@/lib/api-client";
 
+import { MusicProvider } from "@/features/music/player";
+import { MiniPlayer } from "@/features/music/listening-room";
+import "@/features/music/music.css";
+
 const navigation = [
   { href: "/", name: "仪表盘", icon: LayoutDashboard },
   { href: "/buckets", name: "存储桶", icon: Database },
   { href: "/files", name: "文件浏览", icon: FolderOpen },
   { href: "/photos", name: "照片", icon: Images },
   { href: "/media", name: "媒体", icon: Film },
+  { href: "/music", name: "音乐", icon: Music2 },
   { href: "/settings", name: "设置", icon: Settings },
 ];
 
@@ -126,7 +132,10 @@ export function Shell({ username, children }: { username: string; children: Reac
           </div>
         </header>
         {logout.isError && <p className="error-box" role="alert">{logout.error.message}</p>}
-        <main>{children}</main>
+        <MusicProvider>
+          <main>{children}</main>
+          <MiniPlayer />
+        </MusicProvider>
       </div>
     </div>
   );

@@ -1,0 +1,117 @@
+package db
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"github.com/jmoiron/sqlx"
+)
+
+type MusicStore struct{ db sqlxDB }
+
+func (s *sqliteDB) Music() *MusicStore { return &MusicStore{s.db} }
+
+type MusicSource struct {
+	BucketID int    `db:"bucket_id" json:"bucketId"`
+	Path     string `json:"path"`
+}
+
+func (s *MusicStore) Sources() ([]MusicSource, error) {
+	rows := []MusicSource{}
+	err := s.db.Select(&rows, "SELECT bucket_id,path FROM music_sources ORDER BY bucket_id,path")
+	return rows, err
+}
+func (s *MusicStore) Source(src MusicSource, enabled bool) error {
+	query := "DELETE FROM music_sources WHERE bucket_id=? AND path=?"
+	if enabled {
+		query = "INSERT OR IGNORE INTO music_sources(bucket_id,path) VALUES(?,?)"
+	}
+	_, err := s.db.Exec(query, src.BucketID, src.Path)
+	return err
+}
+
+// Read the bucket index once, including companions and the previous metadata.
+type MusicFile struct {
+	File
+	MusicRecord
+}
+
+func (s *MusicStore) Files(ctx context.Context, bucket int, extensions []string) ([]MusicFile, error) {
+	query, args, err := sqlx.In(`SELECT f.id,f.bucket_id,f.name,f.path,f.ext, f.size,f.mod_time,
+ COALESCE(m.version,'') AS version,m.metadata
+ FROM files f LEFT JOIN music_index m ON m.file_id=f.id
+ WHERE f.is_dir=0 AND f.bucket_id=? AND (lower(f.ext) IN (?) OR lower(f.name) IN ('cover.jpg','folder.jpg'))
+ AND EXISTS(SELECT 1 FROM music_sources src WHERE src.bucket_id=f.bucket_id AND
+ (src.path='/' OR instr(f.path,src.path||'/')=1)) ORDER BY f.path`, bucket, extensions)
+	if err != nil {
+		return nil, err
+	}
+	var files []MusicFile
+	err = s.db.SelectContext(ctx, &files, query, args...)
+	return files, err
+}
+
+type MusicRecord struct {
+	Version  string
+	Metadata []byte
+}
+
+func (s *MusicStore) Record(id int) (MusicRecord, error) {
+	var rec MusicRecord
+	err := s.db.QueryRow("SELECT version,metadata FROM music_index WHERE file_id=?", id).Scan(&rec.Version, &rec.Metadata)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = nil
+	}
+	return rec, err
+}
+func (s *MusicStore) Index(f *File, version string, data []byte) error {
+	_, err := s.db.Exec("INSERT OR REPLACE INTO music_index(file_id,version,metadata) SELECT id,?,? FROM files WHERE id=? AND bucket_id=? AND path=?", version, data, f.ID, f.BucketID, f.Path)
+	return err
+}
+
+type MusicCollection struct {
+	Revision int             `json:"revision"`
+	Contents json.RawMessage `json:"contents"`
+	Missing  []int           `json:"missing,omitempty"`
+}
+
+func (s *MusicStore) Collection(account int) (MusicCollection, error) {
+	var c MusicCollection
+	var data []byte
+	err := s.db.QueryRow("SELECT revision,contents FROM music_collections WHERE account_id=?", account).Scan(&c.Revision, &data)
+	if errors.Is(err, sql.ErrNoRows) {
+		return MusicCollection{Contents: json.RawMessage("{}")}, nil
+	}
+	if err != nil {
+		return c, err
+	}
+	c.Contents = data
+	err = s.db.Select(&c.Missing, `SELECT DISTINCT json_extract(s.value,'$.fileId') FROM json_each(?, '$.snapshots') s
+ LEFT JOIN files f ON f.id=json_extract(s.value,'$.fileId') WHERE f.id IS NULL`, string(data))
+	return c, err
+}
+func (s *MusicStore) SaveCollection(account int, c MusicCollection) (bool, error) {
+	var res sql.Result
+	var err error
+	if c.Revision == 0 {
+		res, err = s.db.Exec("INSERT OR IGNORE INTO music_collections(account_id,revision,contents) VALUES(?,1,?)", account, []byte(c.Contents))
+	} else {
+		res, err = s.db.Exec("UPDATE music_collections SET revision=revision+1,contents=? WHERE account_id=? AND revision=?", []byte(c.Contents), account, c.Revision)
+	}
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
+}
+
+// A file-list playback can race a library refresh. Keep the more detailed
+// CUE index if the scanner already published this source version.
+func (s *MusicStore) IndexProbe(f *File, version string, data []byte) error {
+	_, err := s.db.Exec(`INSERT INTO music_index(file_id,version,metadata)
+ SELECT id,?,? FROM files WHERE id=? AND path=? AND bucket_id=?
+ ON CONFLICT(file_id) DO UPDATE SET version=excluded.version,metadata=excluded.metadata
+ WHERE json_extract(CAST(music_index.metadata AS TEXT),'$.SourceVersion') <> ?`, version, data, f.ID, f.Path, f.BucketID, version)
+	return err
+}

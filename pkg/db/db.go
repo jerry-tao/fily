@@ -46,6 +46,7 @@ type Database interface {
 	Notify(title, content string)
 	RecentNotifications() ([]Notification, error)
 	Accounts() *AccountStore
+	Music() *MusicStore
 	People() *PeopleStore
 	PhotoReader
 	PhotosInBuckets(ids []int) PhotoReader

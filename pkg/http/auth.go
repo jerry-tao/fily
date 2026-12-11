@@ -1,6 +1,7 @@
 package http
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"mime"
@@ -135,7 +136,7 @@ func (a *Auth) Protect(next http.Handler) http.Handler {
 			authError(w, err)
 			return
 		}
-		next.ServeHTTP(w, r)
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), accountContextKey{}, user.ID)))
 	})
 }
 

@@ -21,6 +21,7 @@ type ID int
 // Ext md
 type File struct {
 	HasImageFingerprint bool   `db:"has_image_fingerprint" json:"-"` // Populated for paths reported by the file watcher.
+	PlayableAudio       bool   `db:"-" json:"playableAudio,omitempty"`
 	PreviewType         string `db:"-" json:"previewType,omitempty"` // MIME type served by the file preview.
 
 	ID        int       `db:"id"        json:"id"`

@@ -1,0 +1,143 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { request, jsonBody } from "@/lib/api-client";
+import type { FileEntry } from "@/features/files/api";
+
+export type Track = {
+  id: string;
+  fileId: number;
+  bucket: string;
+  path: string;
+  title: string;
+  artist: string;
+  album: string;
+  albumArtist: string;
+  group: string;
+  disc: number;
+  number: number;
+  start: number;
+  end: number;
+  cover: boolean;
+  offline?: boolean;
+  coverId?: number;
+};
+export type Source = { bucketId: number; path: string };
+export type Library = {
+  tracks: Track[];
+  sources: Source[];
+  warnings: string[];
+};
+export type Spec = {
+  codec: string;
+  rate: number;
+  bits?: number;
+  channels: number;
+  layout?: string;
+  mime: string;
+};
+export type Option = Spec & { mode: string };
+export type Playback = {
+  track: Track;
+  audio: Spec;
+  options: Option[];
+  version: string;
+  lyrics: string;
+  trackLyrics: boolean;
+};
+export type Playlist = { id: string; name: string; tracks: string[] };
+export type Edit = Partial<
+  Pick<
+    Track,
+    "title" | "artist" | "album" | "albumArtist" | "group" | "coverId"
+  >
+>;
+export type Contents = {
+  favorites?: string[];
+  snapshots?: Record<string, Track>;
+  playlists?: Playlist[];
+  edits?: Record<string, Edit>;
+};
+type Collection = { missing?: number[]; revision: number; contents: Contents };
+
+export const libraryQuery = {
+  queryKey: ["music-library"],
+  queryFn: ({ signal }: { signal: AbortSignal }) =>
+    request<Library>("/api/music/library", { signal }),
+  refetchInterval: 30000,
+};
+const collectionQuery = {
+  queryKey: ["music-collection"],
+  queryFn: () => request<Collection>("/api/music/collection"),
+};
+export function useCollection() {
+  const client = useQueryClient();
+  const query = useQuery(collectionQuery);
+  const mutation = useMutation({
+    mutationFn: async (change: (old: Contents) => Contents) => {
+      const old = await client.ensureQueryData(collectionQuery);
+      return request<Collection>(
+        "/api/music/collection",
+        jsonBody("PUT", {
+          revision: old.revision,
+          contents: change(old.contents),
+        }),
+      );
+    },
+    scope: { id: "music-collection" },
+    onSuccess: async (data) => {
+      client.setQueryData(collectionQuery.queryKey, data);
+      await client.invalidateQueries({ queryKey: collectionQuery.queryKey });
+    },
+    onError: () =>
+      client.invalidateQueries({ queryKey: collectionQuery.queryKey }),
+  });
+  return {
+    data: query.data?.contents ?? {},
+    missing: query.data?.missing || [],
+    save: mutation.mutate,
+    error: mutation.error || query.error,
+    busy: mutation.isPending,
+  };
+}
+export function fileTrack(entry: FileEntry, bucket: string): Track {
+  return {
+    id: String(entry.id),
+    fileId: entry.id,
+    title: entry.name,
+    bucket,
+    path: entry.path,
+    artist: "",
+    album: "",
+    albumArtist: "",
+    group: "",
+    disc: 0,
+    number: 0,
+    start: 0,
+    end: 0,
+    cover: false,
+  };
+}
+export function time(seconds: number) {
+  const value = Math.max(0, Math.floor(seconds) || 0);
+  return Math.floor(value / 60) + ":" + String(value % 60).padStart(2, "0");
+}
+export function quality(s: Spec) {
+  return [
+    s.codec.toUpperCase(),
+    s.rate ? s.rate / 1000 + " kHz" : "",
+    s.bits ? s.bits + " bit" : "",
+    s.channels === 2 ? "双声道" : s.channels + " 声道",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+export function coverUrl(track: Track) {
+  return track.coverId || track.cover
+    ? "/api/music/cover?id=" + (track.coverId || track.fileId)
+    : undefined;
+}
+
+export function playlistId() {
+  return Array.from(crypto.getRandomValues(new Uint32Array(4)), (n) =>
+    n.toString(16).padStart(8, "0"),
+  ).join("");
+}

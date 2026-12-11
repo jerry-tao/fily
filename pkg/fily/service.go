@@ -20,6 +20,7 @@ import (
 	"github.com/jerry-tao/fily/pkg/http"
 	"github.com/jerry-tao/fily/pkg/log"
 	"github.com/jerry-tao/fily/pkg/media"
+	"github.com/jerry-tao/fily/pkg/music"
 	"github.com/jerry-tao/fily/pkg/people"
 	"github.com/jerry-tao/fily/pkg/photos"
 	"github.com/jerry-tao/fily/pkg/pprof"
@@ -240,6 +241,8 @@ func (s *Service) startHTTPServer(addr string, staticFS iofs.FS) error {
 		}
 		return tasks
 	})
+	musicService := music.New(s.root, s.db)
+	httpService.Register("/api/music/", s.auth.Protect(http.NewMusicAPI(musicService, s.db.Music())))
 	httpService.Register("/api/auth/", s.auth.Routes())
 	httpService.Register("/api/media/", s.auth.Protect(http.NewMediaAPI(s.media)))
 	httpService.Register("/api/photos/people/", s.auth.Protect(http.NewPeopleAPI(s.people)))
@@ -247,7 +250,7 @@ func (s *Service) startHTTPServer(addr string, staticFS iofs.FS) error {
 	httpService.Register("/api/", s.auth.Protect(api))
 
 	file := http.NewFileService(s.fs)
-	httpService.Register("/file/", s.auth.Protect(file))
+	httpService.Register("/file/", s.auth.Protect(http.MusicFiles(musicService, file)))
 	httpService.RegisterHandler("/webdav/", s.auth.Protect(http.NewWebDAVServer("/webdav", fs.ToWebDAVFileSystem(s.fs))))
 	httpService.Register("/", spaHandler)
 
