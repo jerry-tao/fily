@@ -61,9 +61,19 @@ jobs:
         shell: pwsh
         run: |
           $installer = (Get-ChildItem build/*-Setup.exe).FullName
-          $install = Start-Process $installer -ArgumentList '/S' -Wait -PassThru
+          $dir = Join-Path $env:RUNNER_TEMP '软件 Test\Fily'
+          $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Fily'
+          # NSIS requires /D to be last and unquoted, including paths with spaces.
+          $other = Join-Path $env:RUNNER_TEMP 'Unrelated'
+          New-Item -ItemType File "$other\media\keep.txt" -Force | Out-Null
+          $blocked = Start-Process $installer -ArgumentList '/S', "/D=$other" -Wait -PassThru
+          if ($blocked.ExitCode -eq 0 -or !(Test-Path "$other\media\keep.txt")) { throw "Setup accepted an unrelated folder" }
+          $install = Start-Process $installer -ArgumentList '/S', "/D=$dir" -Wait -PassThru
           if ($install.ExitCode -ne 0) { throw "Install failed: $($install.ExitCode)" }
-          $dir = Join-Path $env:LOCALAPPDATA 'Programs/Fily'
+          if ((Get-ItemProperty $key).InstallLocation -ne $dir) { throw "Incorrect install location" }
+          New-Item -ItemType File "$dir\dist\stale.txt" | Out-Null
+          $upgrade = Start-Process $installer -ArgumentList '/S' -Wait -PassThru
+          if ($upgrade.ExitCode -ne 0 -or (Test-Path "$dir\dist\stale.txt")) { throw "Upgrade missed the custom folder" }
           python packaging/desktop/verify_face.py "$dir/Fily.exe"
           if ($LASTEXITCODE -ne 0) { throw "Installed face recognition failed" }
           $process = Start-Process "$dir/Fily.exe" -ArgumentList '--login' -PassThru
@@ -81,6 +91,7 @@ jobs:
             Start-Process "$dir/Uninstall.exe" -ArgumentList '/S', "_?=$dir" -Wait
           }
           if ((Test-Path "$dir/Fily.exe") -or (Test-Path "$dir/*.dll")) { throw "Uninstall left executable files" }
+          if (Test-Path $key) { throw "Uninstall left the installation location registered" }
           if (!(Test-Path "$env:LOCALAPPDATA/Fily/Data/fily.db")) { throw "Missing user data after uninstall" }
       - uses: actions/upload-artifact@v4
         with:

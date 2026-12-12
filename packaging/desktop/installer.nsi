@@ -2,13 +2,16 @@ Unicode True
 RequestExecutionLevel user
 Name "Fily"
 OutFile "${OUTPUT}"
+!define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Fily"
 InstallDir "$LOCALAPPDATA\Programs\Fily"
+InstallDirRegKey HKCU "${UNINSTALL_KEY}" "InstallLocation"
 Icon "${ICON}"
 UninstallIcon "${ICON}"
 SetCompressor /SOLID lzma
 !include "MUI2.nsh"
 !include "x64.nsh"
-!define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Fily"
+!define MUI_PAGE_CUSTOMFUNCTION_LEAVE ValidateInstallDir
+!insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_FINISHPAGE_RUN "$INSTDIR\Fily.exe"
 !insertmacro MUI_PAGE_FINISH
@@ -16,6 +19,39 @@ SetCompressor /SOLID lzma
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "SimpChinese"
 !insertmacro MUI_LANGUAGE "English"
+
+LangString DirectoryInUse ${LANG_SIMPCHINESE} "此目录已有其他文件。请选择一个空目录，或选择已安装 Fily 的目录。"
+LangString DirectoryInUse ${LANG_ENGLISH} "This folder contains other files. Choose an empty folder or the existing Fily installation."
+LangString CannotWrite ${LANG_SIMPCHINESE} "无法写入此目录。请检查权限，或选择当前用户可写入的目录。"
+LangString CannotWrite ${LANG_ENGLISH} "Cannot write to this folder. Check the permissions or choose a writable folder."
+
+Var IsUpgrade
+
+Function ValidateInstallDir
+  ; Only an existing Fily install owns the dist and media directories we replace.
+  ; Older installers already registered UninstallString, but not InstallLocation.
+  SetRegView 64
+  ReadRegStr $0 HKCU "${UNINSTALL_KEY}" "UninstallString"
+  StrCpy $IsUpgrade 0
+  ${If} $0 == '"$INSTDIR\Uninstall.exe"'
+  ${AndIf} ${FileExists} "$INSTDIR\Uninstall.exe"
+    StrCpy $IsUpgrade 1
+  ${ElseIf} ${FileExists} "$INSTDIR\*.*"
+    System::Call 'shlwapi::PathIsDirectoryEmptyW(w "$INSTDIR") i.r0'
+    ${If} $0 == 0
+      MessageBox MB_OK|MB_ICONEXCLAMATION "$(DirectoryInUse)" /SD IDOK
+      Abort
+    ${EndIf}
+  ${EndIf}
+  ClearErrors
+  CreateDirectory "$INSTDIR"
+  GetTempFileName $0 "$INSTDIR"
+  ${If} ${Errors}
+    MessageBox MB_OK|MB_ICONEXCLAMATION "$(CannotWrite)" /SD IDOK
+    Abort
+  ${EndIf}
+  Delete "$0"
+FunctionEnd
 
 ; Both upgrade and uninstall require the running process to release its files.
 !macro CheckClosed
@@ -33,12 +69,10 @@ SetCompressor /SOLID lzma
 !macroend
 
 Function .onInit
-  StrCpy $INSTDIR "$LOCALAPPDATA\Programs\Fily"
   ${IfNot} ${RunningX64}
     MessageBox MB_OK "Fily requires 64-bit Windows." /SD IDOK
     Abort
   ${EndIf}
-  !insertmacro CheckClosed
 FunctionEnd
 
 Function un.onInit
@@ -47,14 +81,22 @@ FunctionEnd
 
 Section
   SetRegView 64
+  ; Silent installs skip the directory page. Check the final path before writing.
+  ${If} ${Silent}
+    Call ValidateInstallDir
+  ${EndIf}
+  !insertmacro CheckClosed
   SetOutPath "$INSTDIR"
-  RMDir /r "$INSTDIR\dist"
-  RMDir /r "$INSTDIR\media"
+  ${If} $IsUpgrade == 1
+    RMDir /r "$INSTDIR\dist"
+    RMDir /r "$INSTDIR\media"
+  ${EndIf}
   File /r "${PAYLOAD}\*"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   CreateShortCut "$SMPROGRAMS\Fily.lnk" "$INSTDIR\Fily.exe" "" "$INSTDIR\Fily.ico"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayName" "Fily"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayVersion" "${VERSION}"
+  WriteRegStr HKCU "${UNINSTALL_KEY}" "InstallLocation" "$INSTDIR"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayIcon" "$INSTDIR\Fily.ico"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
 SectionEnd
