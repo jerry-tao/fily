@@ -1,0 +1,436 @@
+import type Artplayer from "artplayer";
+import { useQuery } from "@tanstack/react-query";
+import { Check, Captions, Languages, X } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { fetchResponse, request } from "@/lib/api-client";
+import { asset } from "./api";
+import { TrackAudio } from "./track-audio";
+
+type Track = {
+  id: string;
+  kind: "audio" | "subtitle";
+  language?: string;
+  title?: string;
+  codec: string;
+  channels?: number;
+  default?: boolean;
+  forced?: boolean;
+  external?: boolean;
+  bitmap?: boolean;
+};
+type Cue = { at: number; end: number; text?: string; png?: string };
+type Panel = "audio" | "subtitle";
+const languages: Record<string, string> = {
+  chi: "中文",
+  zho: "中文",
+  zh: "中文",
+  yue: "粤语",
+  cmn: "普通话",
+  eng: "英语",
+  en: "英语",
+  jpn: "日语",
+  ja: "日语",
+  kor: "韩语",
+  ko: "韩语",
+  fre: "法语",
+  fra: "法语",
+  und: "未标注",
+};
+const formats: Record<string, string> = {
+  subrip: "SRT",
+  hdmv_pgs_subtitle: "PGS",
+  dvd_subtitle: "DVD",
+  dvb_subtitle: "DVB",
+};
+function label(track: Track, index: number) {
+  const lang = track.language?.toLowerCase() ?? "und";
+  const info = [formats[track.codec] ?? track.codec.toUpperCase()];
+  if (track.channels) info.push(track.channels + " 声道");
+  if (track.default) info.push("默认");
+  if (track.forced) info.push("强制");
+  const name = track.title || languages[lang] || lang;
+  return (
+    <span>
+      <strong>
+        {index + 1} · {name}
+      </strong>
+      <small>
+        {track.external ? "外挂 · " : ""}
+        {info.join(" · ")}
+      </small>
+    </span>
+  );
+}
+
+function seconds(time: string) {
+  return time.split(":").reduce((value, part) => value * 60 + Number(part), 0);
+}
+
+async function readCues(url: string, bitmap: boolean, signal: AbortSignal): Promise<Cue[]> {
+  const response = await fetchResponse(url, { signal });
+  if (bitmap) {
+    const frames: { at: number; png: string }[] = await response.json();
+    return frames.map((frame, i) => ({ ...frame, end: frames[i + 1]?.at ?? frame.at + 15 }));
+  }
+  const blocks = (await response.text()).replaceAll("\r", "").split(/\n{2,}/);
+  return blocks.flatMap((block) => {
+    const cue = block.match(/^([\d:.]+) --> ([\d:.]+)[^\n]*\n([\s\S]*)/m);
+    if (!cue) return [];
+    const text = cue[3]
+      .replace(/<[^>]*>/g, "")
+      .replaceAll("&lt;", "<")
+      .replaceAll("&gt;", ">")
+      .replaceAll("&amp;", "&");
+    return [{ at: seconds(cue[1]), end: seconds(cue[2]), text }];
+  });
+}
+
+const defaults = { size: 100, lift: 9, color: "#ffffff", shade: false };
+const styleKey = "fily:media:caption-style";
+function loadStyle() {
+  try {
+    return { ...defaults, ...JSON.parse(localStorage.getItem(styleKey) ?? "{}") } as typeof defaults;
+  } catch {
+    return defaults;
+  }
+}
+
+function CaptionLayer({
+  art,
+  track,
+  url,
+  delay,
+  style,
+}: {
+  art: Artplayer;
+  track: Track;
+  url: string;
+  delay: number;
+  style: typeof defaults;
+}) {
+  const video = art.video;
+  const [clock, setClock] = useState(video.currentTime);
+  useEffect(() => {
+    const tick = () => setClock(video.currentTime);
+    const interval = window.setInterval(tick, 100);
+    video.addEventListener("seeked", tick);
+    return () => {
+      window.clearInterval(interval);
+      video.removeEventListener("seeked", tick);
+    };
+  }, [video]);
+  const at = Math.max(0, clock - delay);
+  const start = Math.floor(at / 60) * 60;
+  const cues = useQuery({
+    queryKey: ["media-captions", url, track.id, start],
+    queryFn: ({ signal }) => readCues(url + "/" + track.id + "?start=" + start, !!track.bitmap, signal),
+    placeholderData: (old) => old,
+    retry: false,
+    gcTime: 5000,
+    staleTime: 60_000,
+  });
+  const active = cues.data?.filter((cue) => at >= cue.at && at < cue.end);
+  const png = active?.at(-1)?.png;
+  const text = active?.map((cue) => cue.text).join("\n");
+  if (cues.isError)
+    return (
+      <div className="movie-track-status" role="alert">
+        字幕加载失败，请切换字幕或关闭后重试。
+      </div>
+    );
+  if (!png && !text) return null;
+  if (png)
+    return (
+      <div
+        className="movie-caption-bitmap"
+        aria-hidden="true"
+        style={{
+          backgroundImage: "url(data:image/png;base64," + png + ")",
+          transform: "translateY(" + (9 - style.lift) + "%) scale(" + style.size / 100 + ")",
+        }}
+      />
+    );
+  return (
+    <div
+      className="movie-captions"
+      style={{
+        bottom: style.lift + "%",
+        color: style.color,
+        fontSize: "clamp(14px, " + style.size * 0.028 + "cqw, 84px)",
+      }}
+    >
+      <span style={{ background: style.shade ? "rgba(0,0,0,.72)" : undefined }}>{text}</span>
+    </div>
+  );
+}
+
+export function TrackControls({ art, id }: { art: Artplayer; id: string }) {
+  const video = art.video;
+  const { $controlsRight, $player } = art.template;
+  const url = asset(id, "tracks");
+  const [panel, setPanel] = useState<Panel | null>(null);
+  const [caption, setCaption] = useState<string>();
+  const [selected, setSelected] = useState<string>();
+  const [style, setStyle] = useState(loadStyle);
+  const [delay, setDelay] = useState(0);
+  const [failure, setFailure] = useState("");
+  const root = useRef<HTMLDivElement>(null);
+  const buttons = useRef<HTMLDivElement>(null);
+  const engine = useMemo(() => new TrackAudio(video), [video]);
+  const tracks = useQuery({
+    queryKey: ["media-tracks", id],
+    queryFn: ({ signal }) => request<Track[]>(url, { signal }),
+    retry: false,
+    staleTime: 60_000,
+  });
+  const audio = tracks.data?.filter((track) => track.kind === "audio") ?? [];
+  const subtitles = tracks.data?.filter((track) => track.kind === "subtitle") ?? [];
+  const sub =
+    caption === undefined
+      ? subtitles.find((t) => t.default || t.forced)
+      : subtitles.find((t) => t.id === caption);
+  const primary = audio.find((t) => t.default) ?? audio[0];
+  const codec = primary?.codec;
+  const automatic =
+    primary &&
+    (codec === "dts" ||
+      codec === "truehd" ||
+      (codec === "ac3" && !video.canPlayType('audio/mp4; codecs="ac-3"')) ||
+      (codec === "eac3" && !video.canPlayType('audio/mp4; codecs="ec-3"')))
+      ? primary.id
+      : "";
+  const activeAudio = selected ?? automatic;
+  const trackCount = audio.length;
+  useEffect(() => () => engine.destroy(), [engine]);
+  useEffect(() => {
+    const native = (video as HTMLVideoElement & { audioTracks?: ArrayLike<{ enabled: boolean }> })
+      .audioTracks;
+    const failed = () => {
+      setSelected("");
+      setFailure("音轨切换失败，已恢复原片音频。");
+    };
+    try {
+      if (native && native.length === trackCount && trackCount > 0) {
+        engine.select("", failed);
+        const target = activeAudio || primary?.id;
+        Array.from(native).forEach((track, index) => {
+          track.enabled = "a" + index === target;
+        });
+      } else {
+        engine.select(activeAudio ? url + "/" + activeAudio : "", failed);
+      }
+    } catch {
+      failed();
+    }
+  }, [activeAudio, engine, primary?.id, trackCount, url, video]);
+
+  useEffect(() => {
+    if (!panel) return;
+    const closeOutside = (e: PointerEvent) => {
+      if (
+        e.target instanceof Node &&
+        !root.current?.contains(e.target) &&
+        !buttons.current?.contains(e.target)
+      )
+        setPanel(null);
+    };
+    const escape = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setPanel(null);
+    };
+    document.addEventListener("pointerdown", closeOutside, true);
+    document.addEventListener("keydown", escape);
+    return () => {
+      document.removeEventListener("pointerdown", closeOutside, true);
+      document.removeEventListener("keydown", escape);
+    };
+  }, [panel]);
+
+  function changeStyle(update: Partial<typeof defaults>) {
+    const next = { ...style, ...update };
+    setStyle(next);
+    try {
+      localStorage.setItem(styleKey, JSON.stringify(next));
+    } catch {
+      /* private window */
+    }
+  }
+
+  function toggle(which: Panel) {
+    if (art.setting.show) art.setting.toggle();
+    setPanel(panel === which ? null : which);
+  }
+  const isSub = panel === "subtitle";
+  const list = isSub ? subtitles : audio;
+  return (
+    <>
+      {createPortal(
+        <div className="movie-track-buttons" ref={buttons}>
+          <button
+            type="button"
+            aria-label="字幕"
+            title="字幕"
+            aria-expanded={isSub}
+            data-active={!!sub}
+            onClick={() => toggle("subtitle")}
+          >
+            <Captions />
+            <span>字幕</span>
+          </button>
+          <button
+            type="button"
+            aria-label="音轨"
+            title="音轨"
+            aria-expanded={panel === "audio"}
+            data-active={!!activeAudio}
+            onClick={() => toggle("audio")}
+          >
+            <Languages />
+            <span>音轨</span>
+          </button>
+        </div>,
+        $controlsRight
+      )}
+      {createPortal(
+        <>
+          {sub && (
+            <CaptionLayer key={sub.id} art={art} track={sub} url={url} delay={delay} style={style} />
+          )}
+          {failure && (
+            <button className="movie-track-status" role="alert" onClick={() => setFailure("")}>
+              {failure}
+            </button>
+          )}
+          {panel && (
+            <div
+              ref={root}
+              role="dialog"
+              aria-label={isSub ? "字幕设置" : "选择音轨"}
+              className="movie-track-panel"
+              onKeyDown={(e) => {
+                if (e.key !== "Escape") e.stopPropagation();
+              }}
+            >
+              <header>
+                <strong>{isSub ? "字幕" : "音轨"}</strong>
+                <button aria-label="关闭面板" onClick={() => setPanel(null)}>
+                  <X size={18} />
+                </button>
+              </header>
+              {tracks.isPending ? (
+                <p>正在读取轨道…</p>
+              ) : tracks.isError ? (
+                <button onClick={() => tracks.refetch()}>读取轨道失败，点击重试</button>
+              ) : (
+                <div className="movie-track-options">
+                  <button
+                    aria-pressed={isSub ? !sub : !activeAudio}
+                    onClick={() => {
+                      if (isSub) setCaption("");
+                      else {
+                        setSelected("");
+                        setFailure("");
+                      }
+                    }}
+                  >
+                    {isSub ? "关闭字幕" : "原片直放"}
+                    <Check />
+                  </button>
+                  {list.map((track, i) => (
+                    <button
+                      key={track.id}
+                      aria-pressed={track.id === (isSub ? sub?.id : activeAudio)}
+                      onClick={() => {
+                        if (isSub) setCaption(track.id);
+                        else {
+                          setSelected(track.id);
+                          setFailure("");
+                        }
+                      }}
+                    >
+                      {label(track, i)}
+                      <Check />
+                    </button>
+                  ))}
+                  {list.length === 0 && <p>{isSub ? "未找到内嵌或同名外挂字幕" : "未找到音轨"}</p>}
+                </div>
+              )}
+              {isSub && sub && (
+                <div className="movie-track-style">
+                  <label>
+                    大小
+                    <input
+                      type="range"
+                      aria-label="字幕大小"
+                      min="60"
+                      max="160"
+                      step="5"
+                      value={style.size}
+                      onChange={(e) => changeStyle({ size: +e.target.value })}
+                    />
+                    <output>{style.size}%</output>
+                  </label>
+                  <label>
+                    位置
+                    <input
+                      type="range"
+                      aria-label="字幕位置"
+                      min="2"
+                      max="40"
+                      value={style.lift}
+                      onChange={(e) => changeStyle({ lift: +e.target.value })}
+                    />
+                    <output>{style.lift}%</output>
+                  </label>
+                  <label>
+                    延迟
+                    <input
+                      type="range"
+                      aria-label="字幕延迟"
+                      min="-10"
+                      max="10"
+                      step="0.1"
+                      value={delay}
+                      onChange={(e) => setDelay(+e.target.value)}
+                    />
+                    <output>{delay.toFixed(1)} 秒</output>
+                  </label>
+                  {!sub.bitmap && (
+                    <div>
+                      <label>
+                        颜色
+                        <input
+                          type="color"
+                          aria-label="字幕颜色"
+                          value={style.color}
+                          onChange={(e) => changeStyle({ color: e.target.value })}
+                        />
+                      </label>
+                      <label>
+                        <input
+                          type="checkbox"
+                          checked={style.shade}
+                          onChange={(e) => changeStyle({ shade: e.target.checked })}
+                        />
+                        深色底
+                      </label>
+                    </div>
+                  )}
+                  <button
+                    onClick={() => {
+                      changeStyle(defaults);
+                      setDelay(0);
+                    }}
+                  >
+                    恢复默认设置
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+        </>,
+        $player
+      )}
+    </>
+  );
+}

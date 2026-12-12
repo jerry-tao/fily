@@ -92,8 +92,11 @@ func TestMediaReadsUseSessionAndOriginalByteRanges(t *testing.T) {
 		handler.ServeHTTP(rw, req)
 		return rw
 	}
-	for _, role := range []string{"poster", "file", "download"} {
+	for _, role := range []string{"poster", "file", "download", "tracks", "tracks/a0?start=0", "tracks/s0?start=0"} {
 		require.Equal(t, 401, get(role, false, "").Code)
+	}
+	for _, path := range []string{"tracks/a0?start=-1", "tracks/s0?start=invalid", "tracks/0:v?start=0", "tracks/e123?start=0"} {
+		require.Equal(t, 400, get(path, true, "").Code)
 	}
 	part := get("file", true, "bytes=4-8")
 	require.Equal(t, 206, part.Code)

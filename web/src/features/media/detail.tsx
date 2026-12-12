@@ -97,7 +97,7 @@ function Player({ data }: { data: Detail }) {
           </p>
         </div>
       </div>
-      <MediaPlayer src={asset(item.id, "file")} title={item.title} />
+      <MediaPlayer key={item.id} id={item.id} title={item.title} />
       {item.aired && <p>播出日期　{item.aired}</p>}
       {item.plot && <p>{item.plot}</p>}
       {episodes.length > 0 && (

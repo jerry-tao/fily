@@ -2,6 +2,8 @@
 
 import { useEffect, useRef, useState } from "react";
 import type Artplayer from "artplayer";
+import { asset } from "./api";
+import { TrackControls } from "./track-controls";
 
 async function playbackProblem(src: string, code: number | undefined, signal: AbortSignal) {
   const response = await fetch(src, { method: "HEAD", cache: "no-store", signal });
@@ -19,7 +21,9 @@ async function playbackProblem(src: string, code: number | undefined, signal: Ab
     : "当前浏览器无法播放此文件，可下载原文件。";
 }
 
-export function MediaPlayer({ src, title }: { src: string; title: string }) {
+export function MediaPlayer({ id, title }: { id: string; title: string }) {
+  const src = asset(id, "file");
+  const [instance, setInstance] = useState<Artplayer>();
   const container = useRef<HTMLDivElement>(null);
   const [problem, setProblem] = useState("");
   const [attempt, setAttempt] = useState(0);
@@ -56,6 +60,7 @@ export function MediaPlayer({ src, title }: { src: string; title: string }) {
         fullscreenWeb: !document.fullscreenEnabled,
       });
       player = art;
+      setInstance(art);
       art.video.setAttribute("aria-label", title);
       art.once("video:error", () => void reportError(art.video.error?.code));
     }).catch(() => {
@@ -71,6 +76,7 @@ export function MediaPlayer({ src, title }: { src: string; title: string }) {
   return (
     <>
       <div ref={container} className="media-player" role="region" aria-label={title + " 播放器"} />
+      {instance && <TrackControls art={instance} id={id} />}
       {problem && (
         <p className="error-box" role="alert">
           {problem}{" "}
@@ -78,6 +84,7 @@ export function MediaPlayer({ src, title }: { src: string; title: string }) {
             className="btn"
             onClick={() => {
               setProblem("");
+              setInstance(undefined);
               setAttempt((value) => value + 1);
             }}
           >

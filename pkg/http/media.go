@@ -85,6 +85,26 @@ func NewMediaAPI(s *media.Service, indexing func(int) bool) http.Handler {
 		v, err := s.Detail(r.PathValue("id"))
 		mediaResult(w, v, err)
 	})
+	m.HandleFunc("GET /items/{id}/tracks", func(w http.ResponseWriter, r *http.Request) {
+		tracks, err := s.Tracks(r.Context(), r.PathValue("id"))
+		mediaResult(w, tracks, err)
+	})
+	m.HandleFunc("GET /items/{id}/tracks/{key}", func(w http.ResponseWriter, r *http.Request) {
+		start, err := strconv.Atoi(r.URL.Query().Get("start"))
+		if err != nil {
+			mediaResult(w, nil, media.ErrTrack)
+			return
+		}
+		data, kind, err := s.TrackData(r.Context(), r.PathValue("id"), r.PathValue("key"), start)
+		if err != nil {
+			mediaResult(w, nil, err)
+			return
+		}
+		w.Header().Set("Content-Type", kind)
+		w.Header().Set("Cache-Control", "private, no-store")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		_, _ = w.Write(data)
+	})
 	m.HandleFunc("GET /items/{id}/{role}", func(w http.ResponseWriter, r *http.Request) {
 		role := r.PathValue("role")
 		f, err := s.Open(r.PathValue("id"), role)
@@ -138,6 +158,10 @@ func mediaResult(w http.ResponseWriter, value any, err error) {
 	}
 	code := 500
 	switch {
+	case errors.Is(err, media.ErrTrack):
+		code = 400
+	case errors.Is(err, media.ErrTrackRead):
+		code = 422
 	case errors.Is(err, sql.ErrNoRows), errors.Is(err, os.ErrNotExist):
 		code = 404
 	case errors.Is(err, os.ErrPermission):
