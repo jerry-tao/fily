@@ -6,6 +6,7 @@ import Link from "next/link";
 import { useRef, useState, type FormEvent } from "react";
 import { Dialog, QueryError } from "@/components/workspace";
 import { syncKeyQuery } from "@/features/settings/sync-key-api";
+import { RequestError } from "@/lib/api-client";
 import { bucketsQuery, saveBucket, type BackupTarget, type Bucket, type BucketFields } from "./api";
 import { DirectoryField, DirectoryPicker } from "./directory-picker";
 
@@ -36,7 +37,8 @@ export function BucketForm({ bucket, close }: { bucket?: Bucket; close: () => vo
     !changesModeInPlace &&
     (!needsKey || (key.isSuccess && !!key.data.fingerprint));
   const save = useMutation({
-    mutationFn: (fields: BucketFields) => saveBucket(fields, bucket),
+    mutationFn: ({ fields, confirmation }: { fields: BucketFields; confirmation?: string }) =>
+      saveBucket(fields, bucket, confirmation),
     onSuccess: async () => {
       await Promise.all([
         client.invalidateQueries({ queryKey: bucketsQuery.queryKey }),
@@ -48,6 +50,10 @@ export function BucketForm({ bucket, close }: { bucket?: Bucket; close: () => vo
       if (needsKey) void key.refetch();
     },
   });
+  const token = save.error instanceof RequestError ? save.error.details.markerConfirmation : null;
+  const pendingConfirmation = typeof token === "string" && save.variables && save.error
+    ? { token, fields: save.variables.fields, message: save.error.message }
+    : null;
 
   function update(id: number, fields: Partial<BackupTarget>) {
     setRows((previous) =>
@@ -76,12 +82,13 @@ export function BucketForm({ bucket, close }: { bucket?: Bucket; close: () => vo
       return;
     }
     const data = new FormData(form);
-    save.mutate({
+    const fields = {
       name,
       location,
       description: String(data.get("description")).trim(),
       backups: rows.map(({ target }) => target),
-    });
+    };
+    save.mutate({ fields });
   }
 
   return (
@@ -200,7 +207,7 @@ export function BucketForm({ bucket, close }: { bucket?: Bucket; close: () => vo
                 ))}
             </section>
           </fieldset>
-          {save.error && (
+          {save.error && !pendingConfirmation && (
             <p role="alert" className="error-text">
               {save.error.message}
             </p>
@@ -215,6 +222,21 @@ export function BucketForm({ bucket, close }: { bucket?: Bucket; close: () => vo
           </div>
         </form>
       </Dialog>
+      {pendingConfirmation && (
+        <Dialog title="确认重新添加存储桶" close={() => save.reset()} busy={false}>
+          <p>{pendingConfirmation.fields.location}</p>
+          <p>{pendingConfirmation.message}</p>
+          <div className="actions">
+            <button type="button" className="btn" onClick={() => save.reset()}>返回</button>
+            <button type="button" className="btn primary" onClick={() => save.mutate({
+              fields: pendingConfirmation.fields,
+              confirmation: pendingConfirmation.token,
+            })}>
+              确认重新添加
+            </button>
+          </div>
+        </Dialog>
+      )}
       {picker !== null && (
         <DirectoryPicker
           label={picker === "source" ? "服务器目录" : `备份地址 ${targetIndex + 1}`}
@@ -222,8 +244,10 @@ export function BucketForm({ bucket, close }: { bucket?: Bucket; close: () => vo
           allowNewPath={picker !== "source" || !bucket}
           close={() => setPicker(null)}
           select={(path) => {
-            if (picker === "source") setLocation(path);
-            else update(picker, { location: path });
+            if (picker === "source") {
+              setLocation(path);
+              save.reset();
+            } else update(picker, { location: path });
             setPicker(null);
           }}
         />

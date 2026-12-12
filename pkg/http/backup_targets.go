@@ -77,11 +77,7 @@ func storedDirectory(path string) string {
 	return filepath.Clean(path)
 }
 
-func (a *apiImpl) validateBackupTargets(bucket *db.Bucket) error {
-	buckets, err := a.db.ListBucket()
-	if err != nil {
-		return err
-	}
+func validateBackupTargets(bucket *db.Bucket, buckets []*db.Bucket) error {
 	var reserved, otherSources []string
 	var old *db.Bucket
 	for _, other := range buckets {

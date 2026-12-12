@@ -22,6 +22,7 @@ type APIImpl interface {
 	ListBucket() ([]*db.Bucket, error)
 	GetBucket(id int) (*db.Bucket, error)
 	CreateBucket(bucket *db.Bucket) error
+	RegisterBucket(bucket *db.Bucket, markerConfirmation string) error
 	UpdateBucket(bucket *db.Bucket) error
 	DeleteBucket(id int) error
 
@@ -157,35 +158,40 @@ func validateFolderName(name string) bool {
 // @Failure      500  {object}  Error
 // @Router       /buckets [post]
 func (s *APIService) postBucket(writer http.ResponseWriter, request *http.Request) {
-	var bucket db.Bucket
+	var input struct {
+		db.Bucket
+		MarkerConfirmation string `json:"markerConfirmation"`
+	}
 	raw, err := io.ReadAll(request.Body)
 	if err != nil {
 		ErrorResponse(ErrInvalidParam, writer)
 		return
 	}
-	err = json.Unmarshal(raw, &bucket)
+	err = json.Unmarshal(raw, &input)
 	if err != nil {
 		ErrorResponse(ErrInvalidParam, writer)
 		return
 	}
 
-	if !validateFolderName(bucket.Name) {
+	if !validateFolderName(input.Name) {
 		ErrorResponse(ErrInvalidBucketName, writer)
 		return
 	}
 
-	if bucket.Location == "" {
+	if input.Location == "" {
 		ErrorResponse(ErrInvalidParam, writer)
 		return
 	}
 
-	err = s.saveBucket(&bucket, s.impl.CreateBucket)
+	err = s.saveBucket(&input.Bucket, func(bucket *db.Bucket) error {
+		return s.impl.RegisterBucket(bucket, input.MarkerConfirmation)
+	})
 	if err != nil {
 		ErrorResponse(err, writer)
 		return
 	}
 
-	JSONResponse(bucket, writer)
+	JSONResponse(input.Bucket, writer)
 }
 
 // PutBucket godoc
@@ -428,9 +434,10 @@ func jsonResponse(code int, data any, w http.ResponseWriter) {
 }
 
 type Error struct {
-	httpCode int    `json:"-"`
-	Err      string `json:"error"`
-	Code     int    `json:"code"`
+	httpCode           int    `json:"-"`
+	Err                string `json:"error"`
+	Code               int    `json:"code"`
+	MarkerConfirmation string `json:"markerConfirmation,omitempty"`
 }
 
 func (e *Error) Error() string {

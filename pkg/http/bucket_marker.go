@@ -1,8 +1,10 @@
 package http
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 
@@ -11,6 +13,37 @@ import (
 	"github.com/jerry-tao/fily/pkg/eventbus"
 	"github.com/jerry-tao/fily/pkg/fs"
 )
+
+func checkRegistrationMarker(b *db.Bucket, buckets []*db.Bucket, confirmation string) error {
+	id, err := fs.ReadBucketMarker(b.Location)
+	if errors.Is(err, fs.ErrMarkerMissing) {
+		if confirmation != "" {
+			return NewHTTPError(409, 409, "目录中的存储桶标记已移除，请重新核对目录。")
+		}
+		b.MarkerID = ""
+		return nil
+	}
+	if err != nil {
+		return NewHTTPError(409, 409, "无法读取存储桶标记："+err.Error())
+	}
+	for _, existing := range buckets {
+		if existing.MarkerID == id {
+			return NewHTTPError(409, 409, fmt.Sprintf(
+				"此目录的标记属于本系统已配置的存储桶「%s」（%s），无法重复添加。如果目录已移动，请编辑该桶的服务器目录。",
+				existing.Name, existing.Location))
+		}
+	}
+
+	// Scope confirmation to both the directory the user reviewed and the marker read there.
+	token := fmt.Sprintf("%x", sha256.Sum256([]byte(b.Location+"\x00"+id)))
+	if confirmation != token {
+		warning := NewHTTPError(409, 409, "此目录已有存储桶标记，本系统中没有对应的桶。标记可能来自已移除的桶或其他 Fily 系统。如果其他系统仍在使用此目录，同时修改文件可能导致其无法正常读取或同步。请核对后再添加。")
+		warning.MarkerConfirmation = token
+		return warning
+	}
+	b.MarkerID = id
+	return nil
+}
 
 func setMarkerStatus(b *db.Bucket) {
 	err := fs.CheckBucketMarker(b.Location, b.MarkerID)

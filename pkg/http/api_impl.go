@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"os"
+	"path/filepath"
 	"sort"
 
 	"github.com/jerry-tao/fily/pkg/db"
@@ -148,8 +149,16 @@ var (
 )
 
 func (a *apiImpl) CreateBucket(bucket *db.Bucket) error {
+	return a.RegisterBucket(bucket, "")
+}
+
+func (a *apiImpl) RegisterBucket(bucket *db.Bucket, markerConfirmation string) error {
 	bucket.ID = 0 // The database assigns a fresh ID on insert.
-	if err := a.validateBackupTargets(bucket); err != nil {
+	buckets, err := a.db.ListBucket()
+	if err != nil {
+		return err
+	}
+	if err := validateBackupTargets(bucket, buckets); err != nil {
 		return err
 	}
 	if loc, err := fs.ValidatePath(bucket.Location); err != nil {
@@ -160,6 +169,9 @@ func (a *apiImpl) CreateBucket(bucket *db.Bucket) error {
 
 	stat, err := os.Stat(bucket.Location)
 	if errors.Is(err, os.ErrNotExist) {
+		if markerConfirmation != "" {
+			return NewHTTPError(409, 409, "待确认的目录已不存在，请重新选择目录。")
+		}
 		err = os.MkdirAll(bucket.Location, 0o755)
 		if err != nil {
 			return err
@@ -169,11 +181,16 @@ func (a *apiImpl) CreateBucket(bucket *db.Bucket) error {
 	} else if !stat.IsDir() {
 		return ErrLocationNotDir
 	}
-	bucket.MarkerID, err = fs.ReadBucketMarker(bucket.Location)
-	if err != nil && !errors.Is(err, fs.ErrMarkerMissing) {
-		return NewHTTPError(409, 409, "无法创建存储桶标记："+err.Error())
+	if err := checkRegistrationMarker(bucket, buckets, markerConfirmation); err != nil {
+		return err
 	}
 	if err = a.db.RegisterBucket(bucket, func(id string) error {
+		if markerConfirmation != "" {
+			if err := fs.CheckBucketMarker(bucket.Location, id); err != nil {
+				return err
+			}
+			return fs.MakeHidden(filepath.Join(bucket.Location, fs.BucketMarkerName))
+		}
 		if _, err := fs.BindBucketMarker(bucket.Location, id); err != nil {
 			return NewHTTPError(409, 409, "无法绑定存储桶目录："+err.Error())
 		}
@@ -187,7 +204,11 @@ func (a *apiImpl) CreateBucket(bucket *db.Bucket) error {
 }
 
 func (a *apiImpl) UpdateBucket(bucket *db.Bucket) error {
-	if err := a.validateBackupTargets(bucket); err != nil {
+	buckets, err := a.db.ListBucket()
+	if err != nil {
+		return err
+	}
+	if err := validateBackupTargets(bucket, buckets); err != nil {
 		return err
 	}
 	if err := a.db.UpdateBucket(bucket); err != nil {

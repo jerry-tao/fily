@@ -65,7 +65,7 @@ const config: NextConfig = desktop ? {
         destination: `${backend}/api/buckets/:id`,
       },
       {
-        source: "/api/buckets/:id(\\d+)/:action(file|backup|encryption|scan|sync)",
+        source: "/api/buckets/:id(\\d+)/:action(file|backup|encryption|marker|scan|sync)",
         destination: `${backend}/api/buckets/:id/:action`,
       },
     ];

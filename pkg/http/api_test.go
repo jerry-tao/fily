@@ -80,6 +80,10 @@ func (m mockImpl) GetBucket(id int) (*db.Bucket, error) {
 	return nil, ErrNotFound
 }
 
+func (m mockImpl) RegisterBucket(bucket *db.Bucket, _ string) error {
+	return m.CreateBucket(bucket)
+}
+
 func (m mockImpl) CreateBucket(bucket *db.Bucket) error {
 	bucket.ID = len(m.buckets) + 1
 	return nil

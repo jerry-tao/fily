@@ -25,9 +25,10 @@ export const bucketsQuery = queryOptions({
 
 export type BucketFields = Pick<Bucket, "name" | "description" | "location" | "backups">;
 
-export function saveBucket(fields: BucketFields, existing?: Bucket) {
+export function saveBucket(fields: BucketFields, existing?: Bucket, markerConfirmation?: string) {
   const url = existing ? `/api/buckets/${existing.id}` : "/api/buckets";
-  return request<Bucket>(url, jsonBody(existing ? "PUT" : "POST", { ...existing, ...fields }));
+  const body = existing ? { ...existing, ...fields } : { ...fields, markerConfirmation };
+  return request<Bucket>(url, jsonBody(existing ? "PUT" : "POST", body));
 }
 
 export function removeBucket(id: number) {
