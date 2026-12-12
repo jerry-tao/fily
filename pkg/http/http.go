@@ -92,6 +92,9 @@ type statusRecorder struct {
 	statusCode int
 }
 
+// Allow http.ResponseController to flush streaming responses through the logger.
+func (rec *statusRecorder) Unwrap() http.ResponseWriter { return rec.ResponseWriter }
+
 // TODO 这里有时候会写两次，如果code是201？ 大概
 func (rec *statusRecorder) WriteHeader(code int) {
 	//defer func() {

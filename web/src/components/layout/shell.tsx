@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  Activity,
   Boxes,
   ChevronRight,
   Database,
@@ -23,6 +24,7 @@ import { useState, type ReactNode } from "react";
 import { bucketsQuery } from "@/features/buckets/api";
 import { settingsMenu } from "@/features/settings/menu";
 import { fetchResponse, jsonBody } from "@/lib/api-client";
+import { SystemInfoDialog } from "./system-info";
 
 import { MusicProvider } from "@/features/music/player";
 import { MiniPlayer } from "@/features/music/listening-room";
@@ -38,9 +40,12 @@ const navigation = [
   { href: "/settings", name: "设置", icon: Settings },
 ];
 
+const commit = process.env.FILY_BUILD_COMMIT!;
+
 export function Shell({ username, children }: { username: string; children: ReactNode }) {
   const pathname = usePathname().replace(/\/$/, "") || "/";
   const [open, setOpen] = useState(false);
+  const [showSystemInfo, setShowSystemInfo] = useState(false);
   const buckets = useQuery(bucketsQuery);
   const logout = useMutation({
     mutationFn: () => fetchResponse("/api/auth/logout", jsonBody("POST", {})),
@@ -87,16 +92,24 @@ export function Shell({ username, children }: { username: string; children: Reac
           ))}
         </nav>
         <div className="connection">
-          <HardDrive size={20} />
-          <div>
-            <strong>Fily 服务</strong>
-            <span>
-              <i className={buckets.isSuccess ? "dot online" : "dot"} />
-              {buckets.isPending ? "正在连接" : buckets.isError ? "连接异常" : "已连接"}
-            </span>
+          <div className="service-summary">
+            <HardDrive size={18} />
+            <div>
+              <strong>Fily 服务</strong>
+              <span>
+                <i className={buckets.isSuccess ? "dot online" : "dot"} />
+                {buckets.isPending ? "正在连接" : buckets.isError ? "连接异常" : "已连接"}
+                <code title={commit} aria-label={`Fily 版本 ${commit}`}>{commit.slice(0, 8)}</code>
+              </span>
+            </div>
           </div>
+          <button className="nav-link" aria-haspopup="dialog" onClick={() => setShowSystemInfo(true)}>
+            <Activity size={18} />
+            系统信息
+          </button>
         </div>
       </aside>
+      {showSystemInfo && <SystemInfoDialog close={() => setShowSystemInfo(false)} />}
       <div className="main-column">
         <header className="topbar">
           <button

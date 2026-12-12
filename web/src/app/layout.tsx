@@ -9,16 +9,12 @@ export const metadata: Metadata = {
 };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
-  const commit = process.env.FILY_BUILD_COMMIT!;
   return (
     <html lang="zh-CN">
       <body>
         <QueryProvider>
           <WorkspaceAccess>{children}</WorkspaceAccess>
         </QueryProvider>
-        <footer className="build-footer">
-          Fily 版本 <code title={commit}>{commit.slice(0, 8)}</code>
-        </footer>
       </body>
     </html>
   );

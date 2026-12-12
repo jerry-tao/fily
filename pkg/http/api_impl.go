@@ -24,16 +24,18 @@ type apiImpl struct {
 
 func (a *apiImpl) DiskInfo() ([]Disk, error) {
 	partitions, err := disk.Partitions(false)
-	if err != nil {
+	if err != nil && len(partitions) == 0 {
 		return nil, err
 	}
 
-	disks := make([]Disk, 0)
+	disks := make([]Disk, 0, len(partitions))
 
 	for _, partition := range partitions {
-		usage, err := disk.Usage(partition.Mountpoint)
-		if err != nil {
-			return nil, err
+		usage, usageErr := disk.Usage(partition.Mountpoint)
+		if usageErr != nil {
+			// An ejected or inaccessible volume shouldn't hide other disks.
+			err = usageErr
+			continue
 		}
 
 		disks = append(disks, Disk{
@@ -42,6 +44,9 @@ func (a *apiImpl) DiskInfo() ([]Disk, error) {
 		})
 	}
 
+	if len(disks) == 0 {
+		return disks, err
+	}
 	return disks, nil
 }
 

@@ -37,6 +37,7 @@ const config: NextConfig = desktop ? {
       { source: "/api/system/notifications", destination: `${backend}/api/system/notifications` },
       { source: "/api/system/duplicates/:path*", destination: `${backend}/api/system/duplicates/:path*` },
       { source: "/api/system/tasks", destination: `${backend}/api/system/tasks` },
+      { source: "/api/system/stats", destination: `${backend}/api/system/stats` },
       {
         source: "/api/photos/:action(photos|cities|dates|thumbnail|liveview|sources|folders)",
         destination: `${backend}/api/photos/:action`,

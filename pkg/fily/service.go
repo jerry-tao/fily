@@ -277,6 +277,7 @@ func (s *Service) startHTTPServer(addr string, staticFS iofs.FS) error {
 		return err
 	}
 	s.server = httpService.HTTPServer(listener.Addr().String())
+	api.RegisterSystemStats(s.server)
 	go func() {
 		if err := s.server.Serve(listener); err != nil && !errors.Is(err, http2.ErrServerClosed) {
 			log.Error(err)
