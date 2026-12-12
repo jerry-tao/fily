@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { queryOptions, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { request, jsonBody } from "@/lib/api-client";
 import type { FileEntry } from "@/features/files/api";
 
@@ -24,6 +24,7 @@ export type Source = { bucketId: number; path: string };
 export type Library = {
   tracks: Track[];
   sources: Source[];
+  scanning: boolean;
   warnings: string[];
 };
 export type Spec = {
@@ -58,12 +59,27 @@ export type Contents = {
 };
 type Collection = { missing?: number[]; revision: number; contents: Contents };
 
-export const libraryQuery = {
+export const sourcesQuery = queryOptions({
+  queryKey: ["music-sources"],
+  queryFn: ({ signal }) => request<Source[]>("/api/music/sources", { signal }),
+  staleTime: 0,
+  refetchInterval: 10_000,
+});
+
+export function setSource(id: number, enabled: boolean) {
+  return request<Source[]>(`/api/music/sources/${id}`, { method: enabled ? "PUT" : "DELETE" });
+}
+
+export const libraryQuery = queryOptions({
   queryKey: ["music-library"],
-  queryFn: ({ signal }: { signal: AbortSignal }) =>
+  queryFn: ({ signal }) =>
     request<Library>("/api/music/library", { signal }),
-  refetchInterval: 30000,
-};
+  staleTime: 0,
+  refetchInterval: ({ state }) => {
+    if (!state.data?.scanning) return 30_000;
+    return state.data.tracks.length ? 10_000 : 2000;
+  },
+});
 const collectionQuery = {
   queryKey: ["music-collection"],
   queryFn: () => request<Collection>("/api/music/collection"),

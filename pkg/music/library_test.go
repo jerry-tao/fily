@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jerry-tao/fily/pkg/cron"
 	"github.com/jerry-tao/fily/pkg/db"
 	"github.com/jerry-tao/fily/pkg/fs"
 	"github.com/stretchr/testify/require"
@@ -35,11 +36,100 @@ func setupMusic(t *testing.T) (*Service, *db.Bucket, func(string, []byte) int) {
 		require.NoError(t, os.WriteFile(p, contents, 0600))
 		st, err := os.Stat(p)
 		require.NoError(t, err)
-		row := db.File{BucketID: b.ID, Name: filepath.Base(name), Path: "/" + name, Size: st.Size(), ModTime: st.ModTime(), Directory: "/", Ext: filepath.Ext(name)}
+		row := db.File{BucketID: b.ID, Name: filepath.Base(name), Path: "/" + name, Size: st.Size(), ModTime: st.ModTime(), Directory: filepath.ToSlash(filepath.Dir("/" + name)), Ext: filepath.Ext(name)}
 		require.NoError(t, database.CreateFile(&row))
 		return row.ID
 	}
 	return s, b, add
+}
+
+func startIndexer(t *testing.T, s *Service) {
+	t.Helper()
+	cron.Init(t.TempDir())
+	require.NoError(t, s.Start())
+	t.Cleanup(s.Close)
+	require.NotNil(t, cron.NextRun(ScanTask))
+}
+
+func waitIndexed(t *testing.T, s *Service) {
+	t.Helper()
+	require.Eventually(t, func() bool {
+		running, pending := s.ScanActivity()
+		return running+pending == 0
+	}, 10*time.Second, 10*time.Millisecond)
+}
+
+func TestLibraryDoesNotWaitForProbes(t *testing.T) {
+	s, b, add := setupMusic(t)
+	add("pending.ape", nil)
+	// Block all probe slots until the source is removed.
+	for range cap(s.probes) {
+		s.probes <- struct{}{}
+	}
+	startIndexer(t, s)
+	require.NoError(t, s.SetSource(b.ID, true))
+	require.Eventually(t, func() bool {
+		running, _ := s.ScanActivity()
+		return running == 1
+	}, time.Second, 5*time.Millisecond)
+	for range 5 {
+		require.NoError(t, s.QueueScan())
+	}
+	running, pending := s.ScanActivity()
+	require.Equal(t, 1, running)
+	require.Equal(t, 1, pending)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	lib, err := s.Library(ctx)
+	require.NoError(t, err)
+	require.True(t, lib.Scanning)
+	require.Len(t, lib.Sources, 1)
+	require.Empty(t, lib.Tracks)
+	require.NoError(t, s.SetSource(b.ID, false))
+	waitIndexed(t, s)
+	s.BucketChanged(b.ID, nil, nil)
+	lib, err = s.Library(ctx)
+	require.NoError(t, err)
+	require.False(t, lib.Scanning)
+	require.Empty(t, lib.Sources)
+	require.FileExists(t, filepath.Join(b.Location, "pending.ape"))
+}
+
+func TestMusicSourceScopeAndIncrementalScan(t *testing.T) {
+	needsTools(t)
+	s, b, add := setupMusic(t)
+	ctx := context.Background()
+	ape := silentAPE()
+	file := add("Jazz/Album.ape", ape)
+	add("Other.ape", ape)
+	// File-browser playback alone cannot publish a potentially unsplit album.
+	_, err := s.Playback(ctx, file, "")
+	require.NoError(t, err)
+	src := db.MusicSource{BucketID: b.ID, Path: "/Jazz"}
+	require.NoError(t, s.Source(src, true))
+	require.NoError(t, s.SetSource(b.ID, true))
+	lib, err := s.Library(ctx)
+	require.NoError(t, err)
+	require.Equal(t, []db.MusicSource{src}, lib.Sources)
+	require.Empty(t, lib.Tracks)
+	startIndexer(t, s)
+	waitIndexed(t, s)
+	lib, err = s.Library(ctx)
+	require.NoError(t, err)
+	require.Len(t, lib.Tracks, 1)
+	require.Equal(t, "/Jazz/Album.ape", lib.Tracks[0].Path)
+	add("Jazz/Album.cue", []byte("FILE \"Album.ape\" WAVE\nTRACK 01 AUDIO\nTITLE \"New title\"\nINDEX 01 00:00:00"))
+	s.BucketChanged(b.ID, []string{"/Jazz/Album.cue"}, fs.PathChanges{"Jazz/Album.cue": false})
+	waitIndexed(t, s)
+	lib, err = s.Library(ctx)
+	require.NoError(t, err)
+	require.Len(t, lib.Tracks, 1)
+	require.Equal(t, "New title", lib.Tracks[0].Title)
+	require.NoError(t, s.SetSource(b.ID, false))
+	lib, err = s.Library(ctx)
+	require.NoError(t, err)
+	require.Empty(t, lib.Tracks)
+	require.Empty(t, lib.Sources)
 }
 func needsTools(t *testing.T) {
 	t.Helper()
@@ -67,7 +157,10 @@ func TestAPEAlbum(t *testing.T) {
 	for _, dir := range []string{"/", "/Jazz"} {
 		require.NoError(t, s.Source(db.MusicSource{BucketID: b.ID, Path: dir}, true))
 	}
+	startIndexer(t, s)
 	for range 2 {
+		require.NoError(t, s.QueueScan())
+		waitIndexed(t, s)
 		lib, err := s.Library(ctx)
 		require.NoError(t, err)
 		require.Empty(t, lib.Warnings)
@@ -113,6 +206,8 @@ func TestAPEAlbum(t *testing.T) {
 	}
 	marker := filepath.Join(b.Location, fs.BucketMarkerName)
 	require.NoError(t, os.Rename(marker, marker+".offline"))
+	s.BucketChanged(b.ID, nil, nil)
+	waitIndexed(t, s)
 	lib, err := s.Library(ctx)
 	require.NoError(t, err)
 	require.Len(t, lib.Tracks, 2)

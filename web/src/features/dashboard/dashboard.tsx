@@ -12,6 +12,7 @@ import {
   HardDrive,
   Images,
   Layers3,
+  Music2,
   RotateCw,
   ScanFace,
   type LucideIcon,
@@ -31,6 +32,7 @@ const taskTypes = {
   syncBucket: { title: "备份同步", icon: ArchiveRestore },
   detectDuplicates: { title: "重复文件检测", icon: Files },
   indexPhoto: { title: "照片索引", icon: Images },
+  indexMusic: { title: "音乐索引", icon: Music2 },
 };
 
 function Metric({

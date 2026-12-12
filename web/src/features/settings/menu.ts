@@ -26,4 +26,10 @@ export const settingsMenu = [
     description: "选择照片库收录的存储桶。",
     icon: FolderCog,
   },
+  {
+    href: "/settings/music",
+    name: "音乐来源",
+    description: "选择音乐库收录的存储桶，管理后台扫描。",
+    icon: FolderCog,
+  },
 ];

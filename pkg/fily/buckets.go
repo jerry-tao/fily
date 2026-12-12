@@ -81,6 +81,9 @@ func (s *Service) reloadBuckets() error {
 			s.buckets[id].cancelWatch()
 			s.buckets[id].stopSyncRetry()
 			delete(s.buckets, id)
+			if s.music != nil {
+				s.music.RemoveBucket(id)
+			}
 		}
 	}
 
@@ -254,6 +257,9 @@ func (s *Service) runBucket(id int, w *bucketWorker) {
 			if s.media != nil && err == nil {
 				s.media.BucketChanged(id, changes)
 			}
+			if s.music != nil && (err == nil || len(indexed) > 0) {
+				s.music.BucketChanged(id, indexed, changes)
+			}
 			if s.photos != nil && len(indexed) > 0 {
 				s.photos.ScanPaths(&source, indexed)
 			}
@@ -303,6 +309,9 @@ func (s *Service) indexFullBucket(id int, name string) []string {
 	}
 	if err == nil || busy || failedEntries {
 		eventbus.Emit("bucket.indexed", id)
+	}
+	if s.music != nil && (err == nil || busy || failedEntries || errors.Is(err, fs.ErrBucketOffline)) {
+		s.music.BucketChanged(id, nil, nil)
 	}
 	switch {
 	case err == nil:

@@ -1,14 +1,15 @@
 "use client";
 import Image from "next/image";
+import Link from "next/link";
 
 import { useState } from "react";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import {
   ArrowDown,
   ArrowUp,
   ChevronLeft,
   Disc3,
-  FolderPlus,
+  FolderCog,
   Folder,
   Heart,
   ListPlus,
@@ -18,8 +19,6 @@ import {
   Search,
 } from "lucide-react";
 import { Dialog, Loading, QueryError } from "@/components/workspace";
-import { bucketsQuery } from "@/features/buckets/api";
-import { request, jsonBody } from "@/lib/api-client";
 import { usePlayer } from "./player";
 import {
   playlistId,
@@ -28,86 +27,9 @@ import {
   coverUrl,
   time,
   type Edit,
-  type Library,
-  type Source,
   type Track,
 } from "./api";
 
-function Sources({ data, close }: { data: Library; close: () => void }) {
-  const client = useQueryClient();
-  const buckets = useQuery(bucketsQuery);
-  const [id, setId] = useState(0);
-  const [path, setPath] = useState("/");
-  const save = useMutation({
-    mutationFn: ({ s, enabled }: { s: Source; enabled: boolean }) =>
-      request("/api/music/source", jsonBody("POST", { ...s, enabled })),
-    onSuccess: () =>
-      client.invalidateQueries({ queryKey: libraryQuery.queryKey }),
-  });
-  return (
-    <Dialog title="音乐来源" close={close} busy={save.isPending}>
-      <form
-        className="form"
-        onSubmit={(e) => {
-          e.preventDefault();
-          save.mutate({
-            s: {
-              bucketId: id || buckets.data?.[0]?.id || 0,
-              path: path.trim() || "/",
-            },
-            enabled: true,
-          });
-        }}
-      >
-        <label>
-          存储桶
-          <select
-            value={id || buckets.data?.[0]?.id || 0}
-            onChange={(e) => setId(Number(e.target.value))}
-          >
-            {buckets.data?.map((b) => (
-              <option key={b.id} value={b.id}>
-                {b.name}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          桶内目录
-          <input
-            required
-            value={path}
-            onChange={(e) => setPath(e.target.value)}
-            placeholder="/Music"
-          />
-        </label>
-        <button
-          className="btn primary"
-          disabled={!buckets.data?.length || save.isPending}
-        >
-          添加来源
-        </button>
-      </form>
-      {data.sources.map((s) => (
-        <div className="music-row" key={s.bucketId + s.path}>
-          <strong>
-            {buckets.data?.find((b) => b.id === s.bucketId)?.name} · {s.path}
-          </strong>
-          <button
-            className="btn"
-            disabled={save.isPending}
-            onClick={() => save.mutate({ s, enabled: false })}
-          >
-            移除来源
-          </button>
-        </div>
-      ))}
-      {(save.error || buckets.error) && (
-        <p role="alert">{(save.error || buckets.error)?.message}</p>
-      )}
-    </Dialog>
-  );
-}
 function Artwork({ t }: { t: Track }) {
   const url = coverUrl(t);
   return (
@@ -136,7 +58,6 @@ export function MusicLibrary() {
   const [tab, setTab] = useState<Tab>("专辑");
   const [group, setGroup] = useState<string | null>(null);
   const [search, setSearch] = useState("");
-  const [sources, setSources] = useState(false);
   const [menu, setMenu] = useState<Track | null>(null);
   const [editing, setEditing] = useState<Track[] | null>(null);
   const [draft, setDraft] = useState<Edit>({});
@@ -146,6 +67,7 @@ export function MusicLibrary() {
   if (library.isError)
     return <QueryError error={library.error} retry={library.refetch} />;
   const data = library.data;
+  const sourceCount = new Set(data.sources.map((source) => source.bucketId)).size;
   const songs = data.tracks.map((t) => ({ ...t, ...coll.data.edits?.[t.id] }));
   const lists = coll.data.playlists || [];
   const favorites = coll.data.favorites || [];
@@ -272,7 +194,8 @@ export function MusicLibrary() {
         <div>
           <h1>音乐库</h1>
           <p>
-            {songs.length} 首歌曲 · {data.sources.length} 个来源
+            {songs.length} 首歌曲 · {sourceCount} 个来源
+            {data.scanning && <span role="status"> · 正在后台扫描</span>}
           </p>
         </div>
         <div className="inline-actions">
@@ -283,10 +206,10 @@ export function MusicLibrary() {
           >
             刷新
           </button>
-          <button className="btn" onClick={() => setSources(true)}>
-            <FolderPlus size={17} />
-            音乐来源
-          </button>
+          <Link className="btn" href="/settings/music">
+            <FolderCog size={17} />
+            管理来源
+          </Link>
         </div>
       </header>
       <div className="music-toolbar">
@@ -537,16 +460,19 @@ export function MusicLibrary() {
         <div className="empty">
           <Music2 size={38} />
           <h3>
-            {data.sources.length ? "暂无符合条件的音乐" : "添加第一个音乐来源"}
+            {!sourceCount
+              ? "添加第一个音乐来源"
+              : data.scanning && !songs.length
+                ? "正在扫描音乐，歌曲会陆续显示在这里"
+                : "暂无符合条件的音乐"}
           </h3>
-          {!data.sources.length && (
-            <button className="btn primary" onClick={() => setSources(true)}>
-              选择存储桶与目录
-            </button>
+          {!sourceCount && (
+            <Link className="btn primary" href="/settings/music">
+              选择存储桶
+            </Link>
           )}
         </div>
       )}
-      {sources && <Sources data={data} close={() => setSources(false)} />}
       {naming && (
         <Dialog
           title={naming === "new" ? "新建歌单" : "重命名歌单"}

@@ -56,6 +56,31 @@ func NewMusicAPI(s *music.Service, store *db.MusicStore) http.Handler {
 		out, err := s.Library(r.Context())
 		musicResponse(w, out, err)
 	}).Methods("GET")
+	sources := func(w http.ResponseWriter, r *http.Request) {
+		out, err := store.Sources()
+		musicResponse(w, out, err)
+	}
+	router.HandleFunc("/sources", sources).Methods("GET")
+	router.HandleFunc("/sources/{id:[0-9]+}", func(w http.ResponseWriter, r *http.Request) {
+		id, err := strconv.Atoi(mux.Vars(r)["id"])
+		if err != nil || id <= 0 {
+			ErrorResponse(ErrInvalidParam, w)
+			return
+		}
+		if err := s.SetSource(id, r.Method == http.MethodPut); err != nil {
+			musicResponse(w, nil, err)
+			return
+		}
+		sources(w, r)
+	}).Methods("PUT", "DELETE")
+	router.HandleFunc("/scan", func(w http.ResponseWriter, r *http.Request) {
+		if err := s.QueueScan(); err != nil {
+			musicResponse(w, nil, err)
+			return
+		}
+		w.WriteHeader(http.StatusAccepted)
+	}).Methods("POST")
+	// Older clients can still manage directory-scoped sources.
 	router.HandleFunc("/source", func(w http.ResponseWriter, r *http.Request) {
 		var input struct {
 			db.MusicSource

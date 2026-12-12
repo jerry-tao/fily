@@ -292,7 +292,16 @@ textarea { resize: vertical; }
 .settings-body .error-text { color: #9b382d; }
 .schedule-settings { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 18px; align-items: start; }
 .schedule-settings select { display: block; width: 100%; min-height: 39px; margin-top: 6px; padding: 8px 11px; border: 1px solid #cdd7cc; border-radius: 7px; background: white; color: var(--ink); font-weight: 400; }
-.source-settings .photo-source-list { max-height: none; margin-top: 0; }
+.bucket-source-list { margin: 0 0 16px; }
+.bucket-source { display: flex; gap: 12px; align-items: center; border-bottom: 1px solid var(--line); padding: 12px 3px; cursor: pointer; }
+.bucket-source small, .bucket-source strong { display: block; overflow-wrap: anywhere; }
+.bucket-source small { color: var(--muted); font-size: 12px; }
+.bucket-source input { width: 18px; height: 18px; flex: none; margin-left: auto; accent-color: var(--green); }
+.bucket-source-actions { justify-content: space-between; flex-wrap: wrap; }
+.bucket-source-actions button { margin-left: auto; }
+@media (max-width: 460px) {
+  .bucket-source-actions button { order: 1; width: 100%; }
+}
 @media (max-width: 1150px) {
   .dashboard-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }

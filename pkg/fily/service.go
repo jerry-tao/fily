@@ -110,6 +110,7 @@ type Service struct {
 	activeEncryptedSyncs               atomic.Int64
 	hashAllFiles                       atomic.Bool
 	media                              *media.Service
+	music                              *music.Service
 	people                             *people.Service
 	photos                             *photos.Service
 	root                               string
@@ -185,9 +186,15 @@ func (s *Service) Start(addr string, staticFS iofs.FS) error {
 		return err
 	}
 	s.photos = photos.NewService(s.db)
+	s.music = music.New(s.root, s.db)
+	if err := s.music.Start(); err != nil {
+		s.media.Close()
+		return err
+	}
 	s.fs = fs.NewFSWithHashPolicy(s.db, s.hashAllFiles.Load)
 	if err := s.reloadBuckets(); err != nil {
 		s.stopBucketJobs()
+		s.music.Close()
 		s.media.Close()
 		return err
 	}
@@ -207,6 +214,7 @@ func (s *Service) Start(addr string, staticFS iofs.FS) error {
 
 	if err := s.startHTTPServer(addr, staticFS); err != nil {
 		s.stopBucketJobs()
+		s.music.Close()
 		s.media.Close()
 		return err
 	}
@@ -235,14 +243,17 @@ func (s *Service) startHTTPServer(addr string, staticFS iofs.FS) error {
 	api.RegisterBackgroundTasks(func() []http.BackgroundTask {
 		index, syncTask := s.bucketActivity()
 		running, pending := photoService.ScanActivity()
-		tasks := []http.BackgroundTask{index, syncTask, {Name: "indexPhoto", Running: running, Pending: pending}, s.duplicateActivity()}
+		musicRunning, musicPending := s.music.ScanActivity()
+		tasks := []http.BackgroundTask{index, syncTask,
+			{Name: "indexPhoto", Running: running, Pending: pending},
+			{Name: music.ScanTask, Running: musicRunning, Pending: musicPending},
+			s.duplicateActivity()}
 		for i := range tasks {
 			tasks[i].NextRun = cron.NextRun(tasks[i].Name)
 		}
 		return tasks
 	})
-	musicService := music.New(s.root, s.db)
-	httpService.Register("/api/music/", s.auth.Protect(http.NewMusicAPI(musicService, s.db.Music())))
+	httpService.Register("/api/music/", s.auth.Protect(http.NewMusicAPI(s.music, s.db.Music())))
 	httpService.Register("/api/auth/", s.auth.Routes())
 	httpService.Register("/api/media/", s.auth.Protect(http.NewMediaAPI(s.media)))
 	httpService.Register("/api/photos/people/", s.auth.Protect(http.NewPeopleAPI(s.people)))
@@ -250,7 +261,7 @@ func (s *Service) startHTTPServer(addr string, staticFS iofs.FS) error {
 	httpService.Register("/api/", s.auth.Protect(api))
 
 	file := http.NewFileService(s.fs)
-	httpService.Register("/file/", s.auth.Protect(http.MusicFiles(musicService, file)))
+	httpService.Register("/file/", s.auth.Protect(http.MusicFiles(s.music, file)))
 	httpService.RegisterHandler("/webdav/", s.auth.Protect(http.NewWebDAVServer("/webdav", fs.ToWebDAVFileSystem(s.fs))))
 	httpService.Register("/", spaHandler)
 
@@ -306,6 +317,9 @@ func (s *Service) Stop() error {
 		s.people.Stop()
 	}
 	s.stopBucketJobs()
+	if s.music != nil {
+		s.music.Close()
+	}
 	if s.media != nil {
 		s.media.Close()
 	}

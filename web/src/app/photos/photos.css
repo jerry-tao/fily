@@ -37,12 +37,7 @@
 .photo-group-caption { justify-content: space-between; gap: 5px; padding: 9px 11px; }
 .photo-group-caption strong { font-size: 14px; overflow-wrap: anywhere; }
 .photo-pages { justify-content: center; gap: 14px; border-top: 1px solid var(--line); padding: 14px; }
-.photo-source-list { margin: 16px 0; max-height: 45dvh; overflow-y: auto; }
-.photo-source { display: flex; gap: 12px; align-items: center; border-bottom: 1px solid var(--line); padding: 12px 3px; cursor: pointer; }
-.photo-source small, .photo-source strong { display: block; overflow-wrap: anywhere; }
-.photo-source small, .photo-path { color: var(--muted); font-size: 12px; }
-.photo-source input { width: 18px; height: 18px; flex: none; margin-left: auto; accent-color: var(--green); }
-.photo-source-actions { justify-content: space-between; }
+.photo-path { color: var(--muted); font-size: 12px; }
 .photo-empty { min-height: 360px; }
 .photo-empty-icon { background: var(--pale); color: var(--green); padding: 18px; border-radius: 20px; margin-bottom: 6px; line-height: 0; }
 dialog.photo-viewer { width: min(1200px, 96vw); max-width: 96vw; height: min(860px, 92dvh); max-height: 94dvh; overflow: hidden; }

@@ -8,8 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"golang.org/x/text/encoding/simplifiedchinese"
-	"golang.org/x/text/encoding/unicode"
 	"io"
 	"maps"
 	"os"
@@ -23,18 +21,24 @@ import (
 
 	"github.com/jerry-tao/fily/pkg/db"
 	"github.com/jerry-tao/fily/pkg/fs"
+	"golang.org/x/text/encoding/simplifiedchinese"
+	"golang.org/x/text/encoding/unicode"
 )
 
 type Service struct {
 	database db.Database
 	store    *db.MusicStore
 	cache    *mediaCache
-	scanGate chan struct{}
+	scans    *scanQueue
 	probes   chan struct{}
 }
 
 func New(root string, database db.Database) *Service {
-	return &Service{database: database, store: database.Music(), cache: newCache(filepath.Join(root, "cache", "music")), scanGate: make(chan struct{}, 1), probes: make(chan struct{}, 3)}
+	return &Service{
+		database: database, store: database.Music(),
+		cache: newCache(filepath.Join(root, "cache", "music")),
+		scans: newScanQueue(), probes: make(chan struct{}, 3),
+	}
 }
 
 type Track struct {
@@ -65,6 +69,7 @@ type Library struct {
 	Sources  []db.MusicSource `json:"sources"`
 	Tracks   []Track          `json:"tracks"`
 	Warnings []string         `json:"warnings"`
+	Scanning bool             `json:"scanning"`
 }
 type sourceFile struct {
 	row           *db.File
@@ -229,7 +234,7 @@ func (s *Service) Source(src db.MusicSource, on bool) error {
 	if path.Clean(src.Path) != src.Path || !strings.HasPrefix(src.Path, "/") {
 		return errors.New("请选择桶内目录")
 	}
-	if on {
+	if on && src.Path != "/" {
 		b, err := s.database.GetBucket(src.BucketID)
 		if err != nil {
 			return err
@@ -237,18 +242,26 @@ func (s *Service) Source(src db.MusicSource, on bool) error {
 		if err = fs.CheckBucketMarker(b.Location, b.MarkerID); err != nil {
 			return err
 		}
-		if src.Path != "/" {
-			p, err := safePath(b.Location, src.Path)
-			if err != nil {
-				return err
-			}
-			info, err := os.Stat(p)
-			if err != nil || !info.IsDir() {
-				return errors.New("音乐来源必须是目录")
-			}
+		p, err := safePath(b.Location, src.Path)
+		if err != nil {
+			return err
+		}
+		info, err := os.Stat(p)
+		if err != nil || !info.IsDir() {
+			return errors.New("音乐来源必须是目录")
 		}
 	}
-	return s.store.Source(src, on)
+	if err := s.store.Source(src, on); err != nil {
+		return err
+	}
+	return s.syncSources(src.BucketID)
+}
+
+func (s *Service) SetSource(id int, enabled bool) error {
+	if err := s.store.SetBucketSource(id, enabled); err != nil {
+		return err
+	}
+	return s.syncSources(id)
 }
 
 type companions struct {
@@ -258,25 +271,33 @@ type companions struct {
 }
 
 func (s *Service) Library(ctx context.Context) (Library, error) {
-	select {
-	case s.scanGate <- struct{}{}:
-		defer func() { <-s.scanGate }()
-	case <-ctx.Done():
-		return Library{}, ctx.Err()
-	}
 	sources, err := s.store.Sources()
 	out := Library{Sources: sources, Tracks: []Track{}, Warnings: []string{}}
+	if err != nil || len(sources) == 0 {
+		return out, err
+	}
+	// Snapshot the activity before reading the index. A scan that finishes
+	// during the query should still cause the client to fetch the final rows.
+	reports, active := s.scans.snapshot()
+	out.Scanning = active
+	for i, src := range sources {
+		if i == 0 || sources[i-1].BucketID != src.BucketID {
+			out.Warnings = append(out.Warnings, reports[src.BucketID].warnings...)
+		}
+	}
+	rows, err := s.store.Indexed(ctx)
 	if err != nil {
 		return out, err
 	}
-	groups := map[int]bool{}
-	for _, src := range sources {
-		groups[src.BucketID] = true
-	}
-	extensions := append(slices.Sorted(maps.Keys(audioExtensions)), ".cue", ".lrc")
-	for id := range groups {
-		if err := s.scanBucket(ctx, id, extensions, &out); err != nil {
+	for _, row := range rows {
+		var tracks []Track
+		if err := json.Unmarshal(row.Tracks, &tracks); err != nil {
 			return out, err
+		}
+		for _, t := range tracks {
+			t.Bucket = row.Bucket
+			t.Offline = reports[row.BucketID].offline
+			out.Tracks = append(out.Tracks, t)
 		}
 	}
 	sort.SliceStable(out.Tracks, func(i, j int) bool {
@@ -295,18 +316,21 @@ func (s *Service) Library(ctx context.Context) (Library, error) {
 	return out, nil
 }
 
-func (s *Service) scanBucket(ctx context.Context, id int, extensions []string, out *Library) error {
+func (s *Service) scanBucket(ctx context.Context, id int, dirs []string, out *scanReport) error {
 	b, err := s.database.GetBucket(id)
 	if err != nil {
 		return err
 	}
-	rows, err := s.store.Files(ctx, id, extensions)
+	out.name = b.Name
+	if fs.CheckBucketMarker(b.Location, b.MarkerID) != nil {
+		out.offline = true
+		out.warnings = append(out.warnings, b.Name+" 已离线")
+		return nil
+	}
+	extensions := append(slices.Sorted(maps.Keys(audioExtensions)), ".cue", ".lrc")
+	rows, err := s.store.Files(ctx, id, extensions, dirs)
 	if err != nil {
 		return err
-	}
-	offline := fs.CheckBucketMarker(b.Location, b.MarkerID) != nil
-	if offline {
-		out.Warnings = append(out.Warnings, b.Name+" 已离线")
 	}
 	byName := map[string]*db.MusicFile{}
 	var candidates []*db.MusicFile
@@ -318,89 +342,77 @@ func (s *Service) scanBucket(ctx context.Context, id int, extensions []string, o
 		}
 	}
 	sides := map[string]companions{}
-	if !offline {
-		for _, row := range rows {
-			if !strings.EqualFold(path.Ext(row.Name), ".cue") {
-				continue
-			}
-			p, e := safePath(b.Location, row.Path)
-			if e != nil {
-				continue
-			}
-			data, e := readText(p)
-			if e != nil {
-				out.Warnings = append(out.Warnings, row.Path+" 无法读取")
-				continue
-			}
-			cue, e := parseCue(data)
-			if e != nil {
-				out.Warnings = append(out.Warnings, row.Path+"："+e.Error())
-				continue
-			}
-			target := path.Join(path.Dir(row.Path), cue.File)
-			if byName[target] == nil {
-				out.Warnings = append(out.Warnings, row.Path+" 引用的音频缺失")
-				continue
-			}
-			sides[target] = companions{cue: cue, cueStamp: digest(data)}
+	for _, row := range rows {
+		if err := ctx.Err(); err != nil {
+			return err
 		}
+		if !strings.EqualFold(path.Ext(row.Name), ".cue") {
+			continue
+		}
+		p, e := safePath(b.Location, row.Path)
+		if e != nil {
+			continue
+		}
+		data, e := readText(p)
+		if e != nil {
+			out.warnings = append(out.warnings, row.Path+" 无法读取")
+			continue
+		}
+		cue, e := parseCue(data)
+		if e != nil {
+			out.warnings = append(out.warnings, row.Path+"："+e.Error())
+			continue
+		}
+		target := path.Join(path.Dir(row.Path), cue.File)
+		if byName[target] == nil {
+			out.warnings = append(out.warnings, row.Path+" 引用的音频缺失")
+			continue
+		}
+		sides[target] = companions{cue: cue, cueStamp: digest(data)}
 	}
+	out.checked = len(candidates)
 	for _, candidate := range candidates {
 		row := &candidate.File
 		if err = ctx.Err(); err != nil {
 			return err
 		}
-		stored := candidate.MusicRecord
-		var rec record
-		loaded := json.Unmarshal(stored.Metadata, &rec) == nil
-		if !offline {
-			f, e := resolveFile(b, row)
-			if e != nil {
-				out.Warnings = append(out.Warnings, row.Path+" 无法读取")
-				continue
-			}
-			side := sides[row.Path]
-			dir := path.Dir(row.Path)
-			for _, name := range []string{"cover.jpg", "folder.jpg"} {
-				if art := byName[path.Join(dir, name)]; art != nil {
-					side.cover = art.Path
-					break
-				}
-			}
-			if l := byName[strings.TrimSuffix(row.Path, path.Ext(row.Path))+".lrc"]; l != nil {
-				side.lyrics = l.Path
-			}
-			stamp := digest(f.version + side.cueStamp + side.cover + side.lyrics)
-			if !loaded || stored.Version != stamp {
-				var m metadata
-				if loaded && rec.SourceVersion == f.version {
-					m = rec.Meta
-				} else {
-					m, e = s.inspect(ctx, f)
-				}
-				if e != nil {
-					out.Warnings = append(out.Warnings, row.Path+"："+e.Error())
-					continue
-				}
-				if len(side.cue.Tracks) > 0 && side.cue.Tracks[len(side.cue.Tracks)-1].Start >= m.Duration {
-					out.Warnings = append(out.Warnings, row.Path+" 的 CUE 超出音频时长")
-					side.cue = cueSheet{}
-					stamp = "" // Revalidate and surface the warning on later scans.
-				}
-				rec = makeRecord(f, m, side.cue, side.cover, side.lyrics)
-				data, e := json.Marshal(rec)
-				if e != nil {
-					return e
-				}
-				if e = s.store.Index(row, stamp, data); e != nil {
-					return e
-				}
+		f, e := resolveFile(b, row)
+		if e != nil {
+			out.warnings = append(out.warnings, row.Path+" 无法读取")
+			continue
+		}
+		side := sides[row.Path]
+		dir := path.Dir(row.Path)
+		for _, name := range []string{"cover.jpg", "folder.jpg"} {
+			if art := byName[path.Join(dir, name)]; art != nil {
+				side.cover = art.Path
+				break
 			}
 		}
-		for _, t := range rec.Tracks {
-			t.Offline = offline
-			t.Bucket = b.Name
-			out.Tracks = append(out.Tracks, t)
+		if l := byName[strings.TrimSuffix(row.Path, path.Ext(row.Path))+".lrc"]; l != nil {
+			side.lyrics = l.Path
+		}
+		stamp := digest(f.version + side.cueStamp + side.cover + side.lyrics)
+		if candidate.Version == stamp {
+			continue
+		}
+		m, e := s.inspect(ctx, f)
+		if e != nil {
+			out.warnings = append(out.warnings, row.Path+"："+e.Error())
+			continue
+		}
+		if len(side.cue.Tracks) > 0 && side.cue.Tracks[len(side.cue.Tracks)-1].Start >= m.Duration {
+			out.warnings = append(out.warnings, row.Path+" 的 CUE 超出音频时长")
+			side.cue = cueSheet{}
+			stamp = "" // Revalidate and surface the warning on later scans.
+		}
+		rec := makeRecord(f, m, side.cue, side.cover, side.lyrics)
+		data, e := json.Marshal(rec)
+		if e != nil {
+			return e
+		}
+		if e = s.store.Index(row, stamp, data); e != nil {
+			return e
 		}
 	}
 	return nil

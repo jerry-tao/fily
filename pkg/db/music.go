@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+
 	"github.com/jmoiron/sqlx"
 )
 
@@ -31,19 +32,57 @@ func (s *MusicStore) Source(src MusicSource, enabled bool) error {
 	return err
 }
 
-// Read the bucket index once, including companions and the previous metadata.
-type MusicFile struct {
-	File
-	MusicRecord
+// SetBucketSource keeps an existing directory selection intact on repeated PUTs.
+func (s *MusicStore) SetBucketSource(id int, enabled bool) error {
+	if !enabled {
+		_, err := s.db.Exec("DELETE FROM music_sources WHERE bucket_id=?", id)
+		return err
+	}
+	_, err := s.db.Exec(`INSERT INTO music_sources(bucket_id,path)
+ SELECT ?, '/' WHERE NOT EXISTS(SELECT 1 FROM music_sources WHERE bucket_id=?)`, id, id)
+	return err
 }
 
-func (s *MusicStore) Files(ctx context.Context, bucket int, extensions []string) ([]MusicFile, error) {
-	query, args, err := sqlx.In(`SELECT f.id,f.bucket_id,f.name,f.path,f.ext, f.size,f.mod_time,
- COALESCE(m.version,'') AS version,m.metadata
+const inMusicSource = `EXISTS(SELECT 1 FROM music_sources src WHERE src.bucket_id=f.bucket_id AND
+ (src.path='/' OR instr(f.path,src.path||'/')=1))`
+
+type IndexedMusic struct {
+	BucketID int `db:"bucket_id"`
+	Bucket   string
+	Tracks   []byte
+}
+
+// Only publish scanned records. File-browser probes have version == SourceVersion
+// and may still be missing the CUE sheet. Skip stale paths after a rename.
+func (s *MusicStore) Indexed(ctx context.Context) ([]IndexedMusic, error) {
+	var rows []IndexedMusic
+	err := s.db.SelectContext(ctx, &rows, `SELECT f.bucket_id,b.name AS bucket,
+ json_extract(CAST(m.metadata AS TEXT),'$.Tracks') AS tracks
+ FROM music_index m JOIN files f ON f.id=m.file_id JOIN buckets b ON b.id=f.bucket_id
+ WHERE `+inMusicSource+`
+ AND m.version <> json_extract(CAST(m.metadata AS TEXT),'$.SourceVersion')
+ AND f.path = json_extract(CAST(m.metadata AS TEXT),'$.Tracks[0].path')`)
+	return rows, err
+}
+
+// Load stamps and companions in bulk. Only changed files need full metadata.
+type MusicFile struct {
+	File
+	Version string
+}
+
+func (s *MusicStore) Files(ctx context.Context, bucket int, extensions, dirs []string) ([]MusicFile, error) {
+	query := `SELECT f.id,f.bucket_id,f.name,f.path,f.ext, f.size,f.mod_time,
+ COALESCE(m.version,'') AS version
  FROM files f LEFT JOIN music_index m ON m.file_id=f.id
  WHERE f.is_dir=0 AND f.bucket_id=? AND (lower(f.ext) IN (?) OR lower(f.name) IN ('cover.jpg','folder.jpg'))
- AND EXISTS(SELECT 1 FROM music_sources src WHERE src.bucket_id=f.bucket_id AND
- (src.path='/' OR instr(f.path,src.path||'/')=1)) ORDER BY f.path`, bucket, extensions)
+ AND ` + inMusicSource
+	args := []any{bucket, extensions}
+	if len(dirs) > 0 {
+		query += " AND f.directory IN (?)"
+		args = append(args, dirs)
+	}
+	query, args, err := sqlx.In(query+" ORDER BY f.path", args...)
 	if err != nil {
 		return nil, err
 	}
