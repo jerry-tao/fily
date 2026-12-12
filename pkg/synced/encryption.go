@@ -175,36 +175,63 @@ func (s *Service) DecryptCopy(src, dst string) (*Metadata, string, error) {
 		return nil, "", err
 	}
 	defer in.Close()
-	r, err := s.decryptingReader(in, fileHeader)
+	meta, err := s.decryptStream(in, func(r io.Reader, meta Metadata) error {
+		if dst == "" {
+			dst = filepath.Base(meta.Path)
+			if !filepath.IsLocal(dst) || dst == "." {
+				return errors.New("invalid output filename")
+			}
+		}
+		return writeAtomically(dst, func(w io.Writer) error { return copyChecked(w, r, meta) })
+	})
 	if err != nil {
 		return nil, "", err
 	}
+	return meta, dst, nil
+}
+
+// DecryptTo streams into private staging storage. Discard the output on any
+// error, since the final segment and checksum are verified only at EOF.
+func (s *Service) DecryptTo(src string, w io.Writer) (*Metadata, error) {
+	in, err := os.Open(src)
+	if err != nil {
+		return nil, err
+	}
+	defer in.Close()
+	return s.DecryptStream(in, w)
+}
+
+// DecryptStream verifies an uploaded object without storing the ciphertext.
+// As with DecryptTo, do not publish any bytes before it returns successfully.
+func (s *Service) DecryptStream(in io.Reader, w io.Writer) (*Metadata, error) {
+	return s.decryptStream(in, func(r io.Reader, meta Metadata) error { return copyChecked(w, r, meta) })
+}
+
+func (s *Service) decryptStream(in io.Reader, write func(io.Reader, Metadata) error) (*Metadata, error) {
+	r, err := s.decryptingReader(in, fileHeader)
+	if err != nil {
+		return nil, err
+	}
 	var size uint32
 	if err := binary.Read(r, binary.BigEndian, &size); err != nil {
-		return nil, "", err
+		return nil, err
 	}
 	if size > maxMetadataSize {
-		return nil, "", errors.New("file metadata too large")
+		return nil, errors.New("file metadata too large")
 	}
 	raw := make([]byte, size)
 	if _, err := io.ReadFull(r, raw); err != nil {
-		return nil, "", err
+		return nil, err
 	}
 	var meta Metadata
 	if err := json.Unmarshal(raw, &meta); err != nil {
-		return nil, "", err
+		return nil, err
 	}
 	if meta.Version != encryptVersion || meta.Size < 0 {
-		return nil, "", errors.New("invalid v2 file metadata")
+		return nil, errors.New("invalid v2 file metadata")
 	}
-	if dst == "" {
-		dst = filepath.Base(meta.Path)
-		if !filepath.IsLocal(dst) || dst == "." {
-			return nil, "", errors.New("invalid output filename")
-		}
+	if err := write(r, meta); err != nil {
+		return nil, err
 	}
-	if err := writeAtomically(dst, func(w io.Writer) error { return copyChecked(w, r, meta) }); err != nil {
-		return nil, "", err
-	}
-	return &meta, dst, nil
+	return &meta, nil
 }

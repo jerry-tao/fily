@@ -1,9 +1,78 @@
-import { jsonBody, request } from "@/lib/api-client";
+import { fetchResponse, jsonBody, request } from "@/lib/api-client";
 
 export type Snapshot = { location: string; time: string };
 
 export function createBackup(id: number, destination: string) {
   return request<Snapshot>(`/api/buckets/${id}/backup`, jsonBody("POST", { destination }));
+}
+
+export type DecryptResult = {
+  token: string;
+  name: string;
+  files: number;
+  size: number;
+  expiresIn: number;
+};
+
+export function decryptBackup(source: string, key?: string) {
+  return request<DecryptResult>("/api/system/decrypt", jsonBody("POST", { source, key }));
+}
+
+export type CatalogPage = {
+  expiresIn: number;
+  token: string;
+  time: string;
+  total: number;
+  pageSize: number;
+  entries: { path: string; isDir: boolean; size: number; modTime: string }[];
+};
+
+const indexUrl = "/api/system/decrypt/index";
+
+export function readBackupIndex(
+  input:
+    | { source: string; key?: string }
+    | { token: string; folder: string; query: string; offset: number },
+) {
+  return request<CatalogPage>(indexUrl, jsonBody("POST", input));
+}
+
+export function closeBackupIndex(token: string) {
+  return fetchResponse(`${indexUrl}?token=${encodeURIComponent(token)}`, { method: "DELETE" });
+}
+
+export function decryptEntry(indexToken: string, path: string, key?: string) {
+  return request<DecryptResult>("/api/system/decrypt", jsonBody("POST", { indexToken, path, key }));
+}
+
+export function decryptUpload(
+  file: File,
+  key: string | undefined,
+  progress: (percent: number) => void,
+) {
+  const body = new FormData();
+  if (key !== undefined) body.append("key", key);
+  body.append("file", file);
+  return new Promise<DecryptResult>((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", "/api/system/decrypt/upload");
+    xhr.responseType = "json";
+    xhr.upload.onprogress = ({ lengthComputable, loaded, total }) => {
+      if (lengthComputable && total) progress(Math.floor((loaded / total) * 100));
+    };
+    xhr.upload.onload = () => progress(100);
+    xhr.onload = () => {
+      if (xhr.status === 201 && xhr.response?.token) {
+        resolve(xhr.response);
+        return;
+      }
+      if (xhr.status === 401) window.location.reload();
+      reject(new Error(xhr.response?.error || `上传解密失败（HTTP ${xhr.status}）`));
+    };
+    xhr.onerror = () => reject(new Error("上传时网络连接失败"));
+    xhr.onabort = () => reject(new Error("上传已中断"));
+    xhr.send(body);
+  });
 }
 
 export function generateRecoveryKey(): string {

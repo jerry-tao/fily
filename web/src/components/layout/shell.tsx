@@ -12,6 +12,7 @@ import {
   Images,
   Music2,
   LayoutDashboard,
+  LockKeyholeOpen,
   LogOut,
   PanelLeft,
   Settings,
@@ -52,6 +53,7 @@ export function Shell({ username, children }: { username: string; children: Reac
     onSuccess: () => window.location.reload(),
   });
   const manualBackup = pathname === "/backups";
+  const decrypt = pathname === "/decrypt";
   const current = navigation.find(
     ({ href }) =>
       href === pathname || pathname.startsWith(href + "/") || (manualBackup && href === "/buckets"),
@@ -135,9 +137,13 @@ export function Shell({ username, children }: { username: string; children: Reac
               <b>{section.name}</b>
             </>
           ) : (
-            <b>{current?.name}</b>
+            <b>{decrypt ? "解密备份" : current?.name}</b>
           )}
           <div className="account-actions">
+            <Link href="/decrypt" className="decrypt-link" aria-current={decrypt ? "page" : undefined}>
+              <LockKeyholeOpen size={15} />
+              解密
+            </Link>
             <span title={username}>{username}</span>
             <button className="icon-btn" title="退出登录" aria-label="退出登录" disabled={logout.isPending} onClick={() => logout.mutate()}>
               <LogOut size={17} />

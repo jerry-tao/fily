@@ -58,6 +58,9 @@ func NewAPIService(impl APIImpl) *APIService {
 	router.HandleFunc("/system/sync-key", api.setSyncKey).Methods("PUT")
 	router.HandleFunc("/system/sync-key", api.clearSyncKey).Methods("DELETE")
 	router.HandleFunc("/system/sync-key/export", exportSyncKey).Methods("GET")
+	router.HandleFunc("/system/decrypt", api.decryptBackup).Methods("POST", "GET")
+	router.HandleFunc("/system/decrypt/index", api.backupIndex).Methods("POST", "DELETE")
+	router.HandleFunc("/system/decrypt/upload", api.decryptUpload).Methods("POST")
 	router.HandleFunc("/system/schedules", api.schedules).Methods("GET", "PUT")
 	router.HandleFunc("/system/disks", api.diskInfo).Methods("GET")
 	router.HandleFunc("/system/dirs", api.dirInfo).Methods("GET")
@@ -69,6 +72,8 @@ func NewAPIService(impl APIImpl) *APIService {
 }
 
 type APIService struct {
+	downloads sync.Map // decryptToken -> *temporaryDownload
+	indexes   sync.Map // decryptToken -> *backupCatalog
 	// Serialize key changes with bucket bindings and the start of manual backups.
 	keyMu                sync.Mutex
 	manualBackups        atomic.Int64
@@ -363,6 +368,14 @@ func (s *APIService) dirInfo(writer http.ResponseWriter, request *http.Request) 
 		return
 	}
 	res["files"] = dirs
+	if request.URL.Query().Get("include") == "bin" {
+		objects, err := encryptedFiles(root)
+		if err != nil {
+			ErrorResponse(err, writer)
+			return
+		}
+		res["objects"] = objects
+	}
 	// res["usage"] = usage
 	res["sep"] = fs.Sep
 	JSONResponse(res, writer)

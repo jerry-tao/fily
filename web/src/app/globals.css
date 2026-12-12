@@ -41,6 +41,15 @@ svg { flex: none; stroke-width: 1.7; }
 .topbar b { color: var(--ink); font-weight: 550; }
 .account-actions { margin-left: auto; min-width: 0; display: flex; align-items: center; gap: 8px; }
 .account-actions span { max-width: 16ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.account-actions .icon-btn { flex: none; }
+.decrypt-link { display: inline-flex; flex: none; align-items: center; gap: 6px; padding: 6px 10px; color: var(--green); font-weight: 550; border-radius: 7px; }
+.decrypt-link:hover, .decrypt-link[aria-current] { background: var(--pale); }
+@media (max-width: 520px) {
+  .topbar { gap: 6px; }
+  .topbar > svg:first-of-type, .topbar > span, .topbar > span + svg { display: none; }
+  .topbar b, .topbar > a { white-space: nowrap; }
+  .account-actions { gap: 4px; }
+}
 main.auth-screen { display: grid; place-items: center; flex: 1; width: 100%; padding: 24px; }
 .auth-card { width: min(100%, 390px); padding: clamp(24px, 5vw, 36px); }
 .auth-brand { display: flex; align-items: center; gap: 10px; margin-bottom: 26px; font-size: 26px; font-weight: 700; }

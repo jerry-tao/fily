@@ -1,12 +1,90 @@
 package synced
 
 import (
+	"archive/zip"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 )
+
+func (item IndexItem) restorePath() (string, error) {
+	rel, err := filepath.Localize(item.Path)
+	if err != nil || !filepath.IsLocal(rel) || rel == "." {
+		return "", fmt.Errorf("invalid backup path %q", item.Path)
+	}
+	if !item.IsDir && !validObject(item.Target) {
+		return "", fmt.Errorf("invalid backup object for %q", item.Path)
+	}
+	return rel, nil
+}
+
+func (item IndexItem) verify(meta *Metadata) error {
+	if meta.Object != item.Target || meta.Path != item.Path || meta.Size != item.Size || meta.Checksum != item.Checksum {
+		return fmt.Errorf("authenticated file does not match index entry %q", item.Path)
+	}
+	return nil
+}
+
+var ErrInvalidZIPPath = errors.New("invalid ZIP path")
+
+// RestoreItem checks the authenticated object against its entry in the index.
+// The destination must remain private until verification completes.
+func (s *Service) RestoreItem(backup string, item IndexItem, dst io.Writer) (*Metadata, error) {
+	if item.IsDir {
+		return nil, errors.New("cannot restore a directory as a file")
+	}
+	if _, err := item.restorePath(); err != nil {
+		return nil, err
+	}
+	meta, err := s.DecryptTo(filepath.Join(backup, item.Target), dst)
+	if err != nil {
+		return nil, err
+	}
+	if err := item.verify(meta); err != nil {
+		return nil, err
+	}
+	return meta, nil
+}
+
+// RestoreZIP stages the verified snapshot directly in a ZIP, without a second
+// plaintext copy. The caller must not publish the archive until this succeeds.
+func (s *Service) RestoreZIP(backup string, dst io.Writer) (int, error) {
+	index, err := s.ReadIndex(backup)
+	if err != nil {
+		return 0, err
+	}
+	archive := zip.NewWriter(dst)
+	files := 0
+	for _, item := range index.Items {
+		if _, err := item.restorePath(); err != nil {
+			return 0, err
+		}
+		// ZIPs may be extracted on Windows even when created on Unix.
+		if strings.ContainsRune(item.Path, '\\') || (len(item.Path) > 1 && item.Path[1] == ':') {
+			return 0, fmt.Errorf("%w: %q", ErrInvalidZIPPath, item.Path)
+		}
+		header := &zip.FileHeader{Name: item.Path, Method: zip.Store, Modified: item.ModTime}
+		if item.IsDir {
+			header.Name += "/"
+		}
+		w, err := archive.CreateHeader(header)
+		if err != nil {
+			return 0, err
+		}
+		if item.IsDir {
+			continue
+		}
+		if _, err := s.RestoreItem(backup, item, w); err != nil {
+			return 0, err
+		}
+		files++
+	}
+	return files, archive.Close()
+}
 
 // Restore authenticates the entire snapshot in a private staging directory
 // before publishing any plaintext into the destination.
@@ -25,9 +103,9 @@ func (s *Service) Restore(backup, destination string) (*Index, error) {
 	defer os.RemoveAll(stage)
 
 	for _, item := range index.Items {
-		rel, err := filepath.Localize(item.Path)
-		if err != nil || !filepath.IsLocal(rel) || rel == "." {
-			return nil, fmt.Errorf("invalid backup path %q", item.Path)
+		rel, err := item.restorePath()
+		if err != nil {
+			return nil, err
 		}
 		staged := filepath.Join(stage, rel)
 		if item.IsDir {
@@ -36,9 +114,6 @@ func (s *Service) Restore(backup, destination string) (*Index, error) {
 			}
 			continue
 		}
-		if !validObject(item.Target) {
-			return nil, fmt.Errorf("invalid backup object for %q", item.Path)
-		}
 		if err := os.MkdirAll(filepath.Dir(staged), 0o700); err != nil {
 			return nil, err
 		}
@@ -46,8 +121,8 @@ func (s *Service) Restore(backup, destination string) (*Index, error) {
 		if err != nil {
 			return nil, fmt.Errorf("verify %q: %w", item.Path, err)
 		}
-		if meta.Object != item.Target || meta.Path != item.Path || meta.Size != item.Size || meta.Checksum != item.Checksum {
-			return nil, fmt.Errorf("authenticated file does not match index entry %q", item.Path)
+		if err := item.verify(meta); err != nil {
+			return nil, err
 		}
 	}
 	err = filepath.WalkDir(stage, func(staged string, entry fs.DirEntry, err error) error {

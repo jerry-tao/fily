@@ -15,6 +15,24 @@ import (
 	"github.com/jerry-tao/fily/pkg/fs"
 )
 
+// Only the decryption source picker also lists individual backup objects.
+func encryptedFiles(root string) ([]fs.Dir, error) {
+	if !filepath.IsAbs(root) { // "/" lists drives on Windows.
+		return nil, nil
+	}
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return nil, err
+	}
+	var files []fs.Dir
+	for _, entry := range entries {
+		if entry.Type().IsRegular() && strings.EqualFold(filepath.Ext(entry.Name()), ".bin") {
+			files = append(files, fs.Dir{Name: entry.Name(), Path: filepath.Join(root, entry.Name())})
+		}
+	}
+	return files, nil
+}
+
 // The picker supplies an existing parent and one child name. Mkdir also
 // rejects a name claimed by another request between browsing and creation.
 func createDirectory(w http.ResponseWriter, r *http.Request) {

@@ -100,7 +100,7 @@ export function BackupPage() {
     <>
       <PageHeading
         title="手动快照"
-        description="为存储桶创建加密快照，可使用恢复文件和 Fily CLI 还原。"
+        description="为存储桶创建加密快照。恢复时，点击右上角的「解密」并选择快照目录。"
       />
       <BucketWorkspace>
         {(bucket) => <BackupForm bucket={bucket} key={bucket.id} />}

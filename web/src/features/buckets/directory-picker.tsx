@@ -1,12 +1,13 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowUp, ChevronRight, Folder, FolderOpen, FolderPlus, HardDrive } from "lucide-react";
+import { ArrowUp, ChevronRight, FileLock2, Folder, FolderOpen, FolderPlus, HardDrive } from "lucide-react";
 import { useId, useState } from "react";
 import { Dialog, Loading, QueryError } from "@/components/workspace";
 import { jsonBody, request } from "@/lib/api-client";
 
-type DirectoryListing = { files: { name: string; path: string }[] | null };
+type Entry = { name: string; path: string };
+type DirectoryListing = { files: Entry[] | null; objects?: Entry[] | null };
 
 function absolutePath(path: string) {
   return path.startsWith("/") || /^[a-z]:[\\/]/i.test(path) || /^\\\\[^\\]+\\[^\\]+/.test(path);
@@ -57,24 +58,35 @@ export function DirectoryPicker({
   label,
   initialPath,
   allowNewPath,
+  includeEncryptedFiles = false,
   select,
   close,
 }: {
   label: string;
   initialPath: string;
   allowNewPath: boolean;
+  includeEncryptedFiles?: boolean;
   select: (path: string) => void;
   close: () => void;
 }) {
-  const [path, setPath] = useState(absolutePath(initialPath) ? initialPath : "/");
+  const [path, setPath] = useState(() => {
+    if (!absolutePath(initialPath)) return "/";
+    return includeEncryptedFiles && /\.bin$/i.test(initialPath)
+      ? parentDirectory(initialPath)
+      : initialPath;
+  });
   const [mode, setMode] = useState<"browse" | "manual" | "create">("browse");
   const [folderName, setFolderName] = useState("");
   const client = useQueryClient();
   const [draft, setDraft] = useState(initialPath);
+  const selectDirectly = allowNewPath || (includeEncryptedFiles && /\.bin$/i.test(draft.trim()));
   const listing = useQuery({
-    queryKey: ["server-directories", path],
-    queryFn: ({ signal }) =>
-      request<DirectoryListing>(`/api/system/dirs?${new URLSearchParams({ path })}`, { signal }),
+    queryKey: ["server-directories", path, includeEncryptedFiles],
+    queryFn: ({ signal }) => {
+      const params = new URLSearchParams({ path });
+      if (includeEncryptedFiles) params.set("include", "bin");
+      return request<DirectoryListing>(`/api/system/dirs?${params}`, { signal });
+    },
     enabled: mode === "browse",
     staleTime: 0,
     retry: false,
@@ -83,11 +95,12 @@ export function DirectoryPicker({
     mutationFn: (name: string) =>
       request<{ path: string }>("/api/system/dirs", jsonBody("POST", { parent: path, name })),
     onSuccess: (folder) => {
-      void client.invalidateQueries({ queryKey: ["server-directories", path], exact: true });
+      void client.invalidateQueries({ queryKey: ["server-directories", path] });
       select(folder.path);
     },
   });
   const entries = listing.data?.files ?? [];
+  const objects = listing.data?.objects ?? [];
   // The Unix listing includes the root itself. On Windows "/" lists drives.
   const driveList = path === "/" && !entries.some((entry) => entry.path === "/");
   const folders = entries.filter((entry) => entry.path !== path);
@@ -151,7 +164,7 @@ export function DirectoryPicker({
             event.preventDefault();
             const value = draft.trim();
             if (!absolutePath(value)) return;
-            if (allowNewPath) select(value);
+            if (selectDirectly) select(value);
             else {
               setPath(value);
               setMode("browse");
@@ -167,7 +180,7 @@ export function DirectoryPicker({
               返回浏览
             </button>
             <button className="btn primary" disabled={!absolutePath(draft.trim())}>
-              {allowNewPath ? "使用此路径" : "浏览此目录"}
+              {selectDirectly ? "使用此路径" : "浏览此目录"}
             </button>
           </div>
         </form>
@@ -197,27 +210,29 @@ export function DirectoryPicker({
             <span aria-live="polite" className="directory-current">
               {driveList && listing.isSuccess ? "服务器磁盘" : path}
             </span>
-            <button
-              type="button"
-              className="btn directory-create"
-              disabled={!ready}
-              onClick={() => {
-                setFolderName("");
-                create.reset();
-                setMode("create");
-              }}
-            >
-              <FolderPlus size={15} />
-              新建文件夹
-            </button>
+            {!includeEncryptedFiles && (
+              <button
+                type="button"
+                className="btn directory-create"
+                disabled={!ready}
+                onClick={() => {
+                  setFolderName("");
+                  create.reset();
+                  setMode("create");
+                }}
+              >
+                <FolderPlus size={15} />
+                新建文件夹
+              </button>
+            )}
           </div>
           <div key={path} className="directory-list">
             {listing.isPending ? (
               <Loading />
             ) : listing.isError ? (
               <QueryError error={listing.error} retry={listing.refetch} />
-            ) : folders.length ? (
-              <ul aria-label="子文件夹">
+            ) : folders.length || objects.length ? (
+              <ul aria-label={includeEncryptedFiles ? "子文件夹和加密文件" : "子文件夹"}>
                 {folders.map((entry) => (
                   <li key={entry.path}>
                     <button type="button" onClick={() => setPath(entry.path)}>
@@ -227,9 +242,23 @@ export function DirectoryPicker({
                     </button>
                   </li>
                 ))}
+                {objects.map((entry) => (
+                  <li key={entry.path}>
+                    <button type="button" onClick={() => select(entry.path)}>
+                      <FileLock2 size={17} />
+                      <span>{entry.name}</span>
+                    </button>
+                  </li>
+                ))}
               </ul>
             ) : (
-              <p>{driveList ? "未找到可浏览的磁盘。" : "此文件夹没有子文件夹。"}</p>
+              <p>
+                {driveList
+                  ? "未找到可浏览的磁盘。"
+                  : includeEncryptedFiles
+                    ? "此处没有子文件夹或 .bin 文件。"
+                    : "此文件夹没有子文件夹。"}
+              </p>
             )}
           </div>
           <div className="actions directory-actions">
