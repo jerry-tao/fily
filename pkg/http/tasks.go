@@ -52,13 +52,29 @@ func (s *APIService) RegisterBucketTasks(enqueue func(id int, scan bool) error) 
 	}).Methods(http.MethodPost)
 }
 
-func (s *APIService) RegisterNotifications(recent func() ([]db.Notification, error)) {
+func (s *APIService) RegisterNotifications(database db.Database) {
 	s.router.HandleFunc("/system/notifications", func(w http.ResponseWriter, r *http.Request) {
-		items, err := recent()
+		items, err := database.RecentNotifications()
 		if err != nil {
 			ErrorResponse(err, w)
 			return
 		}
 		JSONResponse(items, w)
+	}).Methods("GET")
+	s.router.HandleFunc("/system/notifications/{id:[0-9]+}", func(w http.ResponseWriter, r *http.Request) {
+		id, err := strconv.ParseInt(mux.Vars(r)["id"], 10, 64)
+		if err != nil || id <= 0 {
+			ErrorResponse(ErrInvalidParam, w)
+			return
+		}
+		details, err := database.NotificationDetails(id)
+		if errors.Is(err, sql.ErrNoRows) {
+			err = NewHTTPError(404, 404, "通知已过期或未保存明细")
+		}
+		if err != nil {
+			ErrorResponse(err, w)
+			return
+		}
+		JSONResponse(details, w)
 	}).Methods("GET")
 }

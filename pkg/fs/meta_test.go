@@ -28,7 +28,13 @@ func TestIndexRetriesFailedHash(t *testing.T) {
 	index := NewFSWithHashPolicy(database, func() bool { return true })
 	require.NoError(t, os.WriteFile(filepath.Join(root, "valid.txt"), nil, 0600))
 
-	require.ErrorIs(t, index.IndexBucket(bucket.Name), IndexFailures(1))
+	err = index.IndexBucket(bucket.Name)
+	require.ErrorIs(t, err, IndexFailures(1))
+	var issues IndexIssues
+	require.ErrorAs(t, err, &issues)
+	require.Len(t, issues, 1)
+	require.Equal(t, "/sample.txt", issues[0].Path)
+	require.NotEmpty(t, issues[0].Reason)
 	_, err = database.GetFile(bucket.ID, "/sample.txt")
 	require.ErrorIs(t, err, sql.ErrNoRows)
 	emptyFile, err := database.GetFile(bucket.ID, "/valid.txt")

@@ -5,9 +5,11 @@ import {
   useContext,
   useEffect,
   useRef,
+  useMemo,
   useState,
   type ReactNode,
 } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 import { request, jsonBody } from "@/lib/api-client";
 import { transferUrl } from "@/features/files/api";
@@ -17,6 +19,7 @@ import {
   type Spec,
   type Option,
   quality,
+  libraryQuery,
 } from "./api";
 
 type Entry = { key: number; track: Track };
@@ -41,7 +44,29 @@ export function MusicProvider({ children }: { children: ReactNode }) {
   const advance = useRef<() => void>(() => {});
   const index = queue.findIndex((i) => i.key === key);
   const entry = queue[index];
-  const current = entry?.track;
+  // Refresh labels from the existing library cache without replacing the
+  // playback entry (which would restart the audio effect).
+  const { data: library } = useQuery({ ...libraryQuery, enabled: false });
+  const displayQueue = useMemo(() => {
+    if (!library || !queue.length) return queue;
+    const byId = new Map(library.tracks.map((t) => [t.id, t]));
+    return queue.map((item) => {
+      const t = byId.get(item.track.id);
+      return t
+        ? {
+            ...item,
+            track: {
+              ...item.track,
+              title: t.title,
+              artist: t.artist,
+              album: t.album,
+              albumArtist: t.albumArtist,
+            },
+          }
+        : item;
+    });
+  }, [library, queue]);
+  const current = displayQueue[index]?.track;
   const track =
     plan && current
       ? {
@@ -369,7 +394,7 @@ export function MusicProvider({ children }: { children: ReactNode }) {
     };
   }, [entry, revision, audio]);
   const player = {
-    queue,
+    queue: displayQueue,
     key,
     index,
     track,

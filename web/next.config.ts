@@ -37,6 +37,10 @@ const config: NextConfig = desktop ? {
       },
       { source: "/api/system/dirs", destination: `${backend}/api/system/dirs` },
       { source: "/api/system/notifications", destination: `${backend}/api/system/notifications` },
+      {
+        source: "/api/system/notifications/:id(\\d+)",
+        destination: `${backend}/api/system/notifications/:id`,
+      },
       { source: "/api/system/duplicates/:path*", destination: `${backend}/api/system/duplicates/:path*` },
       { source: "/api/system/tasks", destination: `${backend}/api/system/tasks` },
       { source: "/api/system/stats", destination: `${backend}/api/system/stats` },

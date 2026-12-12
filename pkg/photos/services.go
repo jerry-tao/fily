@@ -258,7 +258,7 @@ func (s *Service) library() db.PhotoReader {
 
 type bucketScanResult struct {
 	checked int
-	failed  int
+	issues  []db.NotificationDetail
 	err     error
 }
 
@@ -273,7 +273,7 @@ func (s *Service) scanBucket(bucketID int) bucketScanResult {
 	}()
 	files, _, err := s.db.ListPhotoFile(bucketID, 0, 0)
 	if err != nil {
-		return bucketScanResult{err: err}
+		return bucketScanResult{err: err, issues: []db.NotificationDetail{bucket.IndexIssue("", "读取来源失败："+err.Error())}}
 	}
 
 	result := bucketScanResult{checked: len(files)}
@@ -282,7 +282,7 @@ func (s *Service) scanBucket(bucketID int) bucketScanResult {
 		switch err {
 		case nil, ErrAlreadyExist, ErrUnsupportedExt, ErrTmpFile:
 		default:
-			result.failed++
+			result.issues = append(result.issues, bucket.IndexIssue(f.Path, err.Error()))
 			log.Warnf("scan file %s fail: %v", f.Path, err)
 		}
 	}
@@ -348,12 +348,20 @@ func (s *Service) ScanAll() error {
 	wg.Wait()
 
 	var checked, failed, unavailable int
-	for _, result := range results {
+	var issues []db.NotificationDetail
+	for i, result := range results {
 		checked += result.checked
-		failed += result.failed
+		issues = append(issues, result.issues...)
 		if result.err != nil {
 			unavailable++
+			if len(result.issues) == 0 {
+				issues = append(issues, db.NotificationDetail{
+					BucketID: buckets[i], Bucket: fmt.Sprintf("存储桶 #%d", buckets[i]), Reason: "读取来源失败：" + result.err.Error(),
+				})
+			}
 			log.Error("scan bucket fail: ", result.err)
+		} else {
+			failed += len(result.issues)
 		}
 	}
 	title := "照片索引完成"
@@ -362,7 +370,7 @@ func (s *Service) ScanAll() error {
 		title = "照片索引有错误"
 		content += fmt.Sprintf("文件失败 %d 个，来源读取失败 %d 个。", failed, unavailable)
 	}
-	s.db.Notify(title, content)
+	s.db.Notify(title, content, issues...)
 	return nil
 }
 

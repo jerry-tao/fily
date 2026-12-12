@@ -154,3 +154,62 @@ func (s *MusicStore) IndexProbe(f *File, version string, data []byte) error {
  WHERE json_extract(CAST(music_index.metadata AS TEXT),'$.SourceVersion') <> ?`, version, data, f.ID, f.Path, f.BucketID, version)
 	return err
 }
+
+// Editable files must be published library tracks inside a currently selected source.
+func (s *MusicStore) InLibrary(id int) (bool, error) {
+	var ok bool
+	err := s.db.Get(&ok, `SELECT EXISTS(SELECT 1 FROM files f JOIN music_index m ON f.id=m.file_id
+ WHERE f.id=? AND `+inMusicSource+` AND f.path=json_extract(CAST(m.metadata AS TEXT),'$.Tracks[0].path')
+ AND m.version<>json_extract(CAST(m.metadata AS TEXT),'$.SourceVersion'))`, id)
+	return ok, err
+}
+
+// A real write event can arrive with the old length and timestamp. Keep tracks
+// visible but bypass both layers of probe caching until the next successful scan.
+func (s *MusicStore) Invalidate(bucket int, paths []string) error {
+	if bucket == 0 {
+		_, err := s.db.Exec(`UPDATE music_index SET version='' WHERE file_id IN (SELECT f.id FROM files f WHERE ` + inMusicSource + `)
+ AND version<>json_extract(CAST(metadata AS TEXT),'$.SourceVersion')`)
+		return err
+	}
+	for len(paths) > 0 {
+		n := min(len(paths), 500)
+		q, args, err := sqlx.In(`UPDATE music_index SET version='' WHERE file_id IN
+ (SELECT id FROM files WHERE bucket_id=? AND path IN (?)) AND version<>json_extract(CAST(metadata AS TEXT),'$.SourceVersion')`, bucket, paths[:n])
+		if err != nil {
+			return err
+		}
+		if _, err = s.db.Exec(q, args...); err != nil {
+			return err
+		}
+		paths = paths[n:]
+	}
+	return nil
+}
+
+// The changed file may be a CUE sheet while the music record belongs to the audio.
+func (s *MusicStore) Edited(changed, audio *File, stamp string, data []byte) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	res, err := tx.Exec(`UPDATE files SET size=?,mod_time=?,mod=?,checksum=?
+ WHERE id=? AND bucket_id=? AND path=?`, changed.Size, changed.ModTime, changed.Mod, changed.Checksum, changed.ID, changed.BucketID, changed.Path)
+	if err != nil {
+		return err
+	}
+	if n, e := res.RowsAffected(); e != nil || n != 1 {
+		return sql.ErrNoRows
+	}
+	res, err = tx.Exec(`UPDATE music_index SET version=?,metadata=?
+ WHERE file_id IN (SELECT f.id FROM files f WHERE f.id=? AND f.bucket_id=? AND f.path=? AND `+inMusicSource+`)`,
+		stamp, data, audio.ID, audio.BucketID, audio.Path)
+	if err != nil {
+		return err
+	}
+	if n, e := res.RowsAffected(); e != nil || n != 1 {
+		return sql.ErrNoRows
+	}
+	return tx.Commit()
+}

@@ -1,20 +1,24 @@
 package http
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"github.com/gorilla/mux"
-	"github.com/jerry-tao/fily/pkg/db"
-	"github.com/jerry-tao/fily/pkg/fs"
-	"github.com/jerry-tao/fily/pkg/music"
+	"io"
 	"mime"
 	"net/http"
 	"os"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
+
+	"github.com/gorilla/mux"
+	"github.com/jerry-tao/fily/pkg/db"
+	"github.com/jerry-tao/fily/pkg/fs"
+	"github.com/jerry-tao/fily/pkg/music"
 )
 
 type accountContextKey struct{}
@@ -50,6 +54,53 @@ func musicBody(w http.ResponseWriter, r *http.Request, v any) bool {
 	}
 	return true
 }
+
+// Editing a file requires an unambiguous patch. In particular, the usual
+// last-value-wins handling of duplicate JSON keys could turn a set into a delete.
+func editBody(w http.ResponseWriter, r *http.Request, v any) bool {
+	contentType, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if contentType != "application/json" {
+		w.WriteHeader(http.StatusUnsupportedMediaType)
+		return false
+	}
+	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 2<<20))
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err != nil || !utf8.Valid(data) || dec.Decode(v) != nil || dec.Decode(new(any)) != io.EOF || !uniqueKeys(json.NewDecoder(bytes.NewReader(data))) {
+		ErrorResponse(ErrInvalidParam, w)
+		return false
+	}
+	return true
+}
+
+func uniqueKeys(dec *json.Decoder) bool {
+	first, err := dec.Token()
+	if err != nil {
+		return false
+	}
+	if first != json.Delim('{') && first != json.Delim('[') {
+		return true
+	}
+	keys := map[string]bool{}
+	for dec.More() {
+		if first == json.Delim('{') {
+			key, e := dec.Token()
+			if e != nil {
+				return false
+			}
+			k := strings.ToLower(key.(string))
+			if keys[k] {
+				return false
+			}
+			keys[k] = true
+		}
+		if !uniqueKeys(dec) {
+			return false
+		}
+	}
+	_, err = dec.Token()
+	return err == nil
+}
 func NewMusicAPI(s *music.Service, store *db.MusicStore) http.Handler {
 	router := mux.NewRouter()
 	router.HandleFunc("/library", func(w http.ResponseWriter, r *http.Request) {
@@ -74,11 +125,52 @@ func NewMusicAPI(s *music.Service, store *db.MusicStore) http.Handler {
 		sources(w, r)
 	}).Methods("PUT", "DELETE")
 	router.HandleFunc("/scan", func(w http.ResponseWriter, r *http.Request) {
+		if err := store.Invalidate(0, nil); err != nil {
+			musicResponse(w, nil, err)
+			return
+		}
 		if err := s.QueueScan(); err != nil {
 			musicResponse(w, nil, err)
 			return
 		}
 		w.WriteHeader(http.StatusAccepted)
+	}).Methods("POST")
+	router.HandleFunc("/metadata/preview", func(w http.ResponseWriter, r *http.Request) {
+		account, ok := r.Context().Value(accountContextKey{}).(int)
+		if !ok {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		var input struct {
+			TrackIDs []string `json:"trackIds"`
+			Album    bool     `json:"album"`
+		}
+		if !editBody(w, r, &input) {
+			return
+		}
+		if len(input.TrackIDs) == 0 || len(input.TrackIDs) > 500 || !input.Album && len(input.TrackIDs) != 1 {
+			ErrorResponse(ErrInvalidParam, w)
+			return
+		}
+		musicResponse(w, s.PreviewMetadata(r.Context(), account, input.TrackIDs, input.Album), nil)
+	}).Methods("POST")
+	router.HandleFunc("/metadata/apply", func(w http.ResponseWriter, r *http.Request) {
+		account, ok := r.Context().Value(accountContextKey{}).(int)
+		if !ok {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		var input struct {
+			Items []music.EditItem `json:"items"`
+		}
+		if !editBody(w, r, &input) {
+			return
+		}
+		if len(input.Items) == 0 || len(input.Items) > 500 {
+			ErrorResponse(ErrInvalidParam, w)
+			return
+		}
+		musicResponse(w, s.ApplyMetadata(r.Context(), account, input.Items), nil)
 	}).Methods("POST")
 	// Older clients can still manage directory-scoped sources.
 	router.HandleFunc("/source", func(w http.ResponseWriter, r *http.Request) {

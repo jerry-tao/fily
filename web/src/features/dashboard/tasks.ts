@@ -14,7 +14,22 @@ export const tasksQuery = queryOptions({
   refetchInterval: 10_000,
 });
 
-type TaskNotification = { id: number; title: string; content: string; duplicateState?: string; hasSimilarImages?: boolean };
+export type TaskNotification = {
+  id: number;
+  title: string;
+  content: string;
+  createdAt?: string;
+  detailCount?: number;
+  duplicateState?: string;
+  hasSimilarImages?: boolean;
+};
+
+export type NotificationDetail = {
+  bucketId?: number;
+  bucket?: string;
+  path?: string;
+  reason: string;
+};
 
 export const notificationsQuery = queryOptions({
   queryKey: ["task-notifications"],

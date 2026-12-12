@@ -242,7 +242,7 @@ func (s *Service) startHTTPServer(addr string, staticFS iofs.FS) error {
 		spaHandler = http2.FileServerFS(staticFS)
 	}
 	s.people = people.Start(s.root, s.db, photoService.Sources)
-	api.RegisterNotifications(s.db.RecentNotifications)
+	api.RegisterNotifications(s.db)
 	api.RegisterDuplicates(s.db, s.detectDuplicates)
 	api.RegisterBucketTasks(s.queueBucketTask)
 	api.RegisterBackgroundTasks(func() []http.BackgroundTask {

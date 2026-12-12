@@ -540,3 +540,93 @@ button.vinyl:disabled {
   flex-wrap: wrap;
   margin: 16px 0;
 }
+
+.metadata-dialog {
+  max-width: min(560px, 94vw);
+  max-height: 90dvh;
+  overflow-wrap: anywhere;
+}
+.metadata-dialog .form {
+  gap: 14px;
+}
+.metadata-dialog .form > * {
+  min-width: 0;
+}
+.metadata-notice p {
+  margin-top: 8px;
+}
+.metadata-tabs,
+.metadata-footer,
+.metadata-field > div {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.metadata-tabs {
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 16px;
+}
+.metadata-tabs button,
+.metadata-field button {
+  background: transparent;
+  border: none;
+  padding: 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+.metadata-tabs button {
+  padding: 4px 2px 10px;
+}
+.metadata-tabs button[aria-pressed="true"] {
+  color: var(--ink);
+  box-shadow: inset 0 -2px var(--sidebar);
+}
+.metadata-field button:hover {
+  text-decoration: underline;
+}
+.metadata-field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+.metadata-field input,
+.metadata-field small {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+.metadata-files,
+.legacy-edits {
+  max-height: 28dvh;
+  overflow: auto;
+}
+.legacy-edits .btn {
+  white-space: normal;
+  text-align: left;
+  margin-top: 6px;
+}
+.metadata-files > div {
+  border-top: 1px solid var(--line);
+  padding: 10px 0;
+}
+.metadata-option {
+  font-size: 13px;
+}
+.metadata-conflict {
+  padding: 12px;
+  background: #fff6e8;
+  margin-top: 8px;
+  border-radius: 8px;
+}
+.metadata-conflict .inline-actions {
+  margin-top: 10px;
+  flex-wrap: wrap;
+}
+.metadata-conflict button[aria-pressed="true"] {
+  background: var(--sidebar);
+  color: white;
+}
+.metadata-footer {
+  justify-content: space-between;
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+  flex-wrap: wrap;
+}

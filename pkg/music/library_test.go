@@ -131,6 +131,37 @@ func TestMusicSourceScopeAndIncrementalScan(t *testing.T) {
 	require.Empty(t, lib.Tracks)
 	require.Empty(t, lib.Sources)
 }
+func TestMusicNotificationIncludesPathsAndReasons(t *testing.T) {
+	needsTools(t)
+	s, b, add := setupMusic(t)
+	add("测试/整轨.cue", []byte("FILE \"缺少.ape\" WAVE\nTRACK 01 AUDIO\nINDEX 01 00:00:00"))
+	add("测试/broken.mp3", []byte("not audio"))
+	require.NoError(t, s.SetSource(b.ID, true))
+	startIndexer(t, s)
+	waitIndexed(t, s)
+	var items []db.Notification
+	require.Eventually(t, func() bool {
+		var err error
+		items, err = s.database.RecentNotifications()
+		return err == nil && len(items) == 1
+	}, time.Second, 10*time.Millisecond)
+	require.Equal(t, "音乐索引有错误", items[0].Title)
+	require.Equal(t, 2, items[0].DetailCount)
+	issues, err := s.database.NotificationDetails(items[0].ID)
+	require.NoError(t, err)
+	require.Len(t, issues, 2)
+	require.Equal(t, b.ID, issues[0].BucketID)
+	require.Equal(t, "/测试/整轨.cue", issues[0].Path)
+	require.Contains(t, issues[0].Reason, "缺少.ape")
+	require.Equal(t, "/测试/broken.mp3", issues[1].Path)
+	require.NotContains(t, issues[1].Reason, "exit status")
+	require.NotContains(t, issues[1].Reason, b.Location)
+	lib, err := s.Library(context.Background())
+	require.NoError(t, err)
+	require.Len(t, lib.Warnings, 2)
+	require.Contains(t, lib.Warnings[0], issues[0].Reason)
+}
+
 func needsTools(t *testing.T) {
 	t.Helper()
 	for _, tool := range []string{"ffmpeg", "ffprobe"} {
@@ -277,6 +308,9 @@ func TestPlaybackOptionsAndContainerCopy(t *testing.T) {
 }
 func TestCueRejectsInvalidBoundariesAndReferences(t *testing.T) {
 	header := "FILE \"Album.ape\" WAVE\nTRACK 01 AUDIO\nINDEX 01 00:00:00\n"
+	_, err := parseCue(strings.Replace(header, ":00\n", ":75\n", 1))
+	require.ErrorContains(t, err, "第 3 行")
+	require.ErrorContains(t, err, "00:00:75")
 	for _, input := range []string{header + "TRACK 02 AUDIO\nINDEX 01 00:00:00", header + "FILE \"other.ape\" WAVE", strings.Replace(header, "Album.ape", "../other.ape", 1), strings.Replace(header, ":00\n", ":75\n", 1)} {
 		_, err := parseCue(input)
 		require.Error(t, err)

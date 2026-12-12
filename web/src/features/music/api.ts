@@ -52,6 +52,7 @@ export type Edit = Partial<
   >
 >;
 export type Contents = {
+  metadataWriteAcknowledged?: boolean;
   favorites?: string[];
   snapshots?: Record<string, Track>;
   playlists?: Playlist[];
@@ -108,6 +109,7 @@ export function useCollection() {
   });
   return {
     data: query.data?.contents ?? {},
+    loading: query.isPending,
     missing: query.data?.missing || [],
     save: mutation.mutate,
     error: mutation.error || query.error,
@@ -156,4 +158,38 @@ export function playlistId() {
   return Array.from(crypto.getRandomValues(new Uint32Array(4)), (n) =>
     n.toString(16).padStart(8, "0"),
   ).join("");
+}
+
+export const tagLabels = {
+  title: "曲名",
+  artist: "曲目艺术家",
+  album: "专辑名",
+  albumArtist: "专辑艺术家",
+};
+export type TagKey = keyof typeof tagLabels;
+export type Changes = Partial<Record<TagKey, string | null>>;
+export type Preview = {
+  trackId: string;
+  path: string;
+  base: string;
+  values?: Partial<Record<TagKey, string>>;
+  fallback?: Partial<Record<TagKey, string>>;
+  affected?: number;
+  cue?: boolean;
+  error?: string;
+};
+export type EditResult = {
+  trackId: string;
+  tracks?: Track[];
+  error?: string;
+  conflicts?: TagKey[];
+  current?: Preview;
+};
+export function previewMetadata(trackIds: string[], album: boolean, signal: AbortSignal) {
+  return request<Preview[]>("/api/music/metadata/preview", {
+    ...jsonBody("POST", { trackIds, album }), signal,
+  });
+}
+export function applyMetadata(items: { trackId: string; base: string; changes: Changes }[]) {
+  return request<EditResult[]>("/api/music/metadata/apply", jsonBody("POST", { items }));
 }

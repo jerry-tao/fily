@@ -43,8 +43,9 @@ type PhotoReader interface {
 type Database interface {
 	FileChecksumStore
 	Duplicates() *DuplicateStore
-	Notify(title, content string)
+	Notify(title, content string, details ...NotificationDetail)
 	RecentNotifications() ([]Notification, error)
+	NotificationDetails(id int64) ([]NotificationDetail, error)
 	Accounts() *AccountStore
 	Music() *MusicStore
 	People() *PeopleStore

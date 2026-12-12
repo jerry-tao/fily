@@ -10,6 +10,7 @@ import (
 	"sync"
 
 	"github.com/jerry-tao/fily/pkg/cron"
+	"github.com/jerry-tao/fily/pkg/db"
 	"github.com/jerry-tao/fily/pkg/fs"
 	"github.com/jerry-tao/fily/pkg/log"
 )
@@ -20,7 +21,7 @@ type scanReport struct {
 	name     string
 	offline  bool
 	checked  int
-	warnings []string
+	warnings []db.NotificationDetail
 }
 
 // One worker services all sources. A nil directory set requests a full bucket.
@@ -123,6 +124,7 @@ func (s *Service) RemoveBucket(id int) {
 // also updates the audio records. Deletions aren't present in indexed.
 func (s *Service) BucketChanged(id int, indexed []string, changes fs.PathChanges) {
 	var dirs map[string]bool
+	var changed []string
 	if changes != nil {
 		dirs = make(map[string]bool)
 		add := func(p string) {
@@ -132,6 +134,9 @@ func (s *Service) BucketChanged(id int, indexed []string, changes fs.PathChanges
 			}
 		}
 		for _, p := range indexed {
+			if IsAudio(p) {
+				changed = append(changed, "/"+strings.TrimPrefix(p, "/"))
+			}
 			add(p)
 		}
 		for p, removed := range changes {
@@ -141,6 +146,11 @@ func (s *Service) BucketChanged(id int, indexed []string, changes fs.PathChanges
 		}
 		if len(dirs) == 0 {
 			return
+		}
+	}
+	if len(changed) > 0 {
+		if err := s.store.Invalidate(id, changed); err != nil {
+			log.Error("invalidate music metadata: ", err)
 		}
 	}
 	s.scans.mu.Lock()
@@ -211,11 +221,13 @@ func (s *Service) runScans(ctx context.Context) {
 		q.running, q.cancel = id, cancel
 		q.mu.Unlock()
 
-		var result scanReport
+		result := scanReport{name: fmt.Sprintf("存储桶 #%d", id)}
 		err := s.scanBucket(job, id, slices.Collect(maps.Keys(dirs)), &result)
 		if err != nil && job.Err() == nil {
 			log.Errorf("index music bucket %d: %v", id, err)
-			result.warnings = append(result.warnings, "音乐索引失败，请重试")
+			result.warnings = append(result.warnings, db.NotificationDetail{
+				BucketID: id, Bucket: result.name, Reason: "音乐索引失败：" + err.Error(),
+			})
 		}
 		q.mu.Lock()
 		completed := job.Err() == nil
@@ -230,7 +242,7 @@ func (s *Service) runScans(ctx context.Context) {
 			if len(result.warnings) > 0 {
 				title = "音乐索引有错误"
 			}
-			s.database.Notify(title, fmt.Sprintf("「%s」检查了 %d 个音频文件，%d 条提示。", result.name, result.checked, len(result.warnings)))
+			s.database.Notify(title, fmt.Sprintf("「%s」检查了 %d 个音频文件，%d 条提示。", result.name, result.checked, len(result.warnings)), result.warnings...)
 		}
 	}
 }

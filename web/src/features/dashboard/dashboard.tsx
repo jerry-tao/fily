@@ -21,8 +21,7 @@ import {
 import Link from "next/link";
 import { Loading, PageHeading, QueryError } from "@/components/workspace";
 import { bucketsQuery, type Bucket } from "@/features/buckets/api";
-import { DuplicateNotification } from "./duplicate-notification";
-import { SimilarImageNotification } from "./similar-image-notification";
+import { NotificationList } from "./notification-list";
 import { notificationsQuery, tasksQuery, type BackgroundTask } from "@/features/dashboard/tasks";
 import { usePeopleStatus, type PeopleStatus } from "@/features/photos/people-api";
 import { request } from "@/lib/api-client";
@@ -258,18 +257,7 @@ export function Dashboard() {
           ) : notifications.data.length === 0 ? (
             <p className="empty compact">暂无任务通知</p>
           ) : (
-            <ul className="task-list notification-list" aria-label="任务通知">
-              {notifications.data.map(({ id, title, content, duplicateState, hasSimilarImages }) => (
-                <li key={id} className="task-row">
-                  <div>
-                    <strong>{title}</strong>
-                    <p>{content}</p>
-                    {duplicateState && <DuplicateNotification id={id} state={duplicateState} />}
-                    {hasSimilarImages && <SimilarImageNotification id={id} />}
-                  </div>
-                </li>
-              ))}
-            </ul>
+            <NotificationList items={notifications.data} />
           )}
         </section>
       </div>

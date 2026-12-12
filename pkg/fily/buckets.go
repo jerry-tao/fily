@@ -318,7 +318,11 @@ func (s *Service) indexFullBucket(id int, name string) []string {
 		s.db.Notify("存储桶索引完成", fmt.Sprintf("已更新「%s」的文件索引。", name))
 	case !busy || failedEntries:
 		log.Error("index bucket ", name, ": ", err)
-		s.db.Notify("存储桶索引有错误", fmt.Sprintf("「%s」：%v", name, err))
+		var issues fs.IndexIssues
+		if !errors.As(err, &issues) {
+			issues = fs.IndexIssues{{BucketID: id, Bucket: name, Reason: err.Error()}}
+		}
+		s.db.Notify("存储桶索引有错误", fmt.Sprintf("「%s」：%v", name, err), issues...)
 	}
 	return deferred
 }

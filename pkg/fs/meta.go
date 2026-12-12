@@ -437,6 +437,12 @@ func (n IndexFailures) Error() string {
 	return fmt.Sprintf("%d 个文件或目录未能更新索引", n)
 }
 
+// Preserve the count error for callers that only need to detect a partial scan.
+type IndexIssues []db.NotificationDetail
+
+func (issues IndexIssues) Error() string { return issues.Unwrap().Error() }
+func (issues IndexIssues) Unwrap() error { return IndexFailures(len(issues)) }
+
 func (d *dbb) Index() error {
 	if err := CheckBucketMarker(d.bucket.Location, d.bucket.MarkerID); err != nil {
 		return err
@@ -476,7 +482,7 @@ func (d *dbb) reconcile(indexes map[string]os.FileInfo, files []*db.File, revisi
 		}
 	}
 	paths := slices.Sorted(maps.Keys(indexes))
-	var failures IndexFailures
+	var failures IndexIssues
 	var waitUntil time.Time
 	for _, file := range paths {
 		info := indexes[file]
@@ -499,7 +505,7 @@ func (d *dbb) reconcile(indexes map[string]os.FileInfo, files []*db.File, revisi
 				if errors.Is(err, ErrFileChanging) {
 					retry = append(retry, file)
 				} else {
-					failures++
+					failures = append(failures, d.bucket.IndexIssue(file, err.Error()))
 					log.Errorf("index %s: %v", file, err)
 				}
 			} else if d.incremental && !dirs {
@@ -507,7 +513,7 @@ func (d *dbb) reconcile(indexes map[string]os.FileInfo, files []*db.File, revisi
 			}
 		}
 	}
-	if failures > 0 {
+	if len(failures) > 0 {
 		return indexed, retry, failures
 	}
 	return indexed, retry, nil

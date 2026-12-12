@@ -38,7 +38,7 @@ func Configured() (Config, error) {
 }
 
 type Service struct {
-	notify  func(title, content string)
+	notify  func(title, content string, details ...db.NotificationDetail)
 	Store   *db.PeopleStore
 	Sources func() []int
 	dir     string
@@ -188,16 +188,16 @@ func (s *Service) loop(ctx context.Context) {
 		if err != nil {
 			issue = err.Error()
 		}
-		if result.done+result.failed+result.grouped > 0 || (issue != "" && issue != previousIssue) {
+		if result.done+len(result.failures)+result.grouped > 0 || (issue != "" && issue != previousIssue) {
 			title := "人脸识别完成"
-			content := fmt.Sprintf("扫描成功 %d 张，失败 %d 张，处理了 %d 张人脸的分组。", result.done, result.failed, result.grouped)
-			if err != nil || result.failed > 0 {
+			content := fmt.Sprintf("扫描成功 %d 张，失败 %d 张，处理了 %d 张人脸的分组。", result.done, len(result.failures), result.grouped)
+			if err != nil || len(result.failures) > 0 {
 				title = "人脸识别有错误"
 			}
 			if issue != "" {
 				content += issue
 			}
-			s.notify(title, content)
+			s.notify(title, content, result.failures...)
 		}
 		previousIssue = issue
 		s.state(false, err)
@@ -211,7 +211,13 @@ func (s *Service) loop(ctx context.Context) {
 }
 
 type scanResult struct {
-	done, failed, grouped int
+	done, grouped int
+	failures      []db.NotificationDetail
+}
+
+func (r *scanResult) failed(job db.ScanJob, reason string) {
+	b := db.Bucket{ID: job.BucketID, Name: job.BucketName, Location: job.Directory}
+	r.failures = append(r.failures, b.IndexIssue(job.Path, reason))
 }
 
 func (s *Service) scan(ctx context.Context, result *scanResult) error {
@@ -259,10 +265,10 @@ func (s *Service) scan(ctx context.Context, result *scanResult) error {
 		if len(req.Checksum) == 0 {
 			job.ContentHash, err = fs.Hash("xxh3", req.Path)
 			if err != nil {
-				if err = s.Store.Finish(s.Sources(), job, face.Result{ID: job.ID, Version: face.Version, Error: err.Error()}); err != nil {
-					return err
+				if saveErr := s.Store.Finish(s.Sources(), job, face.Result{ID: job.ID, Version: face.Version, Error: err.Error()}); saveErr != nil {
+					return saveErr
 				}
-				result.failed++
+				result.failed(job, err.Error())
 				continue
 			}
 			req.Checksum = job.ContentHash
@@ -279,7 +285,7 @@ func (s *Service) scan(ctx context.Context, result *scanResult) error {
 			if saveErr := s.Store.Finish(s.Sources(), job, reply); saveErr != nil {
 				return saveErr
 			}
-			result.failed++
+			result.failed(job, reply.Error)
 			return errors.New(reply.Error)
 		}
 		processed++
@@ -287,7 +293,7 @@ func (s *Service) scan(ctx context.Context, result *scanResult) error {
 			return err
 		}
 		if reply.Error != "" {
-			result.failed++
+			result.failed(job, reply.Error)
 		} else {
 			result.done++
 		}

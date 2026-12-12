@@ -28,8 +28,11 @@ func (m *mockDB) FileChecksums(int) (map[string]db.FileChecksum, error) {
 	panic("unexpected FileChecksums")
 }
 func (m *mockDB) Duplicates() *db.DuplicateStore { panic("unexpected Duplicates") }
-func (m *mockDB) Notify(title, content string) {
-	m.notifications = append(m.notifications, db.Notification{Title: title, Content: content})
+func (m *mockDB) Notify(title, content string, details ...db.NotificationDetail) {
+	m.notifications = append(m.notifications, db.Notification{Title: title, Content: content, DetailCount: len(details)})
+}
+func (m *mockDB) NotificationDetails(int64) ([]db.NotificationDetail, error) {
+	panic("unexpected NotificationDetails")
 }
 func (m *mockDB) RecentNotifications() ([]db.Notification, error) { return m.notifications, nil }
 

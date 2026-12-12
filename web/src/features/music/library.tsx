@@ -20,13 +20,15 @@ import {
 } from "lucide-react";
 import { Dialog, Loading, QueryError } from "@/components/workspace";
 import { usePlayer } from "./player";
+import { MetadataEditor } from "./metadata-editor";
 import {
   playlistId,
   libraryQuery,
   useCollection,
   coverUrl,
   time,
-  type Edit,
+  tagLabels,
+  type TagKey,
   type Track,
 } from "./api";
 
@@ -59,16 +61,36 @@ export function MusicLibrary() {
   const [group, setGroup] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [menu, setMenu] = useState<Track | null>(null);
-  const [editing, setEditing] = useState<Track[] | null>(null);
-  const [draft, setDraft] = useState<Edit>({});
+  const [editing, setEditing] = useState<{
+    items: Track[];
+    album: boolean;
+  } | null>(null);
+  const [original, setOriginal] = useState(false);
+  const [saved, setSaved] = useState("");
   const [playlistName, setPlaylistName] = useState("");
   const [naming, setNaming] = useState<"new" | "rename" | null>(null);
   if (library.isPending) return <Loading />;
   if (library.isError)
     return <QueryError error={library.error} retry={library.refetch} />;
   const data = library.data;
-  const sourceCount = new Set(data.sources.map((source) => source.bucketId)).size;
-  const songs = data.tracks.map((t) => ({ ...t, ...coll.data.edits?.[t.id] }));
+  const sourceCount = new Set(data.sources.map((source) => source.bucketId))
+    .size;
+  const hasPreferences = Object.values(coll.data.edits ?? {}).some(
+    (e) => e.group || e.coverId,
+  );
+  const songs: Track[] = data.tracks.map((t) => {
+    const pref = original ? undefined : coll.data.edits?.[t.id];
+    return { ...t, group: pref?.group || t.group, coverId: pref?.coverId };
+  });
+  const legacy = data.tracks.filter((t) => {
+    const old = coll.data.edits?.[t.id];
+    return (
+      old &&
+      (Object.keys(tagLabels) as TagKey[]).some(
+        (k) => old[k] !== undefined && old[k] !== t[k],
+      )
+    );
+  });
   const lists = coll.data.playlists || [];
   const favorites = coll.data.favorites || [];
   const list = lists.find((l) => l.id === group);
@@ -167,19 +189,10 @@ export function MusicLibrary() {
       ),
     }));
   }
-  function edit(items: Track[]) {
-    setEditing(items);
+  function edit(items: Track[], album = false) {
+    setEditing({ items, album });
     setMenu(null);
-    setDraft(
-      items.length === 1
-        ? {
-            title: items[0].title,
-            artist: items[0].artist,
-            album: items[0].album,
-            albumArtist: items[0].albumArtist,
-          }
-        : { album: items[0].album, albumArtist: items[0].albumArtist },
-    );
+    setSaved("");
   }
   function playRow(i: number) {
     const playable = rows.slice(0, i).filter((t) => t && !t.offline).length;
@@ -238,6 +251,38 @@ export function MusicLibrary() {
           />
         </label>
       </div>
+      {saved && (
+        <p role="status" className="notice">
+          {saved}
+        </p>
+      )}
+      {hasPreferences && (
+        <label className="metadata-option">
+          <input
+            type="checkbox"
+            checked={original}
+            onChange={(e) => {
+              setOriginal(e.target.checked);
+              setGroup(null);
+            }}
+          />{" "}
+          仅看文件原始分组和封面
+        </label>
+      )}
+      {legacy.length > 0 && (
+        <details className="notice">
+          <summary>旧版整理记录（{legacy.length} 首）</summary>
+          <p>曲库已使用文件信息。旧值仍保留，可逐首核对并选择要写入的字段。</p>
+          <div className="legacy-edits">
+            {legacy.map((t) => (
+              <button className="btn" key={t.id} onClick={() => edit([t])}>
+                {t.title} · {t.bucket}
+                {t.path}
+              </button>
+            ))}
+          </div>
+        </details>
+      )}
       {data.warnings.length > 0 && (
         <details className="notice">
           <summary>来源提示（{data.warnings.length}）</summary>
@@ -290,10 +335,15 @@ export function MusicLibrary() {
             重命名
           </button>
         )}
-        {tab === "专辑" && group && rows.length > 0 && (
+        {tab === "专辑" && group && !term && rows.length > 0 && (
           <button
             className="btn"
-            onClick={() => edit(rows.filter((t): t is Track => !!t))}
+            onClick={() =>
+              edit(
+                rows.filter((t): t is Track => !!t),
+                true,
+              )
+            }
           >
             整理专辑
           </button>
@@ -574,105 +624,18 @@ export function MusicLibrary() {
         </Dialog>
       )}
       {editing && (
-        <Dialog
-          title={editing.length === 1 ? "整理曲目" : "整理专辑"}
-          busy={coll.busy}
-          close={() => setEditing(null)}
-        >
-          <form
-            className="form"
-            onSubmit={(e) => {
-              e.preventDefault();
-              coll.save(
-                (c) => {
-                  const edits = { ...c.edits };
-                  for (const t of editing)
-                    edits[t.id] = { ...edits[t.id], ...draft };
-                  return { ...c, edits };
-                },
-                {
-                  onSuccess: () => {
-                    setEditing(null);
-                    setGroup(null);
-                  },
-                },
-              );
-            }}
-          >
-            {(
-              [
-                ["title", "曲名"],
-                ["artist", "曲目艺术家"],
-                ["album", "专辑名"],
-                ["albumArtist", "专辑艺术家"],
-              ] as const
-            )
-              .filter(([k]) => editing.length === 1 || k.startsWith("album"))
-              .map(([k, label]) => (
-                <label key={k}>
-                  {label}
-                  <input
-                    value={draft[k] || ""}
-                    onChange={(e) =>
-                      setDraft({ ...draft, [k]: e.target.value })
-                    }
-                  />
-                </label>
-              ))}
-            <label>
-              专辑归属
-              <select
-                value={draft.group || ""}
-                onChange={(e) => {
-                  const target = e.target.value;
-                  const album = songs.find((t) => t.group === target);
-                  setDraft({
-                    ...draft,
-                    group: target || undefined,
-                    ...(album
-                      ? { album: album.album, albumArtist: album.albumArtist }
-                      : {}),
-                  });
-                }}
-              >
-                <option value="">保留原分组</option>
-                {[...new Map(songs.map((t) => [t.group, t])).values()].map(
-                  (t) => (
-                    <option key={t.group} value={t.group}>
-                      {t.album || t.group} · {t.albumArtist || t.bucket}
-                    </option>
-                  ),
-                )}
-                <option value={"manual:" + editing[0].id}>
-                  拆分为独立专辑
-                </option>
-              </select>
-            </label>
-            <label>
-              封面
-              <select
-                value={draft.coverId ?? ""}
-                onChange={(e) =>
-                  setDraft({ ...draft, coverId: Number(e.target.value) })
-                }
-              >
-                <option value="">当前封面</option>
-                {[
-                  ...new Map(
-                    songs.filter((t) => t.cover).map((t) => [t.fileId, t]),
-                  ).values(),
-                ].map((t) => (
-                  <option key={t.id} value={t.fileId}>
-                    {t.album} · {t.title}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <button className="btn primary" disabled={coll.busy}>
-              保存整理结果
-            </button>
-          </form>
-        </Dialog>
+        <MetadataEditor
+          items={editing.items}
+          album={editing.album}
+          songs={songs}
+          close={(message) => {
+            setEditing(null);
+            if (message) {
+              setSaved(message);
+              setGroup(null);
+            }
+          }}
+        />
       )}
     </section>
   );

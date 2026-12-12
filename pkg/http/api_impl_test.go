@@ -27,8 +27,11 @@ func (m *mockDB) SaveFileChecksum(file *db.File, sum []byte) error {
 func (m *mockDB) FileChecksums(int) (map[string]db.FileChecksum, error) {
 	panic("unexpected FileChecksums")
 }
-func (m *mockDB) Duplicates() *db.DuplicateStore { panic("unexpected Duplicates") }
-func (m *mockDB) Notify(string, string)          { panic("unexpected Notify") }
+func (m *mockDB) Duplicates() *db.DuplicateStore                  { panic("unexpected Duplicates") }
+func (m *mockDB) Notify(string, string, ...db.NotificationDetail) { panic("unexpected Notify") }
+func (m *mockDB) NotificationDetails(int64) ([]db.NotificationDetail, error) {
+	panic("unexpected NotificationDetails")
+}
 func (m *mockDB) RecentNotifications() ([]db.Notification, error) {
 	panic("unexpected RecentNotifications")
 }

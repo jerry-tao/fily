@@ -15,4 +15,13 @@ func init() {
 		END;`)
 		return err
 	})
+	AddMigrations(2026121201, func(db *sql.DB) error {
+		_, err := db.Exec(`CREATE TABLE IF NOT EXISTS notification_reports (
+			notification_id INTEGER PRIMARY KEY REFERENCES notifications(id) ON DELETE CASCADE,
+			created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			detail_count INTEGER NOT NULL,
+			details_json TEXT NOT NULL
+		)`)
+		return err
+	})
 }

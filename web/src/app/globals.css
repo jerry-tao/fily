@@ -304,6 +304,33 @@ textarea { resize: vertical; }
 .task-list, .usage-list { padding: 0; margin: 0; list-style: none; }
 .notifications-panel { grid-column: 1 / -1; }
 .notification-list { max-height: 22rem; overflow-y: auto; overflow-wrap: anywhere; }
+.notification-open { display: flex; align-items: center; justify-content: space-between; gap: 12px; background: none; border: 0; padding: 15px 0; margin: -15px 0; width: 100%; text-align: left; color: inherit; overflow-wrap: anywhere; }
+.notification-open:focus-visible { outline-offset: -2px; }
+.notification-open .section-link { flex: none; }
+.notification-open:hover strong { color: var(--green); text-decoration: underline; }
+.notification-summary { display: block; font-size: 13px; color: var(--muted); }
+.notification-stamp { color: var(--muted); font-size: 12px; }
+.notification-open .notification-stamp { display: inline-block; margin-left: 12px; }
+.notification-dialog { max-width: min(680px,94vw); max-height: 90dvh; overflow-wrap: anywhere; }
+.notification-dialog[open] { display: flex; flex-direction: column; }
+.notification-dialog .dialog-heading { margin-bottom: 6px; }
+.notification-dialog > p { color: var(--ink); margin-top: 6px; white-space: pre-wrap; }
+.notification-legacy { display: grid; gap: 10px; padding-top: 12px; margin-top: 16px; border-top: 1px solid var(--line); color: var(--muted); }
+.issue-toolbar, .issue-pages { display: flex; gap: 12px; align-items: center; justify-content: space-between; color: var(--muted); font-size: 13px; padding-top: 16px; }
+.issue-toolbar .search { flex: 1; min-width: 0; }
+.issue-toolbar input { width: 100%; min-width: 0; }
+.notification-issues { margin: 14px 0 0; padding: 0 10px 0 32px; max-height: 52dvh; overflow: auto; border-block: 1px solid var(--line); }
+.notification-issues li { padding: 12px 0 12px 4px; }
+.notification-issues li + li { border-top: 1px solid var(--line); }
+.notification-issues li::marker { color: var(--muted); font-size: 12px; }
+.notification-issues strong { font-weight: 600; white-space: pre-wrap; }
+.notification-issues p { color: #963d2b; margin: 3px 0; white-space: pre-wrap; }
+.issue-pages { justify-content: center; }
+.issue-pages button:disabled { cursor: default; }
+@media (max-width: 600px) {
+  .notification-open .notification-stamp { display: block; margin-left: 0; }
+  .notification-dialog { padding: 16px; }
+}
 .task-row { display: flex; gap: 12px; align-items: center; margin: 0 20px; padding: 15px 0; }
 .task-row + .task-row { border-top: 1px solid var(--line); }
 .task-row strong, .settings-menu strong { font-weight: 600; }

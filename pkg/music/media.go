@@ -7,13 +7,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/jerry-tao/fily/pkg/util"
 	"io"
 	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/jerry-tao/fily/pkg/util"
 )
 
 var audioExtensions = map[string]bool{".mp3": true, ".flac": true, ".ape": true, ".m4a": true, ".aac": true, ".wav": true, ".aif": true, ".aiff": true, ".ogg": true, ".oga": true, ".opus": true, ".wma": true, ".wv": true, ".mka": true, ".alac": true}
@@ -85,9 +86,20 @@ func runMedia(ctx context.Context, tool string, args []string, out io.Writer) er
 func probe(ctx context.Context, path string) (metadata, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	args := append([]string{"-v", "error", "-show_streams", "-show_format", "-of", "json"}, mediaInput(path)...)
+	args := append([]string{"-v", "error", "-show_error", "-show_streams", "-show_format", "-of", "json"}, mediaInput(path)...)
 	var output bytes.Buffer
 	if err := runMedia(ctx, "ffprobe", args, &output); err != nil {
+		var failure struct {
+			Error struct {
+				Message string `json:"string"`
+			}
+		}
+		if json.Unmarshal(output.Bytes(), &failure) == nil && failure.Error.Message != "" {
+			if failure.Error.Message == "Invalid data found when processing input" {
+				return metadata{}, errors.New("FFprobe 无法识别音频数据，请检查文件是否损坏或格式是否正确")
+			}
+			return metadata{}, fmt.Errorf("FFprobe 读取失败：%s", failure.Error.Message)
+		}
 		return metadata{}, err
 	}
 	var p struct {
