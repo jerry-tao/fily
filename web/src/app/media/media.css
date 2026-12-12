@@ -1,5 +1,4 @@
 .media-toolbar,
-.media-source .actions,
 .media-pages {
   display: flex;
   align-items: center;
@@ -86,14 +85,11 @@
 .media-info .btn {
   margin-top: 12px;
 }
-.media-season,
-.media-source,
-.media-source-form {
+.media-season {
   padding: 18px;
   margin: 16px 0;
 }
-.media-season .media-toolbar,
-.media-source .media-toolbar {
+.media-season .media-toolbar {
   margin: 0 0 12px;
 }
 .media-episode {
@@ -124,13 +120,29 @@
   background: #111;
   border-radius: 12px;
 }
-.media-source-form {
-  max-width: 760px;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+.media-source {
+  border-bottom: 1px solid var(--line);
+  padding: 0 3px;
 }
-.media-source-form .actions,
-.media-source-form .error-box {
-  grid-column: 1/-1;
+.media-scan .media-toolbar {
+  margin: 0;
+}
+.media-scan, .media-scan-status, .media-source > p {
+  overflow-wrap: anywhere;
+  color: var(--muted);
+  padding-bottom: 12px;
+  font-size: 13px;
+}
+.media-scan .actions {
+  margin: 0;
+  flex-wrap: wrap;
+}
+.media-scan .btn {
+  padding: 4px 9px;
+  min-height: 30px;
+}
+.media-legacy, .media-legacy .media-source {
+  margin-top: 16px;
 }
 .media-location {
   margin-top: 18px;
@@ -142,9 +154,6 @@
 @media (max-width: 620px) {
   .media-wall {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .media-source-form {
-    grid-template-columns: 1fr;
   }
   .media-overview {
     grid-template-columns: 1fr;

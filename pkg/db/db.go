@@ -54,6 +54,7 @@ type Database interface {
 	CreateBucket(bucket *Bucket) error
 	RegisterBucket(bucket *Bucket, bind func(string) error) error
 	GetBucket(id int) (*Bucket, error)
+	GetBucketConfig(id int) (*Bucket, error)
 	GetBucketByName(name string) (*Bucket, error)
 	ListBucket() ([]*Bucket, error)
 	UpdateBucket(bucket *Bucket) error

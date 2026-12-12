@@ -89,6 +89,10 @@ func (m *mockDB) RegisterBucket(*db.Bucket, func(string) error) error {
 	panic("unexpected bucket registration")
 }
 
+func (m *mockDB) GetBucketConfig(id int) (*db.Bucket, error) {
+	return m.GetBucket(id)
+}
+
 func (m *mockDB) GetBucket(id int) (*db.Bucket, error) {
 	for _, b := range m.buckets {
 		if b.ID == id {

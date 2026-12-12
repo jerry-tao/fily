@@ -209,7 +209,12 @@ func (s *Service) Start(addr string, staticFS iofs.FS) error {
 			}
 		}
 	})
-	eventbus.Register("bucket.change", func(...interface{}) { s.handleBucketReload() })
+	eventbus.Register("bucket.change", func(...interface{}) {
+		s.handleBucketReload()
+		if err := s.media.SyncBuckets(); err != nil {
+			log.Error("update media sources: ", err)
+		}
+	})
 	eventbus.Register("settings.update", s.onSettingUpdate())
 
 	if err := s.startHTTPServer(addr, staticFS); err != nil {
@@ -243,9 +248,11 @@ func (s *Service) startHTTPServer(addr string, staticFS iofs.FS) error {
 	api.RegisterBackgroundTasks(func() []http.BackgroundTask {
 		index, syncTask := s.bucketActivity()
 		running, pending := photoService.ScanActivity()
+		mediaRunning, mediaPending := s.media.ScanActivity()
 		musicRunning, musicPending := s.music.ScanActivity()
 		tasks := []http.BackgroundTask{index, syncTask,
 			{Name: "indexPhoto", Running: running, Pending: pending},
+			{Name: "indexMedia", Running: mediaRunning, Pending: mediaPending},
 			{Name: music.ScanTask, Running: musicRunning, Pending: musicPending},
 			s.duplicateActivity()}
 		for i := range tasks {
@@ -255,7 +262,7 @@ func (s *Service) startHTTPServer(addr string, staticFS iofs.FS) error {
 	})
 	httpService.Register("/api/music/", s.auth.Protect(http.NewMusicAPI(s.music, s.db.Music())))
 	httpService.Register("/api/auth/", s.auth.Routes())
-	httpService.Register("/api/media/", s.auth.Protect(http.NewMediaAPI(s.media)))
+	httpService.Register("/api/media/", s.auth.Protect(http.NewMediaAPI(s.media, s.bucketIndexing)))
 	httpService.Register("/api/photos/people/", s.auth.Protect(http.NewPeopleAPI(s.people)))
 	httpService.Register("/api/photos/", s.auth.Protect(http.NewPhotosAPI(photoService)))
 	httpService.Register("/api/", s.auth.Protect(api))

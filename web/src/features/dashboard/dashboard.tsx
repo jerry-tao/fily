@@ -8,6 +8,7 @@ import {
   ArrowUpRight,
   Database,
   Files,
+  Film,
   FolderSearch,
   HardDrive,
   Images,
@@ -32,6 +33,7 @@ const taskTypes = {
   syncBucket: { title: "备份同步", icon: ArchiveRestore },
   detectDuplicates: { title: "重复文件检测", icon: Files },
   indexPhoto: { title: "照片索引", icon: Images },
+  indexMedia: { title: "媒体索引", icon: Film },
   indexMusic: { title: "音乐索引", icon: Music2 },
 };
 
@@ -90,7 +92,11 @@ function ScheduledTask({ task }: { task: BackgroundTask }) {
   const { running, pending, nextRun } = task;
   const details = [];
   if (running || pending) details.push(`运行 ${running} · 排队 ${pending}`);
-  details.push(nextRun ? `下次调度 ${formatTime(nextRun)}` : "未安排定时调度");
+  if (task.name === "indexMedia") {
+    details.push("随存储桶更新，每小时复查");
+  } else {
+    details.push(nextRun ? `下次调度 ${formatTime(nextRun)}` : "未安排定时调度");
+  }
   return (
     <TaskRow
       {...taskTypes[task.name]}

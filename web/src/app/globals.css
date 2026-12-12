@@ -293,7 +293,11 @@ textarea { resize: vertical; }
 .schedule-settings { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 18px; align-items: start; }
 .schedule-settings select { display: block; width: 100%; min-height: 39px; margin-top: 6px; padding: 8px 11px; border: 1px solid #cdd7cc; border-radius: 7px; background: white; color: var(--ink); font-weight: 400; }
 .bucket-source-list { margin: 0 0 16px; }
-.bucket-source { display: flex; gap: 12px; align-items: center; border-bottom: 1px solid var(--line); padding: 12px 3px; cursor: pointer; }
+.bucket-source-item { border-bottom: 1px solid var(--line); padding: 0 3px; }
+.bucket-source, .bucket-source label { display: flex; gap: 12px; align-items: center; }
+.bucket-source { padding: 12px 0; }
+.bucket-source label { flex: 1; min-width: 0; cursor: pointer; }
+.bucket-source select { padding: 6px 10px; border: 1px solid var(--line); border-radius: 7px; background: white; color: var(--ink); }
 .bucket-source small, .bucket-source strong { display: block; overflow-wrap: anywhere; }
 .bucket-source small { color: var(--muted); font-size: 12px; }
 .bucket-source input { width: 18px; height: 18px; flex: none; margin-left: auto; accent-color: var(--green); }

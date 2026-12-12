@@ -304,7 +304,7 @@ func (s *Service) indexFullBucket(id int, name string) []string {
 	var partial fs.IndexFailures
 	busy := errors.As(err, &deferred)
 	failedEntries := errors.As(err, &partial)
-	if s.media != nil && (err == nil || busy || errors.Is(err, fs.ErrBucketOffline)) {
+	if s.media != nil && (err == nil || busy || failedEntries || errors.Is(err, fs.ErrBucketOffline)) {
 		s.media.BucketChanged(id, nil)
 	}
 	if err == nil || busy || failedEntries {
@@ -364,6 +364,13 @@ func (s *Service) stopBucketJobs() {
 	s.bucketMu.Unlock()
 	s.workers.Wait()
 	s.watchers.Wait()
+}
+
+func (s *Service) bucketIndexing(id int) bool {
+	s.bucketMu.Lock()
+	defer s.bucketMu.Unlock()
+	w := s.buckets[id]
+	return w != nil && (w.indexPending || w.activeTask == indexJobName)
 }
 
 func (s *Service) bucketActivity() (index, syncTask http.BackgroundTask) {

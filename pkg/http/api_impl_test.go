@@ -70,6 +70,10 @@ func (m *mockDB) RegisterBucket(bucket *db.Bucket, bind func(string) error) erro
 	return bind("00112233445566778899aabbccddeeff")
 }
 
+func (m *mockDB) GetBucketConfig(id int) (*db.Bucket, error) {
+	return m.GetBucket(id)
+}
+
 func (m *mockDB) GetBucket(id int) (*db.Bucket, error) {
 	return &db.Bucket{}, nil
 }

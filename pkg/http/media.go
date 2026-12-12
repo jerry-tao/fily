@@ -15,10 +15,16 @@ import (
 	"github.com/jerry-tao/fily/pkg/media"
 )
 
-func NewMediaAPI(s *media.Service) http.Handler {
+func NewMediaAPI(s *media.Service, indexing func(int) bool) http.Handler {
 	m := http.NewServeMux()
 	m.HandleFunc("GET /sources", func(w http.ResponseWriter, r *http.Request) {
 		rows, err := s.Sources()
+		for i, src := range rows {
+			// A new bucket may still be publishing its first file index.
+			if src.BucketID > 0 && src.State == "ready" && indexing(src.BucketID) {
+				rows[i].State = "indexing"
+			}
+		}
 		mediaResult(w, rows, err)
 	})
 	m.HandleFunc("POST /sources", func(w http.ResponseWriter, r *http.Request) {

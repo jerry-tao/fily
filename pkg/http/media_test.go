@@ -2,6 +2,7 @@ package http
 
 import (
 	"bytes"
+	"encoding/json"
 	"image"
 	"image/jpeg"
 	"net/http"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/jerry-tao/fily/pkg/db"
+	"github.com/jerry-tao/fily/pkg/fs"
 	"github.com/jerry-tao/fily/pkg/media"
 	"github.com/stretchr/testify/require"
 )
@@ -30,8 +32,28 @@ func TestMediaReadsUseSessionAndOriginalByteRanges(t *testing.T) {
 	var poster bytes.Buffer
 	require.NoError(t, jpeg.Encode(&poster, image.NewRGBA(image.Rect(0, 0, 540, 720)), nil))
 	require.NoError(t, os.WriteFile(filepath.Join(folder, "poster.jpg"), poster.Bytes(), 0644))
-	_, err = library.Add(media.Source{Name: "Movies", Kind: "movie", Path: folder})
-	require.NoError(t, err)
+	bucket := &db.Bucket{Name: "Movies", Location: folder}
+	require.NoError(t, catalog.RegisterBucket(bucket, func(marker string) error {
+		_, err := fs.BindBucketMarker(folder, marker)
+		return err
+	}))
+	require.NoError(t, fs.NewFSWithHashPolicy(catalog, func() bool { return false }).IndexBucket(bucket.Name))
+	indexing := true
+	api := NewMediaAPI(library, func(id int) bool { return id == bucket.ID && indexing })
+	add := func(src media.Source) int {
+		body, err := json.Marshal(src)
+		require.NoError(t, err)
+		r := httptest.NewRequest("POST", "/sources", bytes.NewReader(body))
+		r.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		api.ServeHTTP(w, r)
+		return w.Code
+	}
+	require.Equal(t, 400, add(media.Source{Name: "Movies", Kind: "movie", Path: folder}))
+	require.Equal(t, 400, add(media.Source{BucketID: bucket.ID, Kind: "movie", Path: "subfolder"}))
+	require.Equal(t, 400, add(media.Source{BucketID: bucket.ID, Kind: "music"}))
+	require.Equal(t, 201, add(media.Source{BucketID: bucket.ID, Kind: "movie"}))
+	require.Equal(t, 409, add(media.Source{BucketID: bucket.ID, Kind: "show"}))
 	var id string
 	require.Eventually(t, func() bool {
 		items, err := library.Catalog("movie", "", 0)
@@ -41,12 +63,23 @@ func TestMediaReadsUseSessionAndOriginalByteRanges(t *testing.T) {
 		id = items[0].ID
 		return true
 	}, 10*time.Second, 25*time.Millisecond)
+	state := func() string {
+		w := httptest.NewRecorder()
+		api.ServeHTTP(w, httptest.NewRequest("GET", "/sources", nil))
+		var sources []media.Source
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &sources))
+		require.Len(t, sources, 1)
+		return sources[0].State
+	}
+	require.Eventually(t, func() bool { return state() == "indexing" }, time.Second, 10*time.Millisecond)
+	indexing = false
+	require.Equal(t, "ready", state())
 	accounts := catalog.Accounts()
 	admin, err := accounts.CreateFirstAdmin("user", "password")
 	require.NoError(t, err)
 	session, err := accounts.NewSession(admin.ID, time.Now().Add(time.Hour))
 	require.NoError(t, err)
-	handler := NewAuth(accounts).Protect(NewMediaAPI(library))
+	handler := NewAuth(accounts).Protect(api)
 	get := func(role string, signedIn bool, span string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest("GET", "/items/"+id+"/"+role, nil)
 		if signedIn {

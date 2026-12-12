@@ -29,6 +29,22 @@ func testService(t *testing.T) (*Service, db.Database) {
 	t.Cleanup(func() { require.NoError(t, s.Close()); require.NoError(t, database.Close()) })
 	return s, database
 }
+
+// Recreate the records written before sources were restricted to whole buckets.
+func legacySource(t *testing.T, s *Service, src Source) int {
+	t.Helper()
+	loc, err := s.location(src)
+	require.NoError(t, err)
+	_, identity, err := inspectRoot(loc)
+	require.NoError(t, err)
+	result, err := s.db.Exec("INSERT INTO sources(name,kind,bucket,path,identity) VALUES(?,?,?,?,?)", src.Name, src.Kind, src.BucketID, src.Path, identity)
+	require.NoError(t, err)
+	id, err := result.LastInsertId()
+	require.NoError(t, err)
+	s.queue(int(id), nil)
+	return int(id)
+}
+
 func waitScan(t *testing.T, s *Service, id int, previous, state string) Source {
 	t.Helper()
 	var src Source
@@ -40,7 +56,7 @@ func waitScan(t *testing.T, s *Service, id int, previous, state string) Source {
 	return src
 }
 func TestMovieSourceRefreshAndDisconnect(t *testing.T) {
-	s, _ := testService(t)
+	s, database := testService(t)
 	root := filepath.Join(t.TempDir(), "movies")
 	put(t, root, "A/Film.mkv", "video")
 	put(t, root, "A/Film.nfo", `<movie><title>甲</title><originaltitle>Tomorrow</originaltitle><genre>家庭</genre><genre>喜剧</genre><actor><name>张</name><role>父亲</role></actor><uniqueid type="tmdb">42</uniqueid><thumb>https://example.invalid/a.jpg</thumb></movie>`)
@@ -49,11 +65,12 @@ func TestMovieSourceRefreshAndDisconnect(t *testing.T) {
 	put(t, root, "A/Film-trailer.mp4", "extra")
 	put(t, root, "B/同名.mp4", "video")
 	put(t, root, "B/同名.nfo", "<movie><title>")
-	id, err := s.Add(Source{Name: "电影", Kind: "movie", Path: root})
-	require.NoError(t, err)
+	id := legacySource(t, s, Source{Name: "电影", Kind: "movie", Path: root})
 	src := waitScan(t, s, id, "", "ready")
 	require.Equal(t, 2, src.Count)
-	_, err = s.Add(Source{Name: "重复", Kind: "movie", Path: filepath.Join(root, "A")})
+	nested := &db.Bucket{Name: "重复", Location: filepath.Join(root, "A")}
+	require.NoError(t, database.CreateBucket(nested))
+	_, err := s.Add(Source{BucketID: nested.ID, Kind: "movie"})
 	require.ErrorIs(t, err, ErrOverlap)
 	items, err := s.Catalog("movie", "tomorrow", 0)
 	require.NoError(t, err)
@@ -113,8 +130,7 @@ func TestShowHierarchyAndSourceBoundary(t *testing.T) {
 	put(t, root, "Show/Season 01/S01E03.nfo", "<episodedetails><title>新生</title><season>1</season><episode>4</episode></episodedetails>")
 	put(t, root, "Show/Unknown.mkv", "unknown")
 	put(t, root, "Show/extras/trailer.mkv", "extra")
-	id, err := s.Add(Source{Name: "Shows", Kind: "show", Path: root})
-	require.NoError(t, err)
+	id := legacySource(t, s, Source{Name: "Shows", Kind: "show", Path: root})
 	waitScan(t, s, id, "", "ready")
 	shows, err := s.Catalog("show", "新生", 0)
 	require.NoError(t, err)
@@ -143,6 +159,88 @@ func TestShowHierarchyAndSourceBoundary(t *testing.T) {
 	require.True(t, season && double && special && unknown)
 	require.Len(t, d.Children, 7)
 }
+func TestBluRayBucketUsesDiscMetadataAndMainStream(t *testing.T) {
+	s, database := testService(t)
+	root := t.TempDir()
+	const disc = "Movie/CONANBD01/"
+	const streams = disc + "BDMV/STREAM/"
+	put(t, root, streams+"00000.m2ts", "menu")
+	put(t, root, streams+"00022.m2ts", "main feature")
+	put(t, root, streams+"00023.m2ts", "extra")
+	put(t, root, disc+"movie.nfo", "<movie><title>CONANBD01</title></movie>")
+	put(t, root, disc+"BDMV/index.nfo", "<movie><title>计时引爆摩天楼</title><year>1997</year><originaltitle>時計じかけの摩天楼</originaltitle></movie>")
+	put(t, root, disc+"poster.jpg", "poster")
+	put(t, root, disc+"fanart.jpg", "background")
+	put(t, root, "Other/00000.m2ts", "other")
+	put(t, root, "Other/00000.nfo", "<movie><title>Standalone</title></movie>")
+	marker, err := fs.BindBucketMarker(root, "")
+	require.NoError(t, err)
+	b := &db.Bucket{Location: root, Name: "MovieE", MarkerID: marker}
+	require.NoError(t, database.CreateBucket(b))
+	files := fs.NewFSWithHashPolicy(database, func() bool { return false })
+	require.NoError(t, files.IndexBucket(b.Name))
+	id, err := s.Add(Source{BucketID: b.ID, Kind: "movie"})
+	require.NoError(t, err)
+	src := waitScan(t, s, id, "", "ready")
+	require.Equal(t, 2, src.Count)
+	items, err := s.Catalog("movie", "時計じかけ", 0)
+	require.NoError(t, err)
+	require.Len(t, items, 1)
+	film := items[0]
+	require.Equal(t, "计时引爆摩天楼", film.Title)
+	require.Equal(t, "1997", film.Year)
+	require.Equal(t, disc+"BDMV/index.nfo", film.NFO)
+	require.Equal(t, streams+"00022.m2ts", film.Path)
+	require.Equal(t, disc+"poster.jpg", film.Poster)
+	require.Equal(t, disc+"fanart.jpg", film.Backdrop)
+	f, err := s.Open(film.ID, "file")
+	require.NoError(t, err)
+	require.Equal(t, "00022.m2ts", filepath.Base(f.Name()))
+	require.NoError(t, f.Close())
+	issues, err := s.Issues(id)
+	require.NoError(t, err)
+	require.Empty(t, issues)
+
+	// Publishing a new main stream must also retire the old index row.
+	put(t, root, streams+"00003.m2ts", "longer main feature")
+	changes := fs.PathChanges{streams + "00003.m2ts": false}
+	_, _, err = fs.IndexBucketPaths(database, b, changes, false)
+	require.NoError(t, err)
+	s.BucketChanged(b.ID, changes)
+	src = waitScan(t, s, id, src.LastScan, "ready")
+	require.Equal(t, 2, src.Count)
+	items, err = s.Catalog("movie", "计时", 0)
+	require.NoError(t, err)
+	require.Len(t, items, 1)
+	require.Equal(t, streams+"00003.m2ts", items[0].Path)
+	_, err = s.item(film.ID)
+	require.ErrorIs(t, err, sql.ErrNoRows)
+}
+
+func TestBluRayDirectoryFallbacks(t *testing.T) {
+	s, _ := testService(t)
+	root := t.TempDir()
+	put(t, root, "Disc/bdmv/stream/00008.M2TS", "same")
+	put(t, root, "Disc/bdmv/stream/00003.m2ts", "size")
+	put(t, root, "Disc/bdmv/INDEX.NFO", "<invalid/>")
+	put(t, root, "Disc/movie.nfo", "<movie><title>Fallback</title><thumb>art/local.jpg</thumb></movie>")
+	put(t, root, "Disc/art/local.jpg", "art")
+	put(t, root, "Film (2001)/BDMV/STREAM/00001.m2ts", "no nfo")
+	id := legacySource(t, s, Source{Name: "电影", Kind: "movie", Path: root})
+	require.Equal(t, 2, waitScan(t, s, id, "", "ready").Count)
+	items, err := s.Catalog("movie", "", 0)
+	require.NoError(t, err)
+	require.Len(t, items, 2)
+	require.Equal(t, "Fallback", items[0].Title)
+	require.Equal(t, "Disc/bdmv/stream/00003.m2ts", items[0].Path)
+	require.Equal(t, "Disc/art/local.jpg", items[0].Poster)
+	require.Equal(t, "Film (2001)", items[1].Title)
+	require.Equal(t, "2001", items[1].Year)
+	issues, err := s.Issues(id)
+	require.NoError(t, err)
+	require.Len(t, issues, 2)
+}
+
 func TestBucketSubdirectoryIncrementalRefresh(t *testing.T) {
 	s, database := testService(t)
 	root := t.TempDir()
@@ -155,8 +253,9 @@ func TestBucketSubdirectoryIncrementalRefresh(t *testing.T) {
 	require.NoError(t, database.CreateBucket(b))
 	files := fs.NewFSWithHashPolicy(database, func() bool { return false })
 	require.NoError(t, files.IndexBucket(b.Name))
-	id, err := s.Add(Source{BucketID: b.ID, Path: "Movies", Kind: "movie", Name: "电影"})
-	require.NoError(t, err)
+	id := legacySource(t, s, Source{BucketID: b.ID, Path: "Movies", Kind: "movie", Name: "电影"})
+	_, err = s.Add(Source{BucketID: b.ID, Kind: "movie"})
+	require.ErrorIs(t, err, ErrOverlap)
 	src := waitScan(t, s, id, "", "ready")
 	require.Equal(t, 2, src.Count)
 	put(t, root, "Movies/A/A.nfo", "<movie><title>版本二</title></movie>")
@@ -176,4 +275,96 @@ func TestBucketSubdirectoryIncrementalRefresh(t *testing.T) {
 	s.BucketChanged(b.ID, changes)
 	src = waitScan(t, s, id, src.LastScan, "ready")
 	require.Equal(t, 1, src.Count)
+}
+
+type blockedIndex struct {
+	db.Database
+	started chan struct{}
+	resume  chan struct{}
+}
+
+func (b *blockedIndex) IndexedFiles(id int) ([]*db.File, error) {
+	select {
+	case b.started <- struct{}{}:
+	default:
+	}
+	<-b.resume
+	return b.Database.IndexedFiles(id)
+}
+
+func TestBucketSelectionAndBackgroundScan(t *testing.T) {
+	root := t.TempDir()
+	database, err := db.Initialize(root)
+	require.NoError(t, err)
+	defer database.Close()
+	bucket := &db.Bucket{Location: t.TempDir(), Name: "剧集"}
+	put(t, bucket.Location, "Show/S01E01.mp4", "video")
+	put(t, bucket.Location, "Show/tvshow.nfo", "<tvshow><title>山海</title></tvshow>")
+	require.NoError(t, database.RegisterBucket(bucket, func(marker string) error {
+		_, err := fs.BindBucketMarker(bucket.Location, marker)
+		return err
+	}))
+	files := fs.NewFSWithHashPolicy(database, func() bool { return false })
+	require.NoError(t, files.IndexBucket(bucket.Name))
+	blocked := &blockedIndex{Database: database, started: make(chan struct{}, 1), resume: make(chan struct{})}
+	s, err := New(root, blocked, nil)
+	require.NoError(t, err)
+	defer s.Close()
+	defer func() {
+		select {
+		case <-blocked.resume:
+		default:
+			close(blocked.resume)
+		}
+	}()
+	src := Source{BucketID: bucket.ID, Kind: "show"}
+	id, err := s.Add(src)
+	require.NoError(t, err)
+	select {
+	case <-blocked.started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("media scan was not queued")
+	}
+	running, _ := s.ScanActivity()
+	require.Equal(t, 1, running)
+	again, err := s.Add(src)
+	require.NoError(t, err)
+	require.Equal(t, id, again)
+	rows, err := s.Sources()
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	require.Equal(t, bucket.Name, rows[0].Name)
+	require.Equal(t, ".", rows[0].Path)
+	require.Equal(t, "scanning", rows[0].State)
+	require.NoError(t, s.Remove(id))
+	close(blocked.resume)
+	id, err = s.Add(src)
+	require.NoError(t, err)
+	ready := waitScan(t, s, id, "", "ready")
+	require.Equal(t, 1, ready.Count)
+	shows, err := s.Catalog("show", "山海", 0)
+	require.NoError(t, err)
+	require.Len(t, shows, 1)
+	bucket.Name = "电视"
+	require.NoError(t, database.UpdateBucket(bucket))
+	require.NoError(t, s.SyncBuckets())
+	renamed, err := s.source(id)
+	require.NoError(t, err)
+	require.Equal(t, bucket.Name, renamed.Name)
+	require.NoError(t, database.DeleteBucket(bucket.ID))
+	require.NoError(t, s.SyncBuckets())
+	shows, err = s.Catalog("show", "", 0)
+	require.NoError(t, err)
+	require.Empty(t, shows)
+	require.FileExists(t, filepath.Join(bucket.Location, "Show/S01E01.mp4"))
+}
+
+func TestOfflineBucketCanBeSelected(t *testing.T) {
+	s, database := testService(t)
+	b := &db.Bucket{Name: "电影", Location: filepath.Join(t.TempDir(), "offline")}
+	require.NoError(t, database.CreateBucket(b))
+	id, err := s.Add(Source{BucketID: b.ID, Kind: "movie"})
+	require.NoError(t, err)
+	waitScan(t, s, id, "", "offline")
+	require.NoDirExists(t, b.Location)
 }

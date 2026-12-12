@@ -40,9 +40,15 @@ export type Detail = {
   children?: MediaItem[];
 };
 export const base = "/api/media";
+export function isScanning(source: Source) {
+  return ["pending", "indexing", "scanning"].includes(source.state);
+}
+
 export const sourcesQuery = queryOptions({
   queryKey: ["media", "sources"],
   queryFn: ({ signal }) => request<Source[]>(base + "/sources", { signal }),
+  staleTime: 0,
+  refetchInterval: (query) => query.state.data?.some(isScanning) ? 2000 : 15000,
 });
 export function asset(id: string, role: string) {
   return base + "/items/" + encodeURIComponent(id) + "/" + role;

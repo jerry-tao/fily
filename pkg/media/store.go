@@ -116,7 +116,20 @@ func (s *Service) Sources() (sources []Source, err error) {
 		}
 		sources = append(sources, v)
 	}
-	return sources, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range sources {
+		src := &sources[i]
+		if src.ID == s.activeID {
+			src.State, src.Message = "scanning", ""
+		} else if _, queued := s.pending[src.ID]; queued {
+			src.State, src.Message = "pending", ""
+		}
+	}
+	return sources, nil
 }
 func (s *Service) Issues(id int) ([]Issue, error) {
 	rows, err := s.db.Query("SELECT path,reason FROM issues WHERE source=? ORDER BY path,reason", id)

@@ -1,6 +1,7 @@
 package media
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -21,12 +22,17 @@ import (
 	filfs "github.com/jerry-tao/fily/pkg/fs"
 )
 
+type videoCandidate struct {
+	rel  string
+	size int64
+}
+
 type collection struct {
 	readErr error
 	root    string
 	source  Source
 	dirs    map[string]map[string]string
-	videos  map[string][]string
+	videos  map[string][]videoCandidate
 	items   map[string]*Item
 	issues  map[Issue]bool
 }
@@ -52,7 +58,7 @@ func videoFile(name string) bool {
 	}
 	return true
 }
-func (c *collection) record(rel string) {
+func (c *collection) record(rel string, size int64) {
 	dir, name := path.Split(rel)
 	dir = path.Clean(dir)
 	for _, d := range strings.Split(dir, "/") {
@@ -65,7 +71,7 @@ func (c *collection) record(rel string) {
 	}
 	ext := strings.ToLower(path.Ext(name))
 	if videoFile(name) {
-		c.videos[dir] = append(c.videos[dir], rel)
+		c.videos[dir] = append(c.videos[dir], videoCandidate{rel, size})
 	} else if ext != ".nfo" && !imageExt(ext) {
 		return
 	}
@@ -85,8 +91,73 @@ func (c *collection) node(kind, key, rel string) *Item {
 	c.items[id] = v
 	return v
 }
+func movieMetadata(n nfo, stem string) Metadata {
+	m := n.metadata(stem)
+	if m.Year == "" {
+		if year := yearPattern.FindStringSubmatch(stem); year != nil {
+			m.Year = year[1]
+		}
+	}
+	return m
+}
+
+// Menus and extras are also M2TS clips. Use the largest clip as a single-file
+// approximation of the feature, with a stable tie-break across index orders.
+func (c *collection) collectBluRay(dir string, videos []videoCandidate) []videoCandidate {
+	bdmv := path.Dir(dir)
+	if !strings.EqualFold(path.Base(dir), "STREAM") || !strings.EqualFold(path.Base(bdmv), "BDMV") {
+		return videos
+	}
+	var main videoCandidate
+	var other []videoCandidate
+	for _, clip := range videos {
+		if !strings.EqualFold(path.Ext(clip.rel), ".m2ts") {
+			other = append(other, clip)
+			continue
+		}
+		if main.rel == "" || clip.size > main.size || (clip.size == main.size && clip.rel < main.rel) {
+			main = clip
+		}
+	}
+	if main.rel != "" {
+		c.bluRayMovie(bdmv, main.rel)
+	}
+	return other
+}
+
+func (c *collection) bluRayMovie(bdmv, rel string) {
+	disc := path.Dir(bdmv)
+	stem := path.Base(disc)
+	if disc == "." {
+		stem = filepath.Base(c.root)
+	}
+	v := c.node("movie", rel, rel)
+	// A generic movie.nfo or poster can belong to a loose film beside the disc.
+	unique := len(c.videos[disc]) == 0
+	fallback := c.named(disc, stem+".nfo")
+	if fallback == "" && unique {
+		fallback = c.named(disc, "movie.nfo")
+	}
+	index := c.named(bdmv, "index.nfo")
+	v.NFO = cmp.Or(index, fallback)
+	n := c.readNFO(v.NFO, "movie", rel)
+	if index != "" && fallback != "" && n.XMLName.Local == "" {
+		v.NFO = fallback
+		n = c.readNFO(fallback, "movie", rel)
+	}
+	v.Metadata = movieMetadata(n, stem)
+	if index != "" && v.NFO == index {
+		c.artwork(v, n, bdmv, "index", true)
+		n = nfo{}
+	}
+	c.artwork(v, n, disc, stem, unique)
+}
+
 func (c *collection) movies(dir string) {
-	videos := c.videos[dir]
+	videos := c.collectBluRay(dir, c.videos[dir])
+	if len(videos) == 0 {
+		return
+	}
 	single := len(videos) == 1
 	generic := c.named(dir, "movie.nfo")
 	if !single {
@@ -99,7 +170,8 @@ func (c *collection) movies(dir string) {
 			}
 		}
 	}
-	for _, rel := range videos {
+	for _, video := range videos {
+		rel := video.rel
 		stem := strings.TrimSuffix(path.Base(rel), path.Ext(rel))
 		v := c.node("movie", rel, rel)
 		v.NFO = c.named(dir, stem+".nfo")
@@ -110,12 +182,7 @@ func (c *collection) movies(dir string) {
 			v.NFO = generic
 		}
 		n := c.readNFO(v.NFO, "movie", rel)
-		v.Metadata = n.metadata(stem)
-		if v.Year == "" {
-			if m := yearPattern.FindStringSubmatch(stem); m != nil {
-				v.Year = m[1]
-			}
-		}
+		v.Metadata = movieMetadata(n, stem)
 		c.artwork(v, n, dir, stem, single)
 	}
 }
@@ -151,7 +218,8 @@ func (c *collection) episodes(dir string) {
 	if seasonFile != "" {
 		seasonNFO = c.readNFO(seasonFile, "season", dir)
 	}
-	for _, rel := range c.videos[dir] {
+	for _, video := range c.videos[dir] {
+		rel := video.rel
 		stem := strings.TrimSuffix(path.Base(rel), path.Ext(rel))
 		v := c.node("episode", rel, rel)
 		v.ShowID = show.ID
@@ -222,7 +290,16 @@ func (s *Service) scan(ctx context.Context, src Source, scopes map[string]bool) 
 		return err
 	}
 	committed := false
-	c := collection{root: root, source: src, dirs: map[string]map[string]string{}, videos: map[string][]string{}, items: map[string]*Item{}, issues: map[Issue]bool{}}
+	c := collection{root: root, source: src, dirs: map[string]map[string]string{}, videos: map[string][]videoCandidate{}, items: map[string]*Item{}, issues: map[Issue]bool{}}
+	// A disc at the source root may have artwork and movie.nfo outside BDMV.
+	if src.Kind == "movie" {
+		for scope := range scopes {
+			if strings.EqualFold(scope, "BDMV") {
+				scopes = nil
+				break
+			}
+		}
+	}
 	// A source can itself be one series, in which case its seasons share a parent.
 	if src.Kind == "show" && scopes != nil {
 		var rootShow bool
@@ -364,7 +441,7 @@ func (s *Service) collectIndex(ctx context.Context, c *collection, scopes map[st
 				continue
 			}
 			rel := strings.TrimPrefix(row.Path, strings.TrimRight(prefix, "/")+"/")
-			c.record(rel)
+			c.record(rel, row.Size)
 		}
 	}
 	return nil
@@ -429,17 +506,17 @@ func (c *collection) walk(ctx context.Context, previous directorySnapshot) (dire
 			return err
 		}
 		rel := filepath.ToSlash(local)
-		c.record(rel)
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		c.record(rel, info.Size())
 		group, _, nested := strings.Cut(rel, "/")
 		if !nested {
 			group = "."
 		}
 		if digests[group] == nil {
 			digests[group] = sha256.New()
-		}
-		info, err := d.Info()
-		if err != nil {
-			return err
 		}
 		fmt.Fprintf(digests[group], "%q/%d/%d/%d;", rel, info.Size(), info.ModTime().UnixNano(), info.Mode())
 		if imageExt(ext) {

@@ -105,6 +105,7 @@ function DeleteBucket({ bucket, close }: { bucket: Bucket; close: () => void }) 
         client.invalidateQueries({ queryKey: bucketsQuery.queryKey }),
         client.invalidateQueries({ queryKey: ["photo-sources"] }),
         client.invalidateQueries({ queryKey: ["photo-library"] }),
+        client.invalidateQueries({ queryKey: ["media"] }),
         client.invalidateQueries({ queryKey: ["music-sources"] }),
         client.invalidateQueries({ queryKey: ["music-library"] }),
       ]);

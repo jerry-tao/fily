@@ -7,7 +7,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { Loading, PageHeading, QueryError } from "@/components/workspace";
 import { request } from "@/lib/api-client";
-import { asset, base, detailUrl, sourcesQuery, type MediaItem } from "./api";
+import { asset, base, detailUrl, isScanning, sourcesQuery, type MediaItem } from "./api";
 
 export function Poster({ item }: { item: MediaItem }) {
   const [failed, setFailed] = useState(false);
@@ -37,8 +37,12 @@ export function MediaLibrary() {
   const [search, setSearch] = useState("");
   const [offset, setOffset] = useState(0);
   const sources = useQuery(sourcesQuery);
+  const selected = sources.data?.filter((source) => source.kind === kind);
+  const scanning = selected?.some(isScanning);
+  const revision = selected?.map(({ id, lastScan }) => [id, lastScan]);
   const catalog = useQuery({
-    queryKey: ["media", "catalog", kind, search, offset],
+    queryKey: ["media", "catalog", kind, search, offset, revision],
+    enabled: !sources.isPending,
     queryFn: ({ signal }) =>
       request<{ items: MediaItem[]; more: boolean }>(
         base +
@@ -89,6 +93,9 @@ export function MediaLibrary() {
           }}
         />
       </div>
+      {scanning && (
+        <p role="status" className="media-scan-status">正在后台扫描，完成后会自动更新。</p>
+      )}
       {catalog.isPending ? (
         <Loading />
       ) : catalog.isError ? (
@@ -114,7 +121,7 @@ export function MediaLibrary() {
             </Link>
           ))}
         </div>
-      ) : (
+      ) : scanning ? null : (
         <div className="empty">
           <Film />
           <h3>{search ? "没有匹配的影片" : "片库中暂无条目"}</h3>

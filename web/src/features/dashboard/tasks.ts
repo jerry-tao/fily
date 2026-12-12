@@ -2,7 +2,7 @@ import { queryOptions } from "@tanstack/react-query";
 import { request } from "@/lib/api-client";
 
 export type BackgroundTask = {
-  name: "indexBucket" | "syncBucket" | "indexPhoto" | "indexMusic" | "detectDuplicates";
+  name: "indexBucket" | "syncBucket" | "indexPhoto" | "indexMedia" | "indexMusic" | "detectDuplicates";
   running: number;
   pending: number;
   nextRun: string | null;

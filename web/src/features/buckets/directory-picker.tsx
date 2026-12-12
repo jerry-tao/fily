@@ -57,14 +57,12 @@ export function DirectoryPicker({
   label,
   initialPath,
   allowNewPath,
-  allowCreate = true,
   select,
   close,
 }: {
   label: string;
   initialPath: string;
   allowNewPath: boolean;
-  allowCreate?: boolean;
   select: (path: string) => void;
   close: () => void;
 }) {
@@ -199,7 +197,7 @@ export function DirectoryPicker({
             <span aria-live="polite" className="directory-current">
               {driveList && listing.isSuccess ? "服务器磁盘" : path}
             </span>
-            {allowCreate && <button
+            <button
               type="button"
               className="btn directory-create"
               disabled={!ready}
@@ -211,7 +209,7 @@ export function DirectoryPicker({
             >
               <FolderPlus size={15} />
               新建文件夹
-            </button>}
+            </button>
           </div>
           <div key={path} className="directory-list">
             {listing.isPending ? (

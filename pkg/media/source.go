@@ -5,8 +5,10 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -29,6 +31,8 @@ type Service struct {
 	// A nil set requests the whole source. Otherwise rescan these top-level folders.
 	snapshots map[int]directorySnapshot
 	pending   map[int]map[string]bool
+	activeID  int
+	stopScan  context.CancelFunc
 	wake      chan struct{}
 	cancel    context.CancelFunc
 	done      chan struct{}
@@ -45,6 +49,11 @@ func New(root string, buckets db.Database, requestBucketIndex func(int) error) (
 		snapshots: make(map[int]directorySnapshot), pending: make(map[int]map[string]bool),
 		posterSlots: make(chan struct{}, 2), wake: make(chan struct{}, 1), cancel: cancel, done: make(chan struct{}),
 	}
+	if err := s.SyncBuckets(); err != nil {
+		cancel()
+		catalog.Close()
+		return nil, err
+	}
 	go s.work(ctx)
 	return s, nil
 }
@@ -58,9 +67,12 @@ func (s *Service) location(src Source) (string, error) {
 	if src.BucketID == 0 {
 		return filepath.Clean(src.Path), nil
 	}
-	bucket, err := s.buckets.GetBucket(src.BucketID)
+	bucket, err := s.buckets.GetBucketConfig(src.BucketID)
 	if err != nil {
 		return "", err
+	}
+	if strings.HasPrefix(src.identity, "bucket:") && src.identity != "bucket:"+bucket.MarkerID {
+		return "", ErrOffline
 	}
 	if err = fs.CheckBucketMarker(bucket.Location, bucket.MarkerID); err != nil {
 		return "", err
@@ -100,6 +112,10 @@ func (s *Service) root(src Source) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("%w：%v", ErrOffline, err)
 	}
+	// Whole buckets follow the verified marker even when the directory moves.
+	if src.BucketID > 0 && strings.HasPrefix(src.identity, "bucket:") {
+		return loc, nil
+	}
 	root, id, err := inspectRoot(loc)
 	if err != nil {
 		return "", fmt.Errorf("%w：%v", ErrOffline, err)
@@ -109,45 +125,81 @@ func (s *Service) root(src Source) (string, error) {
 	}
 	return root, nil
 }
-func (s *Service) Add(src Source) (int, error) {
+
+// SyncBuckets also reconciles changes made while the media service was stopped.
+func (s *Service) SyncBuckets() error {
 	s.configMu.Lock()
 	defer s.configMu.Unlock()
-	src.Name = strings.TrimSpace(src.Name)
-	if src.Name == "" || (src.Kind != "movie" && src.Kind != "show") {
-		return 0, errors.New("需要来源名称和有效的内容类型")
+	sources, err := s.Sources()
+	if err != nil {
+		return err
 	}
-	if src.BucketID == 0 {
-		if !filepath.IsAbs(src.Path) {
-			return 0, errors.New("请选择已挂载的绝对路径")
+	for _, src := range sources {
+		if src.BucketID == 0 {
+			continue
 		}
-	} else {
-		src.Path = filepath.ToSlash(filepath.Clean(filepath.FromSlash(src.Path)))
-		if !filepath.IsLocal(filepath.FromSlash(src.Path)) {
-			return 0, errors.New("需要桶内的相对路径")
+		bucket, err := s.buckets.GetBucketConfig(src.BucketID)
+		if errors.Is(err, sql.ErrNoRows) {
+			if err := s.Remove(src.ID); err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if src.Path == "." && src.Name != bucket.Name {
+			if _, err := s.db.Exec("UPDATE sources SET name=? WHERE id=?", bucket.Name, src.ID); err != nil {
+				return err
+			}
 		}
 	}
-	loc, err := s.location(src)
+	return nil
+}
+
+// Add records the selection without opening the bucket or reading its files.
+// The worker validates the marker before consuming the published file index.
+func (s *Service) Add(src Source) (int, error) {
+	if src.BucketID <= 0 || (src.Path != "" && src.Path != ".") {
+		return 0, errors.New("请选择已有存储桶作为媒体来源")
+	}
+	if src.Kind != "movie" && src.Kind != "show" {
+		return 0, errors.New("请选择电影或剧集")
+	}
+	s.configMu.Lock()
+	defer s.configMu.Unlock()
+	bucket, err := s.buckets.GetBucketConfig(src.BucketID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, errors.New("存储桶已不存在，请刷新后重试")
+	}
 	if err != nil {
 		return 0, err
-	}
-	root, identity, err := inspectRoot(loc)
-	if err != nil {
-		return 0, err
-	}
-	if src.BucketID == 0 {
-		src.Path = root
 	}
 	existing, err := s.Sources()
 	if err != nil {
 		return 0, err
 	}
 	for _, other := range existing {
-		old, err := s.location(other)
-		if identity == other.identity || (err == nil && (within(old, root) || within(root, old))) {
+		if other.BucketID == bucket.ID {
+			if other.Path == "." && src.Kind == other.Kind {
+				return other.ID, nil
+			}
+			return 0, fmt.Errorf("%w：%s", ErrOverlap, other.Name)
+		}
+		root := other.Path
+		if other.BucketID > 0 {
+			b, err := s.buckets.GetBucketConfig(other.BucketID)
+			if err != nil {
+				return 0, err
+			}
+			root = filepath.Join(b.Location, filepath.FromSlash(other.Path))
+		}
+		if within(root, bucket.Location) || within(bucket.Location, root) {
 			return 0, fmt.Errorf("%w：%s", ErrOverlap, other.Name)
 		}
 	}
-	result, err := s.db.Exec("INSERT INTO sources(name,kind,bucket,path,identity) VALUES(?,?,?,?,?)", src.Name, src.Kind, src.BucketID, src.Path, identity)
+	result, err := s.db.Exec("INSERT INTO sources(name,kind,bucket,path,identity) VALUES(?,?,?,'.',?)",
+		bucket.Name, src.Kind, bucket.ID, "bucket:"+bucket.MarkerID)
 	if err != nil {
 		return 0, err
 	}
@@ -157,8 +209,12 @@ func (s *Service) Add(src Source) (int, error) {
 	}
 	return int(id), err
 }
+
 func (s *Service) Remove(id int) error {
 	s.mu.Lock()
+	if s.activeID == id && s.stopScan != nil {
+		s.stopScan()
+	}
 	delete(s.snapshots, id)
 	delete(s.pending, id)
 	s.mu.Unlock()
@@ -281,6 +337,15 @@ func (s *Service) enqueueAll() {
 		s.queue(src.ID, nil)
 	}
 }
+func (s *Service) ScanActivity() (running, pending int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.activeID != 0 {
+		running = 1
+	}
+	return running, len(s.pending)
+}
+
 func (s *Service) work(ctx context.Context) {
 	defer close(s.done)
 	retries := map[int]bool{}
@@ -302,38 +367,60 @@ func (s *Service) work(ctx context.Context) {
 			s.enqueueAll()
 		case <-s.wake:
 			s.mu.Lock()
-			jobs := s.pending
-			s.pending = map[int]map[string]bool{}
+			ids := slices.Collect(maps.Keys(s.pending))
 			s.mu.Unlock()
-			for id, scopes := range jobs {
+			for _, id := range ids {
 				if ctx.Err() != nil {
 					return
 				}
-				src, err := s.source(id)
-				if errors.Is(err, sql.ErrNoRows) {
-					continue
-				}
-				if err == nil {
-					_, err = s.db.Exec("UPDATE sources SET state='scanning',message='' WHERE id=?", id)
-				}
-				if err == nil {
-					err = s.scan(ctx, src, scopes)
-				}
-				if err != nil && ctx.Err() == nil {
-					state := "error"
-					if errors.Is(err, ErrOffline) {
-						state = "offline"
-					}
-					if _, saveErr := s.db.Exec("UPDATE sources SET state=?,message=? WHERE id=?", state, err.Error(), id); saveErr != nil {
-						log.Error(saveErr)
-					}
-					if errors.Is(err, fs.ErrFileChanging) {
-						retries[id] = true
-					}
+				if errors.Is(s.scanPending(ctx, id), fs.ErrFileChanging) {
+					retries[id] = true
+				} else {
+					delete(retries, id)
 				}
 			}
 		}
 	}
+}
+
+func (s *Service) scanPending(parent context.Context, id int) error {
+	s.mu.Lock()
+	scopes, ok := s.pending[id]
+	if !ok {
+		s.mu.Unlock()
+		return nil
+	}
+	delete(s.pending, id)
+	ctx, cancel := context.WithCancel(parent)
+	s.activeID, s.stopScan = id, cancel
+	s.mu.Unlock()
+	defer func() {
+		cancel()
+		s.mu.Lock()
+		s.activeID, s.stopScan = 0, nil
+		s.mu.Unlock()
+	}()
+
+	src, err := s.source(id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err == nil {
+		_, err = s.db.ExecContext(ctx, "UPDATE sources SET state='scanning',message='' WHERE id=?", id)
+	}
+	if err == nil {
+		err = s.scan(ctx, src, scopes)
+	}
+	if err != nil && ctx.Err() == nil {
+		state := "error"
+		if errors.Is(err, ErrOffline) {
+			state = "offline"
+		}
+		if _, saveErr := s.db.Exec("UPDATE sources SET state=?,message=? WHERE id=?", state, err.Error(), id); saveErr != nil {
+			log.Error(saveErr)
+		}
+	}
+	return err
 }
 
 // Only expose stored, regular files inside the registered root. Recheck the path

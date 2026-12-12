@@ -48,6 +48,13 @@ func (s *sqliteDB) RegisterBucket(bucket *Bucket, bind func(string) error) error
 	return nil
 }
 
+// GetBucketConfig avoids summing file sizes when only the bucket itself is needed.
+func (s *sqliteDB) GetBucketConfig(id int) (*Bucket, error) {
+	bucket := new(Bucket)
+	err := s.db.Get(bucket, "SELECT * FROM buckets WHERE id=?", id)
+	return bucket, err
+}
+
 func (s *sqliteDB) GetBucket(id int) (*Bucket, error) {
 	sql, args, err := sq.Select("buckets.*,COALESCE(SUM(files.size), 0) AS size").
 		From("buckets").
