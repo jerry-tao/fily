@@ -19,6 +19,7 @@ type ScanJob struct {
 	ID              int
 	BucketID        int
 	BucketName      string
+	MarkerID        string
 	Checksum        []byte
 	Directory, Path string
 	ContentHash     []byte
@@ -70,7 +71,7 @@ const scanFrom = ` FROM photos p JOIN files f ON f.id=p.file_id JOIN buckets b O
 
 func (s *PeopleStore) Next(ids []int) (ScanJob, error) {
 	var job ScanJob
-	err := s.db.QueryRow(`SELECT p.id,p.checksum,b.id,b.name,b.location,f.path,p.source_size,p.source_mod_time`+scanFrom+` AND (s.photo_id IS NULL OR (s.error<>'' AND s.attempts<3 AND s.updated+30*s.attempts<=unixepoch())) ORDER BY p.id LIMIT 1`, face.Version, sourceIDs(ids)).Scan(&job.ID, &job.Checksum, &job.BucketID, &job.BucketName, &job.Directory, &job.Path, &job.SourceSize, &job.SourceModTime)
+	err := s.db.QueryRow(`SELECT p.id,p.checksum,b.id,b.name,b.marker_id,b.location,f.path,p.source_size,p.source_mod_time`+scanFrom+` AND (s.photo_id IS NULL OR (s.error<>'' AND s.attempts<3 AND s.updated+30*s.attempts<=unixepoch())) ORDER BY p.id LIMIT 1`, face.Version, sourceIDs(ids)).Scan(&job.ID, &job.Checksum, &job.BucketID, &job.BucketName, &job.MarkerID, &job.Directory, &job.Path, &job.SourceSize, &job.SourceModTime)
 	return job, err
 }
 func (s *PeopleStore) Stats(ids []int) (ScanStats, error) {

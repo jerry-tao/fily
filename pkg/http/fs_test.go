@@ -34,8 +34,10 @@ func (m *mockFileSystem) Rename(src, dst string) error {
 }
 
 func (m *mockFileSystem) OpenFile(name string, flag int, perm os.FileMode) (fs.File, error) {
-	// TODO implement me
-	panic("implement me")
+	if flag&os.O_EXCL != 0 && m.files[name] != nil {
+		return nil, os.ErrExist
+	}
+	return m.Create(name)
 }
 
 func (m *mockFileSystem) Mkdir(name string, perm os.FileMode) error {
@@ -421,7 +423,7 @@ func TestBucketFileLifecycle(t *testing.T) {
 		return root.Files
 	}
 	require.Empty(t, browse())
-	upload := func(name string, data []byte) *httptest.ResponseRecorder {
+	upload := func(name string, data []byte, overwrite bool) *httptest.ResponseRecorder {
 		t.Helper()
 		var form bytes.Buffer
 		multi := multipart.NewWriter(&form)
@@ -430,11 +432,18 @@ func TestBucketFileLifecycle(t *testing.T) {
 		_, err = part.Write(data)
 		require.NoError(t, err)
 		require.NoError(t, multi.Close())
-		return request(http.MethodPost, "/file/?file=/docs/"+name, multi.FormDataContentType(), &form)
+		url := "/file/?file=/docs/" + name
+		if overwrite {
+			url += "&overwrite=1"
+		}
+		return request(http.MethodPost, url, multi.FormDataContentType(), &form)
 	}
 	var id int
 	for _, content := range [][]byte{[]byte("original content"), []byte("short"), {}} {
-		response := upload("notes.txt", content)
+		if id != 0 {
+			require.Equal(t, http.StatusConflict, upload("notes.txt", content, false).Code)
+		}
+		response := upload("notes.txt", content, id != 0)
 		require.Equal(t, http.StatusOK, response.Code, response.Body.String())
 		files := browse()
 		require.Len(t, files, 1)
@@ -452,7 +461,7 @@ func TestBucketFileLifecycle(t *testing.T) {
 
 	// A directory cannot be replaced by the staged upload.
 	require.NoError(t, filesystem.MkdirAll("/docs/folder", 0o755))
-	require.Equal(t, http.StatusInternalServerError, upload("folder", []byte("data")).Code)
+	require.Equal(t, http.StatusConflict, upload("folder", []byte("data"), false).Code)
 	dir, err := database.GetFile(bucket.ID, "/folder")
 	require.NoError(t, err)
 	require.True(t, dir.IsDir)
@@ -460,7 +469,7 @@ func TestBucketFileLifecycle(t *testing.T) {
 	t.Run("advertised preview and original download", func(t *testing.T) {
 		data, err := os.ReadFile(filepath.Join(testmedia.Photos(t), "test.heic"))
 		require.NoError(t, err)
-		require.Equal(t, http.StatusOK, upload("photo.HEIC", data).Code)
+		require.Equal(t, http.StatusOK, upload("photo.HEIC", data, false).Code)
 
 		files := browse()
 		require.Len(t, files, 3)

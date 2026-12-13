@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -260,8 +261,16 @@ func (s *Service) runBucket(id int, w *bucketWorker) {
 			if s.music != nil && (err == nil || len(indexed) > 0) {
 				s.music.BucketChanged(id, indexed, changes)
 			}
-			if s.photos != nil && len(indexed) > 0 {
-				s.photos.ScanPaths(&source, indexed)
+			if s.photos != nil {
+				// A removed companion has no file row in indexed.
+				for rel, removed := range changes {
+					if removed {
+						indexed = append(indexed, "/"+strings.TrimPrefix(filepath.ToSlash(rel), "/"))
+					}
+				}
+				if len(indexed) > 0 {
+					s.photos.ScanPaths(&source, indexed)
+				}
 			}
 			if err != nil {
 				log.Warnf("index changed paths in %s: %v", name, err)

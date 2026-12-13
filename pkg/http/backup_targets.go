@@ -3,67 +3,21 @@ package http
 import (
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 
 	"github.com/jerry-tao/fily/pkg/db"
 	"github.com/jerry-tao/fily/pkg/synced"
 )
 
-// Resolve the existing prefix as a backup can point to a directory that the
-// first sync will create. This also handles paths below a symlinked mount.
 func backupDirectory(path string) (string, error) {
 	if !filepath.IsAbs(path) {
 		return "", NewHTTPError(400, 400, "备份地址和存储桶目录须使用服务器上的绝对路径。")
 	}
-	path = filepath.Clean(path)
-	for dir := path; ; dir = filepath.Dir(dir) {
-		_, err := os.Lstat(dir)
-		if err == nil {
-			root, err := filepath.EvalSymlinks(dir)
-			if err != nil {
-				return "", err
-			}
-			info, err := os.Stat(root)
-			if err != nil {
-				return "", err
-			}
-			if !info.IsDir() {
-				return "", NewHTTPError(400, 400, fmt.Sprintf("请选择目录：%s", dir))
-			}
-			tail, err := filepath.Rel(dir, path)
-			if err != nil {
-				return "", err
-			}
-			return filepath.Join(root, tail), nil
-		}
-		if !errors.Is(err, os.ErrNotExist) || filepath.Dir(dir) == dir {
-			return "", err
-		}
-	}
-}
-
-func containsDirectory(parent, child string) bool {
-	if rel, err := filepath.Rel(parent, child); err == nil && filepath.IsLocal(rel) {
-		return true
-	}
-	// Some volumes accept more than one spelling of an existing directory.
-	info, err := os.Stat(parent)
+	dir, err := synced.ResolveDirectory(path)
 	if err != nil {
-		return false
+		return "", NewHTTPError(400, 400, err.Error())
 	}
-	for dir := child; ; dir = filepath.Dir(dir) {
-		if other, err := os.Stat(dir); err == nil && os.SameFile(info, other) {
-			return true
-		}
-		if filepath.Dir(dir) == dir {
-			return false
-		}
-	}
-}
-
-func overlappingDirectories(a, b string) bool {
-	return containsDirectory(a, b) || containsDirectory(b, a)
+	return dir, nil
 }
 
 // Keep old bindings removable even if their drive has been disconnected.
@@ -110,14 +64,14 @@ func validateBackupTargets(bucket *db.Bucket, buckets []*db.Bucket) error {
 			return err
 		}
 		for _, target := range reserved {
-			if overlappingDirectories(source, target) {
+			if synced.OverlappingDirectories(source, target) {
 				return NewHTTPError(400, 400, fmt.Sprintf("存储桶目录与其他存储桶的备份地址重叠：%s", target))
 			}
 		}
 	}
 	var changed db.Backups
 	for _, target := range bucket.Backups {
-		if target == nil || target.Location == "" {
+		if target == nil || target.Location == "" || target.Version < -1 {
 			return ErrInvalidParam
 		}
 		mode, known := previousModes[filepath.Clean(target.Location)]
@@ -148,11 +102,14 @@ func validateBackupTargets(bucket *db.Bucket, buckets []*db.Bucket) error {
 			return err
 		}
 		for _, used := range reserved {
-			if overlappingDirectories(dir, used) {
+			if synced.OverlappingDirectories(dir, used) {
 				return NewHTTPError(400, 400, fmt.Sprintf("备份地址须与存储桶目录及其他备份地址分开，目录不能相同或相互包含：%s", target.Location))
 			}
 		}
 		if err := synced.CheckTargetMode(dir, target.Encrypted); err != nil {
+			if errors.Is(err, synced.ErrNonEmptyMirror) {
+				return NewHTTPError(400, 400, fmt.Sprintf("首次明文备份请选择空目录：%s", target.Location))
+			}
 			if errors.Is(err, synced.ErrTargetModeMismatch) {
 				return NewHTTPError(400, 400, fmt.Sprintf("此地址已有另一种加密方式的备份，请为新方式选择独立目录：%s", target.Location))
 			}

@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "next start --hostname 127.0.0.1",
     "lint": "eslint .",
-    "test": "tsc tests/i18n.test.ts --outDir .next/tests --target es2022 --module commonjs --resolveJsonModule --esModuleInterop --skipLibCheck && node --test .next/tests/tests/i18n.test.js",
+    "test": "tsc tests/i18n.test.ts tests/upload.test.ts --outDir .next/tests --target es2022 --module commonjs --resolveJsonModule --esModuleInterop --skipLibCheck && node --test .next/tests/tests/i18n.test.js .next/tests/tests/upload.test.js",
     "typecheck": "next typegen && tsc --noEmit"
   },
   "dependencies": {

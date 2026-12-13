@@ -104,7 +104,7 @@ func safePath(root, rel string) (string, error) {
 	return actual, nil
 }
 func (s *Service) file(id int) (sourceFile, error) {
-	row, err := s.database.GetFileByID(id)
+	row, err := s.store.File(id)
 	if err != nil {
 		return sourceFile{}, err
 	}
@@ -115,9 +115,9 @@ func (s *Service) file(id int) (sourceFile, error) {
 	if err = fs.CheckBucketMarker(b.Location, b.MarkerID); err != nil {
 		return sourceFile{}, err
 	}
-	return resolveFile(b, row)
+	return resolveFile(b, &row.File, row.Generation)
 }
-func resolveFile(b *db.Bucket, row *db.File) (sourceFile, error) {
+func resolveFile(b *db.Bucket, row *db.File, generation string) (sourceFile, error) {
 	if row.IsDir || !IsAudio(row.Name) {
 		return sourceFile{}, errors.New("文件不是支持的音频")
 	}
@@ -132,7 +132,11 @@ func resolveFile(b *db.Bucket, row *db.File) (sourceFile, error) {
 	if !info.Mode().IsRegular() {
 		return sourceFile{}, errors.New("音频来源无效")
 	}
+	// Keep existing probes usable when only the derived track schema changed.
 	version := digest(fmt.Sprintf("%s/%d/%s/%d/%d", b.MarkerID, row.ID, row.Path, info.Size(), info.ModTime().UnixNano()))
+	if generation != "" {
+		version = digest(version + generation)
+	}
 	return sourceFile{row, b, p, version, info}, nil
 }
 func (s *Service) inspect(ctx context.Context, f sourceFile) (metadata, error) {
@@ -224,7 +228,7 @@ func makeRecord(f sourceFile, m metadata, cue cueSheet, cover, lyrics string) re
 		album = first(tags["album"], cue.Album)
 		artist = first(tagValue(m, "albumArtist"), cue.Artist)
 	}
-	group := first(tags["musicbrainz_albumid"], strings.Join([]string{f.bucket.Name, dir, artist, album, tags["edition"], tags["date"]}, " | "))
+	group := first(tags["musicbrainz_albumid"], strings.Join([]string{strconv.Itoa(f.bucket.ID), dir, artist, album, tags["edition"], tags["date"]}, " | "))
 	t := Track{
 		FileID: f.row.ID, Bucket: f.bucket.Name, Path: f.row.Path, ID: fmt.Sprint(f.row.ID),
 		Title:  first(tags["title"], strings.TrimSuffix(f.row.Name, path.Ext(f.row.Name))),
@@ -350,6 +354,11 @@ func (s *Service) Library(ctx context.Context) (Library, error) {
 	return out, nil
 }
 
+// Bump this when derived tracks change, including generated CUE titles.
+func indexStamp(version, cue, cover, lyrics string) string {
+	return digest(strings.Join([]string{"tracks-v2", version, cue, cover, lyrics}, "\x00"))
+}
+
 func (s *Service) scanBucket(ctx context.Context, id int, dirs []string, out *scanReport) error {
 	b, err := s.database.GetBucketConfig(id)
 	if err != nil {
@@ -417,7 +426,7 @@ func (s *Service) scanBucket(ctx context.Context, id int, dirs []string, out *sc
 		if err = ctx.Err(); err != nil {
 			return err
 		}
-		f, e := resolveFile(b, row)
+		f, e := resolveFile(b, row, candidate.Generation)
 		if e != nil {
 			warn(row.Path, "无法读取音频："+e.Error())
 			continue
@@ -433,7 +442,7 @@ func (s *Service) scanBucket(ctx context.Context, id int, dirs []string, out *sc
 		if l := byName[strings.TrimSuffix(row.Path, path.Ext(row.Path))+".lrc"]; l != nil {
 			side.lyrics = l.Path
 		}
-		stamp := digest(f.version + side.cueStamp + side.cover + side.lyrics)
+		stamp := indexStamp(f.version, side.cueStamp, side.cover, side.lyrics)
 		if candidate.Version == stamp {
 			continue
 		}
@@ -455,7 +464,7 @@ func (s *Service) scanBucket(ctx context.Context, id int, dirs []string, out *sc
 		}
 		s.indexMu.Lock()
 		current, e := s.store.Record(row.ID)
-		if e == nil && (current.Version == candidate.Version || current.Version == f.version) {
+		if e == nil && current.Generation == candidate.Generation && (current.Version == candidate.Version || current.Version == f.version) {
 			e = s.store.Index(row, stamp, data)
 		}
 		s.indexMu.Unlock()
@@ -506,7 +515,7 @@ func (s *Service) Playback(ctx context.Context, id int, trackID string) (Playbac
 		}
 		s.indexMu.Lock()
 		current, err := s.store.Record(f.row.ID)
-		if err == nil && current.Version == stored.Version {
+		if err == nil && current.Generation == stored.Generation && current.Version == stored.Version {
 			err = s.store.IndexProbe(f.row, f.version, data)
 		}
 		s.indexMu.Unlock()

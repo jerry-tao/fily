@@ -268,7 +268,7 @@ func (s *sqliteDB) OutdatedPhotos(offset, limit uint64) ([]ID, int64, error) {
 }
 
 func (s *sqliteDB) GetPhoto(id int) (*Photo, error) {
-	sql, args, err := s.photoRows(photoColumns, "buckets.location AS bucket_location").
+	sql, args, err := s.photoRows(photoColumns, "buckets.location AS bucket_location", "buckets.marker_id AS bucket_marker").
 		Where(sq.Eq{"photos.id": id}).
 		ToSql()
 	if err != nil {
@@ -371,15 +371,28 @@ func (s *sqliteDB) GetPhotoByFileID(id int) (*Photo, error) {
 }
 
 func (s *sqliteDB) ListPhotoFile(bucketID int, offset, limit uint64) ([]*File, int64, error) {
+	// A paired MOV should have no independent photo row. Only queue it
+	// when a prior standalone row needs to be removed.
+	const pairedClip = `lower(files.ext) = '.mov' AND EXISTS (
+                SELECT 1 FROM files still WHERE still.bucket_id=files.bucket_id AND still.is_dir=0
+                AND still.path IN (substr(files.path,1,length(files.path)-4)||'.heic',
+                                   substr(files.path,1,length(files.path)-4)||'.HEIC'))`
 	base := sq.Select().
 		From("files").
 		LeftJoin("photos ON photos.file_id = files.id").
 		Where(sq.Eq{"files.bucket_id": bucketID, "files.is_dir": false}).
+		Where("(photos.id IS NOT NULL OR NOT (" + pairedClip + "))").
 		Where(sq.Or{
 			sq.Expr("photos.id IS NULL"),
 			sq.Expr(`coalesce(length(files.checksum),0)=0 AND (photos.source_size IS NOT files.size OR photos.source_mod_time IS NOT files.mod_time)`),
 			sq.Expr("files.checksum IS NOT photos.checksum"),
 			sq.Eq{"photos.needs_metadata_scan": true},
+			// The companion can change while the photo itself is untouched.
+			sq.Expr(`lower(files.ext) = '.heic' AND photos.live IS NOT EXISTS (
+                SELECT 1 FROM files clip WHERE clip.bucket_id=files.bucket_id AND clip.is_dir=0
+                AND clip.path IN (substr(files.path,1,length(files.path)-5)||'.mov',
+                                  substr(files.path,1,length(files.path)-5)||'.MOV'))`),
+			sq.Expr(pairedClip),
 		})
 	queryBuilder := base.Columns("files.*").OrderBy("files.id")
 	countBuilder := base.Columns("COUNT(1)")

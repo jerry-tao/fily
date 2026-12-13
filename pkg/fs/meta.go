@@ -262,10 +262,10 @@ func (d *dbb) onFileClosed(file *dbf) error {
 	if err := os.MkdirAll(filepath.Dir(target), os.ModePerm); err != nil {
 		return err
 	}
-	return d.storeFile(file, target)
+	return d.storeFile(file, target, true)
 }
 
-func (d *dbb) storeFile(file *dbf, target string) error {
+func (d *dbb) storeFile(file *dbf, target string, overwrite bool) error {
 	staged := file.f.Name()
 	info, err := os.Stat(staged)
 	if err != nil {
@@ -280,7 +280,7 @@ func (d *dbb) storeFile(file *dbf, target string) error {
 	file.file.Size = info.Size()
 	file.file.ModTime = info.ModTime()
 	file.file.Mod = info.Mode()
-	return d.install(staged, target, true, false, func(publish func() error) error {
+	return d.install(staged, target, overwrite, false, func(publish func() error) error {
 		return d.db.StoreUploadedFile(file.file, publish)
 	})
 }
@@ -359,11 +359,17 @@ func (d *dbb) RemoveAll(file string, final bool) error {
 	publishMu.Lock()
 	defer publishMu.Unlock()
 	defer treeRevision.Add(1)
-	info, err := d.Stat(file)
+	target, err := resolveDAVPath(d, file, false)
 	if err != nil {
 		return err
 	}
-	if err := os.RemoveAll(info.AbsPath()); err != nil {
+	if _, err := d.Stat(file); err != nil {
+		return err
+	}
+	if err := CheckBucketMarker(d.bucket.Location, d.bucket.MarkerID); err != nil {
+		return err
+	}
+	if err := os.RemoveAll(target); err != nil {
 		return err
 	}
 	return d.db.DeleteFileTree(d.bucket.ID, path.Clean("/"+d.cleanName(file)))

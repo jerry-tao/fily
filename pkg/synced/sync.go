@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -36,7 +35,8 @@ type Target struct {
 	Encrypted    bool   `json:"encrypted"`
 	Compressed   bool   `json:"compressed"`
 	IncreaseOnly bool   `json:"increaseOnly"`
-	Version      int    `json:"version"` // -1 means keep all,0 means keep latest, n means keep n
+	Verify       bool   `json:"verify,omitempty"` // Read and verify all existing payloads, even when metadata matches.
+	Version      int    `json:"version"`          // -1 means keep all,0 means keep latest, n means keep n
 }
 
 type Index struct {
@@ -57,12 +57,14 @@ func (i *Index) IndexPath(path string) (*IndexItem, bool) {
 }
 
 type IndexItem struct {
-	Target   string    `json:"target"` // only exists if encrypted
-	Path     string    `json:"path"`
-	Checksum string    `json:"checksum"`
-	IsDir    bool      `json:"isDir"`
-	Size     int64     `json:"size"`
-	ModTime  time.Time `json:"modTime"`
+	TargetSize    int64     `json:"targetSize,omitempty"`
+	TargetModTime int64     `json:"targetModTime,omitempty"`
+	Target        string    `json:"target"` // Relative mirror path or encrypted object name.
+	Path          string    `json:"path"`
+	Checksum      string    `json:"checksum"`
+	IsDir         bool      `json:"isDir"`
+	Size          int64     `json:"size"`
+	ModTime       time.Time `json:"modTime"`
 }
 
 type FileItem struct {
@@ -126,6 +128,10 @@ func (s *Service) collectFiles(cached map[string]db.FileChecksum) ([]FileItem, e
 		if rel == "." {
 			return nil
 		}
+		if !info.IsDir() && !info.Mode().IsRegular() {
+			log.Warnf("skipping unsupported backup entry %s (%s)", rel, info.Mode())
+			return nil
+		}
 		path := filepath.Join(s.config.Location, rel)
 		var checksum string
 		var indexed *db.File
@@ -183,13 +189,7 @@ func (s *Service) filesForTarget(files []FileItem, last *Index, previous map[str
 				continue
 			}
 		}
-		var hash []byte
-		var err error
-		if file.Info.Mode().IsRegular() {
-			hash, err = fs.HashFileVersion(file.Path, file.Info)
-		} else {
-			hash, err = fs.Hash("xxh3", file.Path)
-		}
+		hash, err := fs.HashFileVersion(file.Path, file.Info)
 		if err != nil {
 			return nil, err
 		}
@@ -217,74 +217,6 @@ type Metadata struct {
 
 func (m *Metadata) String() string {
 	return fmt.Sprintf("Version: %d, Checksum: %s, Size: %d, Path: %s", m.Version, m.Checksum, m.Size, m.Path)
-}
-
-func (s *Service) processItem(file FileItem, old *IndexItem, target Target) (*IndexItem, error) {
-	item := &IndexItem{
-		Path: file.Path, Checksum: file.Checksum, IsDir: file.Info.IsDir(),
-		Size: file.Info.Size(), ModTime: file.Info.ModTime(), Target: file.Rel,
-	}
-	if old != nil && old.IsDir == item.IsDir && (item.IsDir || (old.Size == item.Size && old.Checksum == item.Checksum)) {
-		return item, nil
-	}
-	dst := filepath.Join(target.Location, file.Rel)
-	if item.IsDir {
-		if err := s.prepareReplacement(old, target, true); err != nil {
-			return nil, err
-		}
-		return item, os.MkdirAll(dst, file.Info.Mode())
-	}
-	// A source can disappear during a copy. Verify the complete replacement
-	// before touching the previous mirror file.
-	in, err := file.openSource()
-	if err != nil {
-		return nil, err
-	}
-	defer in.Close()
-	stage, err := os.CreateTemp(filepath.Dir(dst), ".fily-copy-*")
-	if err != nil {
-		return nil, err
-	}
-	defer os.Remove(stage.Name())
-	err = copyChecked(stage, in, Metadata{Size: item.Size, Checksum: item.Checksum})
-	if errors.Is(err, ErrChecksumNotMatch) {
-		err = errors.Join(err, file.checkVersion())
-	}
-	if err == nil {
-		err = stage.Chmod(file.Info.Mode().Perm())
-	}
-	if err = errors.Join(err, stage.Close()); err != nil {
-		return nil, err
-	}
-	if err := file.checkVersion(); err != nil {
-		return nil, err
-	}
-	if err := s.prepareReplacement(old, target, false); err != nil {
-		return nil, err
-	}
-	return item, os.Rename(stage.Name(), dst)
-}
-
-func (s *Service) prepareReplacement(old *IndexItem, target Target, directory bool) error {
-	if err := s.checkSource(); err != nil {
-		return err
-	}
-	if old == nil {
-		return nil
-	}
-	dst := filepath.Join(target.Location, old.Target)
-	if target.Version == 0 {
-		if directory || old.IsDir {
-			return os.RemoveAll(dst)
-		}
-		// Rename replaces a regular file directly.
-		return nil
-	}
-	archive := filepath.Join(target.Location, ".sync", "latest", old.Target)
-	if err := os.MkdirAll(filepath.Dir(archive), os.ModePerm); err != nil {
-		return err
-	}
-	return os.Rename(dst, archive)
 }
 
 func (s *Service) checkSource() error {
@@ -338,6 +270,9 @@ func (s Service) sync(cached map[string]db.FileChecksum) error {
 		return err
 	}
 	config.Location = source
+	if err := validateTargets(source, config.Target); err != nil {
+		return err
+	}
 	s.config = &config
 	if s.markerID == nil {
 		id, err := fs.ReadBucketMarker(s.config.Location)
@@ -370,129 +305,6 @@ func (s Service) sync(cached map[string]db.FileChecksum) error {
 	return nil
 }
 
-func (s *Service) syncPlain(files []FileItem, target Target) error {
-	// TODO check the location is exist and not a file
-	_ = os.MkdirAll(filepath.Join(target.Location, ".sync"), os.ModePerm)
-	latest := Index{
-		Time:   time.Now(),
-		Source: s.config.Location,
-	}
-	last, err := s.readPlainIndex(filepath.Join(target.Location, ".sync", "latest"))
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	if err := s.checkPreviousMarker(last); err != nil {
-		return err
-	}
-	latest.MarkerID = s.sourceMarkerID()
-	previous := last.byRelativePath(false)
-	ready, err := s.filesForTarget(files, last, previous)
-	if err != nil {
-		return err
-	}
-
-	for _, file := range ready {
-		item, err := s.processItem(file, previous[filepath.ToSlash(file.Rel)], target)
-		if err != nil {
-			// TODO clean the tmp file
-			return err
-		}
-
-		latest.Items = append(latest.Items, *item)
-	}
-
-	if err = s.postClean(last, latest, target); err != nil {
-		// TODO clean the tmp file
-		return err
-	}
-	if err = s.checkSource(); err != nil {
-		return err
-	}
-	if err = s.saveIndex(target.Location, latest, target.Version); err != nil {
-		return err
-	}
-	return nil
-}
-
-// This clean the file exist in last sync but not this time.
-func (s *Service) postClean(last *Index, latest Index, target Target) error {
-	if last == nil {
-		return nil
-	}
-	current := latest.byRelativePath(false)
-	for _, lastItem := range last.Items {
-		if current[filepath.ToSlash(lastItem.Target)] != nil {
-			continue
-		}
-		if err := s.checkSource(); err != nil {
-			return err
-		}
-		// 不存在，并且version为0，则删除
-		if target.Version == 0 {
-			_ = os.RemoveAll(filepath.Join(target.Location, lastItem.Target))
-		} else {
-			// 存在，并且version不为0，则移动到latest
-			err := os.Rename(filepath.Join(target.Location, lastItem.Target), filepath.Join(target.Location, ".sync", "latest", lastItem.Target))
-			if err != nil {
-				log.Errorf("rename %s to %s failed: %v",
-					filepath.Join(target.Location, lastItem.Target),
-					filepath.Join(target.Location, ".sync", "latest", lastItem.Target),
-					err)
-
-				return err
-			}
-		}
-	}
-
-	return nil
-}
-
-// TODO it's seem broken, rebuild the index?
-func (s *Service) saveIndex(location string, index Index, keepIndex int) error {
-	var err error
-
-	var last *Index
-	last, err = s.readPlainIndex(filepath.Join(location, ".sync", "latest"))
-
-	if err == nil {
-		err = os.Rename(
-			filepath.Join(location, ".sync", "latest"),
-			filepath.Join(location, ".sync", strconv.FormatInt(last.Time.UnixMilli(), 10)))
-		if err != nil {
-			return err
-		}
-	}
-
-	// if too many index files, remove the oldest
-	var entries []os.DirEntry
-	entries, err = os.ReadDir(filepath.Join(location, ".sync"))
-	if err != nil {
-		return err
-	}
-	entryLength := len(entries)
-	sort.Slice(entries, func(i, j int) bool {
-		return entries[i].Name() > entries[j].Name()
-	})
-
-	for i := 0; keepIndex != -1 && i < entryLength-keepIndex; i++ {
-		os.RemoveAll(filepath.Join(location, ".sync", entries[i].Name()))
-	}
-
-	err = os.Mkdir(filepath.Join(location, ".sync", "latest"), os.ModePerm)
-	if err != nil {
-		return err
-	}
-
-	file, err := os.Create(filepath.Join(location, ".sync", "latest", "index"))
-	if err != nil {
-		return err
-	}
-
-	defer file.Close()
-
-	return json.NewEncoder(file).Encode(index)
-}
-
 func (s *Service) readPlainIndex(location string) (*Index, error) {
 	file, err := os.Open(filepath.Join(location, "index"))
 	if err != nil {
@@ -502,4 +314,13 @@ func (s *Service) readPlainIndex(location string) (*Index, error) {
 	var index Index
 	err = json.NewDecoder(file).Decode(&index)
 	return &index, err
+}
+
+func (item *IndexItem) recordTarget(info os.FileInfo) {
+	item.TargetSize = info.Size()
+	item.TargetModTime = info.ModTime().UnixNano()
+}
+
+func (item *IndexItem) matchesTarget(info os.FileInfo) bool {
+	return item.TargetModTime != 0 && item.TargetSize == info.Size() && item.TargetModTime == info.ModTime().UnixNano()
 }

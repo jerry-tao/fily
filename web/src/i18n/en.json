@@ -302,6 +302,8 @@
   "请求失败（HTTP {0}）": "Request failed (HTTP {0})",
   "无法预览此文件，可下载原文件查看。": "Preview unavailable. Download the original file to view it.",
   "下载原文件": "Download original",
+  "所选文件中有重名文件「{0}」，请分别上传或先重命名。": "More than one selected file is named “{0}”. Upload them separately or rename them first.",
+  "目标文件已存在，请刷新目录后确认是否覆盖。": "The file already exists. Refresh the folder and confirm whether to replace it.",
   "上传失败": "Upload failed",
   "所选文件与当前目录中的文件同名，继续上传会覆盖同名文件。是否继续？": "Some files have the same names as files in this folder. Continuing will overwrite them. Proceed?",
   "文件目录": "Folder path",

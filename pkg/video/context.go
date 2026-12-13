@@ -376,15 +376,15 @@ func adjustSpec(spec StreamSpec, info *ProbeInfo) StreamSpec {
 
 	// keep the original resolution
 	if spec.Width == 0 && spec.Height == 0 && spec.Scale == 0 {
-		// 1080P 10Mbps vs 1080P 5Mbps
-		// TODO werid logic here
 		if spec.Bitrate == 0 {
-			//spec.Bitrate = originBitrate
+			spec.Bitrate = originBitrate
 		}
 
 		return spec
 	}
-	// 19395
+	if info.Width <= 0 || info.Height <= 0 {
+		return spec
+	}
 	// we always keep the aspect ratio
 	switch {
 	case spec.Scale != 0:
@@ -406,7 +406,8 @@ func adjustSpec(spec StreamSpec, info *ProbeInfo) StreamSpec {
 		spec.Width++
 	}
 
-	spec.Bitrate = (spec.Width * spec.Height) / (info.Width * info.Height) * originBitrate
+	ratio := (float64(spec.Width) / float64(info.Width)) * (float64(spec.Height) / float64(info.Height))
+	spec.Bitrate = int(ratio * float64(originBitrate))
 
 	return spec
 }

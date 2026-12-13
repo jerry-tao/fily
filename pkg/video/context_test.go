@@ -60,3 +60,11 @@ func TestAdjustSpecRoundsUpOddDimensions(t *testing.T) {
 	assert.Equal(t, 962, result.Width)
 	assert.Equal(t, 540, result.Height)
 }
+
+func TestAdjustSpecScaledBitrate(t *testing.T) {
+	info := &ProbeInfo{VideoCodec: "h264", Width: 1920, Height: 1080, VideoBitrate: 4000}
+	out := adjustSpec(StreamSpec{Scale: 0.5}, info)
+	if out.Bitrate != 1000 {
+		t.Errorf("area-based target at %dx%d: got %d, want 1000", out.Width, out.Height, out.Bitrate)
+	}
+}

@@ -16,3 +16,16 @@ func init() {
 		return err
 	})
 }
+
+// Keep the content generation independent of the derived metadata stamp.
+// Invalidations must also survive a restart with the disk cache intact.
+func init() {
+	AddMigrations(2026121301, func(db *sql.DB) error {
+		var exists bool
+		if err := db.QueryRow("SELECT EXISTS(SELECT 1 FROM pragma_table_info('music_index') WHERE name='generation')").Scan(&exists); err != nil || exists {
+			return err
+		}
+		_, err := db.Exec("ALTER TABLE music_index ADD COLUMN generation TEXT NOT NULL DEFAULT ''")
+		return err
+	})
+}

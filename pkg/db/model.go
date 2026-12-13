@@ -241,6 +241,7 @@ type Photo struct {
 	BucketID       int    `db:"bucket_id" json:"bucketId,omitempty"`
 	BucketName     string `db:"bucket_name" json:"bucketName,omitempty"`
 	BucketLocation string `db:"bucket_location" json:"bucketLocation"`
+	BucketMarkerID string `db:"bucket_marker" json:"-"`
 }
 
 //// TODO how could this to be done in a better way

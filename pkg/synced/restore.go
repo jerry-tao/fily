@@ -102,27 +102,44 @@ func (s *Service) Restore(backup, destination string) (*Index, error) {
 	}
 	defer os.RemoveAll(stage)
 
+	// Reserve names on the actual destination volume. Case folding and Unicode
+	// normalization can otherwise merge distinct names from the source.
+	dirs := map[string]bool{".": true}
+	var mkdir func(string) error
+	mkdir = func(rel string) error {
+		if dirs[rel] {
+			return nil
+		}
+		if err := mkdir(filepath.Dir(rel)); err != nil {
+			return err
+		}
+		if err := os.Mkdir(filepath.Join(stage, rel), 0700); err != nil {
+			return fmt.Errorf("restore directory %q: %w", rel, err)
+		}
+		dirs[rel] = true
+		return nil
+	}
 	for _, item := range index.Items {
 		rel, err := item.restorePath()
 		if err != nil {
 			return nil, err
 		}
-		staged := filepath.Join(stage, rel)
 		if item.IsDir {
-			if err := os.MkdirAll(staged, 0o700); err != nil {
+			if err := mkdir(rel); err != nil {
 				return nil, err
 			}
 			continue
 		}
-		if err := os.MkdirAll(filepath.Dir(staged), 0o700); err != nil {
+		if err := mkdir(filepath.Dir(rel)); err != nil {
 			return nil, err
 		}
-		meta, _, err := s.DecryptCopy(filepath.Join(backup, item.Target), staged)
+		f, err := os.OpenFile(filepath.Join(stage, rel), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 		if err != nil {
-			return nil, fmt.Errorf("verify %q: %w", item.Path, err)
+			return nil, fmt.Errorf("restore file %q: %w", rel, err)
 		}
-		if err := item.verify(meta); err != nil {
-			return nil, err
+		_, err = s.RestoreItem(backup, item, f)
+		if err = errors.Join(err, f.Close()); err != nil {
+			return nil, fmt.Errorf("verify %q: %w", item.Path, err)
 		}
 	}
 	err = filepath.WalkDir(stage, func(staged string, entry fs.DirEntry, err error) error {

@@ -24,6 +24,9 @@ const objectDir = "fily-v2-objects"
 func CheckTargetMode(dir string, encrypted bool) error {
 	f, err := os.Open(filepath.Join(dir, ".sync", "latest", "index"))
 	if errors.Is(err, os.ErrNotExist) {
+		if !encrypted {
+			return checkNewMirror(dir)
+		}
 		return nil
 	}
 	if err != nil {
@@ -142,7 +145,7 @@ func (s *Service) syncEncrypted(files []FileItem, target Target) error {
 	next := &Index{MarkerID: s.sourceMarkerID(), Time: time.Now().UTC(), Source: s.config.Location}
 	for _, file := range ready {
 		old := previous[filepath.ToSlash(file.Rel)]
-		item, err := s.backupItem(root, file, old)
+		item, err := s.backupItem(root, file, old, target.Verify)
 		if err != nil {
 			return err
 		}
@@ -178,7 +181,7 @@ func (s *Service) syncEncrypted(files []FileItem, target Target) error {
 	return s.pruneEncrypted(root, history, next, target.Version)
 }
 
-func (s *Service) backupItem(root string, file FileItem, old *IndexItem) (IndexItem, error) {
+func (s *Service) backupItem(root string, file FileItem, old *IndexItem, verify bool) (IndexItem, error) {
 	item := IndexItem{
 		Path:     filepath.ToSlash(file.Rel),
 		Size:     file.Info.Size(),
@@ -190,10 +193,20 @@ func (s *Service) backupItem(root string, file FileItem, old *IndexItem) (IndexI
 		return item, nil
 	}
 	if old != nil && old.Checksum == item.Checksum && old.Size == item.Size && validObject(old.Target) {
-		info, err := os.Stat(filepath.Join(root, old.Target))
+		info, err := os.Lstat(filepath.Join(root, old.Target))
 		if err == nil && info.Mode().IsRegular() {
-			item.Target = old.Target
-			return item, nil
+			// Authenticate legacy objects once. A changed size is sufficient to
+			// reject a truncated object without decrypting it.
+			valid := !verify && old.matchesTarget(info)
+			if !valid && (old.TargetSize == 0 || old.TargetSize == info.Size()) {
+				_, checkErr := s.RestoreItem(root, *old, io.Discard)
+				valid = checkErr == nil
+			}
+			if valid {
+				item.Target = old.Target
+				item.recordTarget(info)
+				return item, nil
+			}
 		}
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return item, err
@@ -210,7 +223,17 @@ func (s *Service) backupItem(root string, file FileItem, old *IndexItem) (IndexI
 		return item, err
 	}
 	defer in.Close()
-	return item, s.encryptFrom(meta, in, filepath.Join(root, item.Target), file.checkVersion)
+	dst := filepath.Join(root, item.Target)
+	if err := s.encryptFrom(meta, in, dst, file.checkVersion); err != nil {
+		return item, err
+	}
+	info, err := os.Stat(dst)
+	if err != nil {
+		_ = os.Remove(dst)
+		return item, err
+	}
+	item.recordTarget(info)
+	return item, nil
 }
 
 // Only remove managed blobs after all retained manifests have authenticated.

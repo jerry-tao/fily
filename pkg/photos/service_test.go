@@ -12,8 +12,10 @@ import (
 	"github.com/jerry-tao/fily/internal/testmedia"
 	"github.com/jerry-tao/fily/pkg/cron"
 	"github.com/jerry-tao/fily/pkg/db"
+	"github.com/jerry-tao/fily/pkg/fs"
 	"github.com/jerry-tao/fily/pkg/settings"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func (m *mockDB) IndexedSubtree(int, string) ([]*db.File, error) { panic("unexpected IndexedSubtree") }
@@ -192,6 +194,7 @@ func (m *mockDB) GetPhoto(id int) (*db.Photo, error) {
 			// todo mock join is pain
 			if len(m.buckets) > 0 {
 				p.BucketLocation = m.buckets[0].Location
+				p.BucketMarkerID = m.buckets[0].MarkerID
 			}
 
 			return p, nil
@@ -364,14 +367,19 @@ func TestBasicImageInfoOnBucketChangeUpdatesBuckets(t *testing.T) {
 	}
 }
 
+func exampleBucket(t *testing.T) *db.Bucket {
+	t.Helper()
+	b := &db.Bucket{ID: 1, Name: "bucket1", Location: testmedia.Photos(t)}
+	var err error
+	b.MarkerID, err = fs.BindBucketMarker(b.Location, "")
+	require.NoError(t, err)
+	return b
+}
+
 func TestScanAll(t *testing.T) {
 	db := &mockDB{
 		buckets: []*db.Bucket{
-			{
-				ID:       1,
-				Name:     "bucket1",
-				Location: testmedia.Photos(t),
-			},
+			exampleBucket(t),
 		},
 		photoFiles: []*db.File{
 			{
@@ -709,11 +717,7 @@ func TestPreviewReturnsInMemoryThumbnail(t *testing.T) {
 	// TODO settings register should before start
 	database := &mockDB{
 		buckets: []*db.Bucket{
-			{
-				ID:       1,
-				Name:     "bucket1",
-				Location: testmedia.Photos(t),
-			},
+			exampleBucket(t),
 		},
 	}
 	os.MkdirAll("testdata", os.ModePerm)
@@ -747,11 +751,7 @@ func TestPreviewReturnsNoConvert(t *testing.T) {
 	// TODO settings register should before start
 	database := &mockDB{
 		buckets: []*db.Bucket{
-			{
-				ID:       1,
-				Name:     "bucket1",
-				Location: testmedia.Photos(t),
-			},
+			exampleBucket(t),
 		},
 	}
 	os.MkdirAll("testdata", os.ModePerm)
@@ -796,11 +796,7 @@ func TestLiveViewReturnsInMemoryThumbnail(t *testing.T) {
 	// TODO settings register should before start
 	database := &mockDB{
 		buckets: []*db.Bucket{
-			{
-				ID:       1,
-				Name:     "bucket1",
-				Location: testmedia.Photos(t),
-			},
+			exampleBucket(t),
 		},
 	}
 	os.MkdirAll("testdata", os.ModePerm)
@@ -834,11 +830,7 @@ func TestLiveViewReturnsNoConvert(t *testing.T) {
 	// TODO settings register should before start
 	database := &mockDB{
 		buckets: []*db.Bucket{
-			{
-				ID:       1,
-				Name:     "bucket1",
-				Location: testmedia.Photos(t),
-			},
+			exampleBucket(t),
 		},
 	}
 	os.MkdirAll("testdata", os.ModePerm)
@@ -875,11 +867,7 @@ func TestLiveViewReturnsVideoFile(t *testing.T) {
 	// TODO settings register should before start
 	database := &mockDB{
 		buckets: []*db.Bucket{
-			{
-				ID:       1,
-				Name:     "bucket1",
-				Location: testmedia.Photos(t),
-			},
+			exampleBucket(t),
 		},
 	}
 	os.MkdirAll("testdata", os.ModePerm)
@@ -918,7 +906,7 @@ func TestM3U8ReturnsM3U8ContentForValidVideo(t *testing.T) {
 			{ID: 1, FilePath: "live.mov", Video: true},
 		},
 		buckets: []*db.Bucket{
-			{ID: 1, Location: testmedia.Photos(t)},
+			exampleBucket(t),
 		},
 	}
 	service := NewService(database)

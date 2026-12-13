@@ -34,11 +34,13 @@ export function uploadFile(
   bucket: string,
   directory: string,
   file: File,
+  overwrite: boolean,
   onProgress: (percent: number | undefined) => void,
 ) {
   const body = new FormData();
   body.append("file", file);
   const url = new URL(transferUrl(bucket, directory + "/" + file.name), window.location.origin);
+  if (overwrite) url.searchParams.set("overwrite", "1");
   if (process.env.NEXT_PUBLIC_FILY_DESKTOP === "1") {
     url.searchParams.set("file", decodeURIComponent(url.pathname.slice("/file".length)));
   }
@@ -53,6 +55,10 @@ export function uploadFile(
     xhr.onload = () => {
       if (xhr.status >= 200 && xhr.status < 300) {
         resolve();
+        return;
+      }
+      if (xhr.status === 409) {
+        reject(new Error("目标文件已存在，请刷新目录后确认是否覆盖。"));
         return;
       }
       if (xhr.status === 401) window.location.reload();

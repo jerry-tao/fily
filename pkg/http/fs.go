@@ -2,6 +2,7 @@ package http
 
 import (
 	"encoding/hex"
+	"errors"
 	"mime"
 	"net/http"
 	"os"
@@ -143,7 +144,16 @@ func (s *FileService) handleUpload(request *http.Request, writer http.ResponseWr
 		return
 	}
 	defer file.Close()
-	targetFile, err := s.fs.Create(fileName)
+	var targetFile fs.File
+	if request.URL.Query().Get("overwrite") == "1" {
+		targetFile, err = s.fs.Create(fileName)
+	} else {
+		targetFile, err = s.fs.OpenFile(fileName, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0666)
+	}
+	if errors.Is(err, os.ErrExist) {
+		writer.WriteHeader(http.StatusConflict)
+		return
+	}
 	if err != nil {
 		log.Error(err.Error())
 		writer.WriteHeader(http.StatusInternalServerError)
@@ -168,7 +178,10 @@ func (s *FileService) handleUpload(request *http.Request, writer http.ResponseWr
 		writer.WriteHeader(http.StatusInternalServerError)
 		return
 	}
-	if err = targetFile.Close(); err != nil {
+	if err = targetFile.Close(); errors.Is(err, os.ErrExist) {
+		writer.WriteHeader(http.StatusConflict)
+		return
+	} else if err != nil {
 		log.Error(err)
 		writer.WriteHeader(http.StatusInternalServerError)
 		return

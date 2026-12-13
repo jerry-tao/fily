@@ -78,6 +78,8 @@ func TestScanSamePathInTwoBuckets(t *testing.T) {
 	addPNG := func(bucketName string, width, height int) (*db.Bucket, *db.File) {
 		t.Helper()
 		bucket := &db.Bucket{Name: bucketName, Location: t.TempDir()}
+		bucket.MarkerID, err = fs.BindBucketMarker(bucket.Location, "")
+		require.NoError(t, err)
 		require.NoError(t, database.CreateBucket(bucket))
 		var data bytes.Buffer
 		require.NoError(t, png.Encode(&data, image.NewGray(image.Rect(0, 0, width, height))))

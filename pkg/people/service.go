@@ -228,6 +228,7 @@ func (s *Service) scan(ctx context.Context, result *scanResult) error {
 		}
 	}()
 	processed := 0
+	offline := map[int]bool{}
 	for ctx.Err() == nil {
 		cfg, err := Configured()
 		if err != nil || !cfg.Enabled {
@@ -242,7 +243,13 @@ func (s *Service) scan(ctx context.Context, result *scanResult) error {
 			result.grouped += count
 			processed = 0
 		}
-		job, err := s.Store.Next(ids)
+		var available []int
+		for _, id := range ids {
+			if !offline[id] {
+				available = append(available, id)
+			}
+		}
+		job, err := s.Store.Next(available)
 		if errors.Is(err, sql.ErrNoRows) {
 			count, err := s.Store.GroupPending(ids)
 			result.grouped += count
@@ -253,6 +260,12 @@ func (s *Service) scan(ctx context.Context, result *scanResult) error {
 		}
 		if err != nil {
 			return err
+		}
+		if err := fs.CheckBucketMarker(job.Directory, job.MarkerID); err != nil {
+			// Do not consume per-photo retries for a disconnected volume.
+			offline[job.BucketID] = true
+			result.failed(job, err.Error())
+			continue
 		}
 		if worker == nil {
 			worker, err = startProcess(ctx, s.dir)

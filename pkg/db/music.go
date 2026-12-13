@@ -68,12 +68,19 @@ func (s *MusicStore) Indexed(ctx context.Context) ([]IndexedMusic, error) {
 // Load stamps and companions in bulk. Only changed files need full metadata.
 type MusicFile struct {
 	File
-	Version string
+	Version    string
+	Generation string
+}
+
+func (s *MusicStore) File(id int) (*MusicFile, error) {
+	var row MusicFile
+	err := s.db.Get(&row, `SELECT f.*,coalesce(m.generation,'') AS generation FROM files f LEFT JOIN music_index m ON m.file_id=f.id WHERE f.id=?`, id)
+	return &row, err
 }
 
 func (s *MusicStore) Files(ctx context.Context, bucket int, extensions, dirs []string) ([]MusicFile, error) {
 	query := `SELECT f.id,f.bucket_id,f.name,f.path,f.ext, f.size,f.mod_time,
- COALESCE(m.version,'') AS version
+ COALESCE(m.version,'') AS version, COALESCE(m.generation,'') AS generation
  FROM files f LEFT JOIN music_index m ON m.file_id=f.id
  WHERE f.is_dir=0 AND f.bucket_id=? AND (lower(f.ext) IN (?) OR lower(f.name) IN ('cover.jpg','folder.jpg'))
  AND ` + inMusicSource
@@ -92,20 +99,23 @@ func (s *MusicStore) Files(ctx context.Context, bucket int, extensions, dirs []s
 }
 
 type MusicRecord struct {
-	Version  string
-	Metadata []byte
+	Generation string
+	Version    string
+	Metadata   []byte
 }
 
 func (s *MusicStore) Record(id int) (MusicRecord, error) {
 	var rec MusicRecord
-	err := s.db.QueryRow("SELECT version,metadata FROM music_index WHERE file_id=?", id).Scan(&rec.Version, &rec.Metadata)
+	err := s.db.QueryRow("SELECT version,metadata,generation FROM music_index WHERE file_id=?", id).Scan(&rec.Version, &rec.Metadata, &rec.Generation)
 	if errors.Is(err, sql.ErrNoRows) {
 		err = nil
 	}
 	return rec, err
 }
 func (s *MusicStore) Index(f *File, version string, data []byte) error {
-	_, err := s.db.Exec("INSERT OR REPLACE INTO music_index(file_id,version,metadata) SELECT id,?,? FROM files WHERE id=? AND bucket_id=? AND path=?", version, data, f.ID, f.BucketID, f.Path)
+	_, err := s.db.Exec(`INSERT INTO music_index(file_id,version,metadata)
+ SELECT id,?,? FROM files WHERE id=? AND bucket_id=? AND path=?
+ ON CONFLICT(file_id) DO UPDATE SET version=excluded.version,metadata=excluded.metadata`, version, data, f.ID, f.BucketID, f.Path)
 	return err
 }
 
@@ -151,7 +161,7 @@ func (s *MusicStore) IndexProbe(f *File, version string, data []byte) error {
 	_, err := s.db.Exec(`INSERT INTO music_index(file_id,version,metadata)
  SELECT id,?,? FROM files WHERE id=? AND path=? AND bucket_id=?
  ON CONFLICT(file_id) DO UPDATE SET version=excluded.version,metadata=excluded.metadata
- WHERE json_extract(CAST(music_index.metadata AS TEXT),'$.SourceVersion') <> ?`, version, data, f.ID, f.Path, f.BucketID, version)
+ WHERE music_index.version<>'' AND json_extract(CAST(music_index.metadata AS TEXT),'$.SourceVersion') <> ?`, version, data, f.ID, f.Path, f.BucketID, version)
 	return err
 }
 
@@ -168,14 +178,15 @@ func (s *MusicStore) InLibrary(id int) (bool, error) {
 // visible but bypass both layers of probe caching until the next successful scan.
 func (s *MusicStore) Invalidate(bucket int, paths []string) error {
 	if bucket == 0 {
-		_, err := s.db.Exec(`UPDATE music_index SET version='' WHERE file_id IN (SELECT f.id FROM files f WHERE ` + inMusicSource + `)
+		_, err := s.db.Exec(`UPDATE music_index SET version='',generation=hex(randomblob(16)) WHERE file_id IN (SELECT f.id FROM files f WHERE ` + inMusicSource + `)
  AND version<>json_extract(CAST(metadata AS TEXT),'$.SourceVersion')`)
 		return err
 	}
 	for len(paths) > 0 {
 		n := min(len(paths), 500)
-		q, args, err := sqlx.In(`UPDATE music_index SET version='' WHERE file_id IN
- (SELECT id FROM files WHERE bucket_id=? AND path IN (?)) AND version<>json_extract(CAST(metadata AS TEXT),'$.SourceVersion')`, bucket, paths[:n])
+		q, args, err := sqlx.In(`UPDATE music_index SET generation=hex(randomblob(16)),
+ version=CASE WHEN version=json_extract(CAST(metadata AS TEXT),'$.SourceVersion') THEN version ELSE '' END
+ WHERE file_id IN (SELECT id FROM files WHERE bucket_id=? AND path IN (?))`, bucket, paths[:n])
 		if err != nil {
 			return err
 		}

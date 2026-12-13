@@ -666,7 +666,7 @@ func (s *Service) refreshEdit(t *editTarget) ([]Track, error) {
 	if err = fs.CheckFileVersion(t.name, t.info); err != nil {
 		return nil, err
 	}
-	if err = s.store.Edited(&changed, a.row, digest(a.version+stamp+cover+lyrics), data); err != nil {
+	if err = s.store.Edited(&changed, a.row, indexStamp(a.version, stamp, cover, lyrics), data); err != nil {
 		return nil, err
 	}
 	return rec.Tracks, nil

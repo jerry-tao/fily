@@ -24,6 +24,7 @@ import { formatBytes, formatTime } from "@/lib/format";
 import { directoryQuery, transferUrl, uploadFile, type FileEntry } from "./api";
 import { usePlayer } from "@/features/music/player";
 import { fileTrack } from "@/features/music/api";
+import { planUpload } from "./upload-plan";
 import { FilePreview } from "./file-preview";
 
 function directoryUrl(id: number, path: string) {
@@ -48,13 +49,13 @@ function Directory({ bucket, path }: { bucket: Bucket; path: string }) {
   const music = usePlayer();
   const entries = query.data?.files ?? [];
   const upload = useMutation({
-    mutationFn: async (files: File[]) => {
+    mutationFn: async ({ files, overwrite }: { files: File[]; overwrite: Set<string> }) => {
       const failures: { name: string; reason: string }[] = [];
       for (const [i, file] of files.entries()) {
         const current = { file, position: i + 1, total: files.length };
         setProgress({ ...current, percent: 0 });
         try {
-          await uploadFile(bucket.name, path, file, (percent) => {
+          await uploadFile(bucket.name, path, file, overwrite.has(file.name), (percent) => {
             setProgress({ ...current, percent });
           });
         } catch (error) {
@@ -73,12 +74,17 @@ function Directory({ bucket, path }: { bucket: Bucket; path: string }) {
   });
   function start(files: File[]) {
     if (!files.length || upload.isPending || !query.data?.isDir) return;
+    const plan = planUpload(files, entries);
+    if ("duplicate" in plan) {
+      window.alert(tr("所选文件中有重名文件「{0}」，请分别上传或先重命名。", plan.duplicate));
+      return;
+    }
     if (
-      files.some((file) => entries.some((entry) => entry.name === file.name && !entry.isDir)) &&
+      plan.overwrite.size > 0 &&
       !window.confirm(tr("所选文件与当前目录中的文件同名，继续上传会覆盖同名文件。是否继续？"))
     )
       return;
-    upload.mutate(files);
+    upload.mutate({ files, overwrite: plan.overwrite });
   }
 
   const segments = path.split("/").filter(Boolean);

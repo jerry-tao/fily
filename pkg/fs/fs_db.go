@@ -88,7 +88,8 @@ func (fs *fsDB) OpenFile(name string, flag int, perm os.FileMode) (File, error) 
 	}
 
 	if flag&(os.O_CREATE|os.O_TRUNC) != 0 {
-		if flag != os.O_RDWR|os.O_CREATE|os.O_TRUNC {
+		exclusive := flag == os.O_RDWR|os.O_CREATE|os.O_EXCL
+		if !exclusive && flag != os.O_RDWR|os.O_CREATE|os.O_TRUNC {
 			return nil, os.ErrInvalid
 		}
 		target, err := resolveDAVPath(bucket, name, false)
@@ -97,6 +98,9 @@ func (fs *fsDB) OpenFile(name string, flag int, perm os.FileMode) (File, error) 
 		}
 		info, err := os.Lstat(target)
 		if err == nil {
+			if exclusive {
+				return nil, os.ErrExist
+			}
 			if !info.Mode().IsRegular() {
 				return nil, os.ErrPermission
 			}
@@ -113,7 +117,7 @@ func (fs *fsDB) OpenFile(name string, flag int, perm os.FileMode) (File, error) 
 			if err != nil {
 				return err
 			}
-			return bucket.storeFile(file, target)
+			return bucket.storeFile(file, target, !exclusive)
 		}
 		return stage, nil
 	}

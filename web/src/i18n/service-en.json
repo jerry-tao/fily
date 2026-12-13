@@ -60,6 +60,7 @@
   "请选择存储桶以外的备份目录": "Choose a backup folder outside the bucket.",
   "恢复密钥无效，请使用 Fily 恢复配置": "Invalid recovery key. Use the Fily recovery configuration.",
   "备份地址和存储桶目录须使用服务器上的绝对路径。": "Use absolute server paths for backup destinations and bucket folders.",
+  "首次明文备份请选择空目录：%s": "Choose an empty folder for the first unencrypted backup: {0}",
   "请选择目录：%s": "Select a folder for {0}",
   "存储桶目录与其他存储桶的备份地址重叠：%s": "Bucket folder overlaps another bucket’s backup destination: {0}",
   "如需更改加密方式，请选择新的备份目录：%s": "Choose a new backup folder to change encryption: {0}",

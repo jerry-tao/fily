@@ -2,6 +2,7 @@ package photos
 
 import (
 	"bytes"
+	"database/sql"
 	"errors"
 	"fmt"
 	"io"
@@ -15,6 +16,7 @@ import (
 	"github.com/jerry-tao/fily/pkg/cron"
 	"github.com/jerry-tao/fily/pkg/db"
 	"github.com/jerry-tao/fily/pkg/eventbus"
+	"github.com/jerry-tao/fily/pkg/fs"
 	"github.com/jerry-tao/fily/pkg/log"
 	"github.com/jerry-tao/fily/pkg/settings"
 	"github.com/jerry-tao/fily/pkg/video"
@@ -271,6 +273,9 @@ func (s *Service) scanBucket(bucketID int) bucketScanResult {
 	defer func() {
 		log.Infof("finish check bucket:%s, time:%v", bucket.Name, time.Since(now))
 	}()
+	if err := fs.CheckBucketMarker(bucket.Location, bucket.MarkerID); err != nil {
+		return bucketScanResult{err: err, issues: []db.NotificationDetail{bucket.IndexIssue("", err.Error())}}
+	}
 	files, _, err := s.db.ListPhotoFile(bucketID, 0, 0)
 	if err != nil {
 		return bucketScanResult{err: err, issues: []db.NotificationDetail{bucket.IndexIssue("", "读取来源失败："+err.Error())}}
@@ -294,7 +299,22 @@ func (s *Service) ScanPaths(bucket *db.Bucket, paths []string) {
 	if !slices.Contains(s.Sources(), bucket.ID) {
 		return
 	}
+	if err := fs.CheckBucketMarker(bucket.Location, bucket.MarkerID); err != nil {
+		log.Warnf("skip changed photos for %s: %v", bucket.Name, err)
+		return
+	}
+	seen := map[string]bool{}
+	paths = slices.Clip(paths)
 	for _, name := range paths {
+		if ext := liveExtension(filepath.Ext(name)); ext != "" {
+			paths = append(paths, replaceExt(name, ext), replaceExt(name, strings.ToUpper(ext)))
+		}
+	}
+	for _, name := range paths {
+		if seen[name] {
+			continue
+		}
+		seen[name] = true
 		ext := strings.ToLower(filepath.Ext(name))
 		if !supportedExtensions[ext] && !supportedVideoExtensions[ext] {
 			continue
@@ -442,6 +462,9 @@ func (s *Service) Preview(id int, strategy string) (*TmpImage, error) {
 		return nil, err
 	}
 
+	if err := fs.CheckBucketMarker(photo.BucketLocation, photo.BucketMarkerID); err != nil {
+		return nil, err
+	}
 	if browserSupportExt(filepath.Ext(photo.FileName)) && photo.Width <= 320 && photo.Height <= 320 {
 		var (
 			file *os.File
@@ -453,6 +476,7 @@ func (s *Service) Preview(id int, strategy string) (*TmpImage, error) {
 		}
 		stat, err = file.Stat()
 		if err != nil {
+			file.Close()
 			return nil, err
 		}
 
@@ -488,6 +512,9 @@ func (s *Service) M3U8(id int) ([]byte, error) {
 	}
 	if !photo.Video {
 		return nil, ErrNoVideo
+	}
+	if err := fs.CheckBucketMarker(photo.BucketLocation, photo.BucketMarkerID); err != nil {
+		return nil, err
 	}
 	ctx, err := s.vs.CreateContext(filepath.Join(photo.BucketLocation, photo.FilePath), &video.ContextConfig{
 		StreamSpec:        []video.StreamSpec{video.Origin},
@@ -526,6 +553,9 @@ func (s *Service) LiveView(id int, live bool) (*TmpImage, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := fs.CheckBucketMarker(photo.BucketLocation, photo.BucketMarkerID); err != nil {
+		return nil, err
+	}
 	if live && photo.Live {
 		return s.getVideo(photo.BucketLocation, photo)
 	}
@@ -540,6 +570,7 @@ func (s *Service) LiveView(id int, live bool) (*TmpImage, error) {
 		}
 		stat, err = file.Stat()
 		if err != nil {
+			file.Close()
 			return nil, err
 		}
 
@@ -711,7 +742,7 @@ var (
 	ErrAlreadyExist   = errors.New("file already exists")
 )
 
-func (s *Service) checkFile(file *db.File) error {
+func (s *Service) checkFile(file *db.File, live, skip bool) error {
 	// TODO should query ext, otherwith it will check everytime
 	if !supportedExtensions[strings.ToLower(file.Ext)] && !supportedVideoExtensions[strings.ToLower(file.Ext)] {
 		return ErrUnsupportedExt
@@ -721,8 +752,17 @@ func (s *Service) checkFile(file *db.File) error {
 		return ErrTmpFile
 	}
 
-	p, _ := s.db.GetPhotoByFileID(file.ID)
-	if p != nil && !p.NeedsMetadataScan {
+	p, err := s.db.GetPhotoByFileID(file.ID)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	if skip {
+		if p != nil {
+			return s.db.DeletePhoto(p.ID)
+		}
+		return nil
+	}
+	if p != nil && !p.NeedsMetadataScan && p.Live == live {
 		if len(file.Checksum) > 0 && bytes.Equal(p.Checksum, file.Checksum) {
 			return ErrAlreadyExist
 		}
@@ -744,12 +784,12 @@ func (s *Service) scanFile(bucket *db.Bucket, file *db.File) error {
 	if file.BucketID != bucket.ID {
 		return fmt.Errorf("file %d belongs to bucket %d, cannot scan from bucket %d", file.ID, file.BucketID, bucket.ID)
 	}
-	if err := s.checkFile(file); err != nil {
+	live, skip := s.checkLive(bucket.ID, file)
+	if err := s.checkFile(file, live, skip); err != nil || skip {
 		return err
 	}
-	live, skip := s.checkLive(bucket.ID, file)
-	if skip {
-		return nil
+	if err := fs.CheckBucketMarker(bucket.Location, bucket.MarkerID); err != nil {
+		return err
 	}
 
 	var (

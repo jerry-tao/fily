@@ -27,7 +27,10 @@ async function transfer(request: NextRequest, { params }: Params) {
   }
   const base = process.env.FILY_API_URL || "http://127.0.0.1:8000";
   const target = new URL("/file/" + parts.map(encodeURIComponent).join("/"), base);
-  if (upload) target.searchParams.set("file", "/" + parts.join("/"));
+  if (upload) {
+    target.searchParams.set("file", "/" + parts.join("/"));
+    if (request.nextUrl.searchParams.get("overwrite") === "1") target.searchParams.set("overwrite", "1");
+  }
   if (!upload && request.nextUrl.searchParams.get("preview") === "1") {
     target.searchParams.set("preview", "1");
   }

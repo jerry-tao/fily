@@ -4,16 +4,18 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/jerry-tao/fily/pkg/fs"
 	"io"
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/jerry-tao/fily/pkg/fs"
 )
 
 type mediaCache struct {
@@ -140,8 +142,7 @@ func (c *mediaCache) build(ctx context.Context, f sourceFile, target string, bui
 	if err = fs.CheckBucketMarker(f.bucket.Location, f.bucket.MarkerID); err != nil {
 		return err
 	}
-	now, err := resolveFile(f.bucket, f.row)
-	if err != nil || now.version != f.version {
+	if err := fs.CheckFileVersion(f.path, f.info); err != nil {
 		return errors.New("源文件已变更，请重新播放")
 	}
 	info, err := os.Stat(name)
@@ -351,7 +352,7 @@ func (s *Service) Cover(w http.ResponseWriter, r *http.Request, id int) error {
 	}
 	if m.Picture < 0 {
 		for _, name := range []string{"cover.jpg", "folder.jpg"} {
-			p, e := safePath(f.bucket.Location, filepath.Join(filepath.Dir(f.row.Path), name))
+			p, e := safePath(f.bucket.Location, path.Join(path.Dir(f.row.Path), name))
 			if e != nil {
 				continue
 			}
