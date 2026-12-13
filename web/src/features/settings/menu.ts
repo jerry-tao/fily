@@ -32,4 +32,4 @@ export const settingsMenu = [
     description: "选择音乐库收录的存储桶，管理后台扫描。",
     icon: FolderCog,
   },
-];
+] as const;

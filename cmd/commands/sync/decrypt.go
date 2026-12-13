@@ -3,6 +3,7 @@ package sync
 import (
 	"fmt"
 
+	"github.com/jerry-tao/fily/cmd/commands/internal/locale"
 	"github.com/spf13/cobra"
 )
 
@@ -26,19 +27,19 @@ func executeDecrypt(cmd *cobra.Command, args []string) error {
 		target = args[1]
 	}
 
-	service, err := loadRecoveryService()
+	service, err := loadRecoveryService(cmd)
 	if err != nil {
 		return err
 	}
 	meta, dst, err := service.DecryptCopy(args[0], target)
 	if err != nil {
-		return fmt.Errorf("decrypt %s to %s failed: %w", args[0], target, err)
+		return fmt.Errorf(locale.Text(cmd, "decrypt %s to %s failed: %w", "将 %s 解密到 %s 失败：%w"), args[0], target, err)
 	}
-	fmt.Printf("Version: %d\n", meta.Version)
-	fmt.Printf("Checksum: %s\n", meta.Checksum)
-	fmt.Printf("Size: %d\n", meta.Size)
-	fmt.Printf("Source Path: %s\n", meta.Path)
-	fmt.Printf("Decrypted to %s\n", dst)
+	fmt.Printf(locale.Text(cmd, "Version: %d\n", "版本：%d\n"), meta.Version)
+	fmt.Printf(locale.Text(cmd, "Checksum: %s\n", "校验和：%s\n"), meta.Checksum)
+	fmt.Printf(locale.Text(cmd, "Size: %d\n", "大小：%d\n"), meta.Size)
+	fmt.Printf(locale.Text(cmd, "Source Path: %s\n", "源路径：%s\n"), meta.Path)
+	fmt.Printf(locale.Text(cmd, "Decrypted to %s\n", "已解密到 %s\n"), dst)
 
 	return nil
 }

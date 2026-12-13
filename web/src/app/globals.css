@@ -397,3 +397,30 @@ textarea { resize: vertical; }
 .duplicate-details li span { color: var(--muted); }
 .settings-body .duplicate-switch { display: flex; align-items: center; gap: 8px; }
 .settings-body .duplicate-switch input { width: auto; min-height: auto; margin: 0; }
+
+.language-picker { display: inline-flex; align-items: center; gap: 4px; flex: none; border-radius: 7px; padding-left: 8px; color: var(--green); font-size: 13px; font-weight: 550; }
+.language-picker:hover, .language-picker:focus-within { background: var(--pale); }
+.language-picker select { border: 0; background: transparent; color: inherit; padding: 6px 0; }
+.auth-brand .language-picker { margin-left: auto; }
+.auth-failure .language-picker { display: flex; width: fit-content; margin: 0 0 12px auto; }
+.topbar b { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.account-actions { min-width: min-content; }
+@media (max-width: 960px) {
+  .topbar > svg:first-of-type, .topbar > span, .topbar > span + svg { display: none; }
+  .account-actions > span { max-width: 9ch; }
+}
+@media (max-width: 820px) {
+  .topbar > a, .topbar > a + svg { display: none; }
+  .account-actions > span { display: none; }
+}
+@media (max-width: 520px) {
+  .topbar .language-picker { position: relative; width: 32px; height: 32px; }
+  .topbar .language-picker select { position: absolute; inset: 0; width: 100%; opacity: 0; }
+  .topbar .language-picker:focus-within { outline: 2px solid var(--green); }
+  .actions { flex-wrap: wrap; }
+  .btn { white-space: normal; }
+  .bucket-actions .btn { padding-inline: 6px; gap: 4px; }
+  .bucket-actions { gap: 2px; }
+  .panel-bar .toolbar { flex: 1 1 180px; }
+  .toolbar .search, .toolbar .search input { flex: 1; min-width: 0; }
+}

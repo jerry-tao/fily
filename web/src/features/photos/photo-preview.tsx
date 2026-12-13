@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslation } from "@/i18n/provider";
 import Image from "next/image";
 import {
   Film,
@@ -41,6 +42,7 @@ type Motion = "still" | "starting" | "playing" | "failed";
 const zoomSteps = [1, 1.5, 2, 3];
 
 function Media({ photo, info, showFaces }: { photo: Photo; info: ReactNode; showFaces: boolean }) {
+  const tr = useTranslation();
   const viewport = useRef<HTMLDivElement>(null);
   const video = useRef<HTMLVideoElement>(null);
   const wantsMotion = useRef(false);
@@ -138,9 +140,9 @@ function Media({ photo, info, showFaces }: { photo: Photo; info: ReactNode; show
                onPointerCancel={release} onLostPointerCapture={release}>
             {failed ? (
               <div className="photo-unavailable" role="alert">
-                <ImageOff size={28} /><p>无法预览这个文件</p>
-                {photo.video ? <a className="btn" href={mediaUrl(photo)} download={photo.fileName}>下载视频</a>
-                  : <button className="btn" onClick={() => setFailed(false)}>重试</button>}
+                <ImageOff size={28} /><p>{tr("无法预览这个文件")}</p>
+                {photo.video ? <a className="btn" href={mediaUrl(photo)} download={photo.fileName}>{tr("下载视频")}</a>
+                  : <button className="btn" onClick={() => setFailed(false)}>{tr("重试")}</button>}
               </div>
             ) : photo.video ? (
               <video className="preview-media" controls playsInline src={mediaUrl(photo)} preload="metadata" onError={() => setFailed(true)} />
@@ -167,28 +169,28 @@ function Media({ photo, info, showFaces }: { photo: Photo; info: ReactNode; show
         {live && (
           <div className="live-tools">
             <button className="live-badge" aria-pressed={active}
-                    aria-label={active ? "停止实况" : "播放实况"} title="点击播放一次，或按住照片播放"
+                    aria-label={active ? tr("停止实况") : tr("播放实况")} title={tr("点击播放一次，或按住照片播放")}
                     onClick={() => active ? stop() : play()}>
-              <CircleDot size={16} />实况
+              <CircleDot size={16} />{tr("实况")}
             </button>
-            <button className="live-badge" aria-label={muted ? "打开实况声音" : "关闭实况声音"}
-                    title={muted ? "打开声音" : "关闭声音"} onClick={() => setMuted(!muted)}>
+            <button className="live-badge" aria-label={muted ? tr("打开实况声音") : tr("关闭实况声音")}
+                    title={muted ? tr("打开声音") : tr("关闭声音")} onClick={() => setMuted(!muted)}>
               {muted ? <VolumeX size={16} /> : <Volume2 size={16} />}
             </button>
           </div>
         )}
-        {motion === "failed" && <p className="live-error" role="status">实况片段无法播放，可点击「实况」重试。</p>}
+        {motion === "failed" && <p className="live-error" role="status">{tr("实况片段无法播放，可点击「实况」重试。")}</p>}
         {showMarks && !active && !faces.data?.length && (
           <div className="photo-face-status" role="status">
-            {faces.isError ? <>人脸标记加载失败 <button onClick={() => faces.refetch()}>重试</button></>
-              : faces.isPending ? "正在读取人脸标记…" : "暂无人脸标记"}
+            {faces.isError ? <>{tr("人脸标记加载失败 ")}<button onClick={() => faces.refetch()}>{tr("重试")}</button></>
+              : faces.isPending ? tr("正在读取人脸标记…") : tr("暂无人脸标记")}
           </div>
         )}
         {!photo.video && (
-          <div className="zoom-tools" role="group" aria-label="照片缩放">
-            <button aria-label="缩小" disabled={step === 0} onClick={() => setStep(step - 1)}><ZoomOut size={16} /></button>
-            <button aria-label="适应窗口" title="适应窗口" onClick={() => setStep(0)}>{scale === 1 ? "适应" : scale + "×"}</button>
-            <button aria-label="放大" disabled={step === zoomSteps.length - 1} onClick={() => setStep(step + 1)}><ZoomIn size={16} /></button>
+          <div className="zoom-tools" role="group" aria-label={tr("照片缩放")}>
+            <button aria-label={tr("缩小")} disabled={step === 0} onClick={() => setStep(step - 1)}><ZoomOut size={16} /></button>
+            <button aria-label={tr("适应窗口")} title={tr("适应窗口")} onClick={() => setStep(0)}>{scale === 1 ? tr("适应") : scale + "×"}</button>
+            <button aria-label={tr("放大")} disabled={step === zoomSteps.length - 1} onClick={() => setStep(step + 1)}><ZoomIn size={16} /></button>
           </div>
         )}
       </div>
@@ -200,6 +202,7 @@ function Media({ photo, info, showFaces }: { photo: Photo; info: ReactNode; show
 export function PhotoPreview({ photo, previous, next, close }: {
   photo: Photo; previous?: () => void; next?: () => void; close: () => void;
 }) {
+  const tr = useTranslation();
   const [infoOpen, setInfoOpen] = useState(() => window.matchMedia("(min-width: 721px)").matches);
   const [showFaces, setShowFaces] = useState(false);
   useEffect(() => {
@@ -217,18 +220,18 @@ export function PhotoPreview({ photo, previous, next, close }: {
       <div className="preview-toolbar">
         <div className="actions">
           <button className="btn" aria-controls="photo-info" aria-expanded={infoOpen} onClick={() => setInfoOpen(!infoOpen)}>
-            <Info size={16} />{infoOpen ? "收起信息" : "照片信息"}
+            <Info size={16} />{infoOpen ? tr("收起信息") : tr("照片信息")}
           </button>
           {!photo.video && (
             <label className="btn photo-face-toggle">
               <input type="checkbox" role="switch" checked={showFaces} onChange={e => setShowFaces(e.target.checked)} />
-              显示人脸
+              {tr("显示人脸")}
             </label>
           )}
         </div>
         <div className="actions">
-          <button className="btn" disabled={!previous} onClick={previous}><ChevronLeft size={16} />上一项</button>
-          <button className="btn" disabled={!next} onClick={next}>下一项<ChevronRight size={16} /></button>
+          <button className="btn" disabled={!previous} onClick={previous}><ChevronLeft size={16} />{tr("上一项")}</button>
+          <button className="btn" disabled={!next} onClick={next}>{tr("下一项")}<ChevronRight size={16} /></button>
         </div>
       </div>
     </Dialog>

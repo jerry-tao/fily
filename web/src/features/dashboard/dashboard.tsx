@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslation } from "@/i18n/provider";
 import { useQuery } from "@tanstack/react-query";
 import {
   Activity,
@@ -34,7 +35,7 @@ const taskTypes = {
   indexPhoto: { title: "照片索引", icon: Images },
   indexMedia: { title: "媒体索引", icon: Film },
   indexMusic: { title: "音乐索引", icon: Music2 },
-};
+} as const;
 
 function Metric({
   label,
@@ -47,6 +48,7 @@ function Metric({
   icon: LucideIcon;
   color: string;
 }) {
+  const tr = useTranslation();
   return (
     <div className="metric">
       <div className={`metric-icon ${color}`}>
@@ -54,7 +56,7 @@ function Metric({
       </div>
       <div>
         <span>{label}</span>
-        <strong>{value?.toLocaleString("zh-CN") ?? "—"}</strong>
+        <strong>{value?.toLocaleString(tr.locale) ?? "—"}</strong>
       </div>
     </div>
   );
@@ -88,52 +90,56 @@ function TaskRow({
 }
 
 function ScheduledTask({ task }: { task: BackgroundTask }) {
+  const tr = useTranslation();
   const { running, pending, nextRun } = task;
   const details = [];
-  if (running || pending) details.push(`运行 ${running} · 排队 ${pending}`);
+  if (running || pending) details.push(tr("运行 {0} · 排队 {1}", running, pending));
   if (task.name === "indexMedia") {
-    details.push("随存储桶更新，每小时复查");
+    details.push(tr("随存储桶更新，每小时复查"));
   } else {
-    details.push(nextRun ? `下次调度 ${formatTime(nextRun)}` : "未安排定时调度");
+    details.push(nextRun ? tr("下次调度 {0}", formatTime(nextRun, tr.locale)) : tr("未安排定时调度"));
   }
   return (
     <TaskRow
-      {...taskTypes[task.name]}
+      icon={taskTypes[task.name].icon}
+      title={tr(taskTypes[task.name].title)}
       detail={details.join(" · ")}
-      status={running ? "运行中" : pending ? "排队中" : "空闲"}
+      status={running ? tr("运行中") : pending ? tr("排队中") : tr("空闲")}
       tone={running ? "active" : pending ? "waiting" : ""}
     />
   );
 }
 
 function FaceTask({ data }: { data: PeopleStatus }) {
-  let status = "空闲";
+  const tr = useTranslation();
+  let status = tr("空闲");
   let tone = "";
-  if (!data.available) status = "不可用";
+  if (!data.available) status = tr("不可用");
   else if (data.running) {
-    status = "运行中";
+    status = tr("运行中");
     tone = "active";
-  } else if (!data.enabled) status = "已暂停";
+  } else if (!data.enabled) status = tr("已暂停");
   else if (data.issue) {
-    status = "异常";
+    status = tr("异常");
     tone = "problem";
   } else if (data.pending) {
-    status = "排队中";
+    status = tr("排队中");
     tone = "waiting";
   }
-  const progress = `待扫描 ${data.pending} · 已完成 ${data.done} · 失败 ${data.failed}`;
-  return <TaskRow title="人脸识别" icon={ScanFace} status={status} tone={tone} detail={progress} />;
+  const progress = tr("待扫描 {0} · 已完成 {1} · 失败 {2}", data.pending, data.done, data.failed);
+  return <TaskRow title={tr("人脸识别")} icon={ScanFace} status={status} tone={tone} detail={progress} />;
 }
 
 function StorageUsage({ buckets, total }: { buckets: Bucket[]; total: number }) {
+  const tr = useTranslation();
   const largest = [...buckets].sort((a, b) => b.size - a.size || a.id - b.id).slice(0, 5);
   if (!largest.length)
     return (
       <div className="empty compact">
         <Database size={24} />
-        <h3>还没有存储桶</h3>
+        <h3>{tr("还没有存储桶")}</h3>
         <Link className="btn" href="/buckets?create=1">
-          新建存储桶
+          {tr("新建存储桶")}
         </Link>
       </div>
     );
@@ -155,6 +161,7 @@ function StorageUsage({ buckets, total }: { buckets: Bucket[]; total: number }) 
 }
 
 export function Dashboard() {
+  const tr = useTranslation();
   const buckets = useQuery({ ...bucketsQuery, refetchInterval: 30_000 });
   const library = useQuery({
     queryKey: ["photo-library", "total"],
@@ -171,8 +178,8 @@ export function Dashboard() {
   return (
     <>
       <PageHeading
-        title="仪表盘"
-        description="查看工作空间的存储用量、照片库和后台任务。"
+        title={tr("仪表盘")}
+        description={tr("查看工作空间的存储用量、照片库和后台任务。")}
         action={
           <button
             className="btn"
@@ -180,24 +187,24 @@ export function Dashboard() {
             onClick={() => queries.forEach((q) => void q.refetch())}
           >
             <RotateCw size={15} className={fetching ? "spin" : ""} />
-            刷新
+            {tr("刷新")}
           </button>
         }
       />
       <div className="metrics dashboard-metrics">
-        <Metric label="存储桶" value={buckets.data?.length} icon={Database} color="" />
+        <Metric label={tr("存储桶")} value={buckets.data?.length} icon={Database} color="" />
         <Metric
-          label="已索引大小"
+          label={tr("已索引大小")}
           value={bytes === undefined ? undefined : formatBytes(bytes)}
           icon={HardDrive}
           color="amber"
         />
-        <Metric label="照片与视频" value={library.data?.total} icon={Images} color="blue" />
-        <Metric label="备份目标" value={targets} icon={ArchiveRestore} color="violet" />
+        <Metric label={tr("照片与视频")} value={library.data?.total} icon={Images} color="blue" />
+        <Metric label={tr("备份目标")} value={targets} icon={ArchiveRestore} color="violet" />
       </div>
       {library.isError && (
         <QueryError
-          error={new Error(`照片库统计：${library.error.message}`)}
+          error={new Error(tr("照片库统计：{0}", tr.message(library.error.message)))}
           retry={library.refetch}
         />
       )}
@@ -206,9 +213,9 @@ export function Dashboard() {
           <div className="panel-bar">
             <h2>
               <Activity size={19} />
-              后台任务
+              {tr("后台任务")}
             </h2>
-            <small>每 10 秒刷新</small>
+            <small>{tr("每 10 秒刷新")}</small>
           </div>
           {tasks.isPending && <Loading />}
           {tasks.isError && <QueryError error={tasks.error} retry={tasks.refetch} />}
@@ -221,7 +228,7 @@ export function Dashboard() {
           {faces.isPending && <Loading />}
           {faces.isError && (
             <QueryError
-              error={new Error(`人脸识别：${faces.error.message}`)}
+              error={new Error(tr("人脸识别：{0}", tr.message(faces.error.message)))}
               retry={faces.refetch}
             />
           )}
@@ -230,10 +237,10 @@ export function Dashboard() {
           <div className="panel-bar">
             <h2>
               <Layers3 size={19} />
-              存储用量
+              {tr("存储用量")}
             </h2>
             <Link className="section-link" href="/buckets">
-              全部存储桶
+              {tr("全部存储桶")}
               <ArrowUpRight size={14} />
             </Link>
           </div>
@@ -247,15 +254,15 @@ export function Dashboard() {
         </section>
         <section className="panel notifications-panel">
           <div className="panel-bar">
-            <h2><Bell size={19} />任务通知</h2>
-            <small>最近 20 条</small>
+            <h2><Bell size={19} />{tr("任务通知")}</h2>
+            <small>{tr("最近 20 条")}</small>
           </div>
           {notifications.isPending ? (
             <Loading />
           ) : notifications.isError ? (
             <QueryError error={notifications.error} retry={notifications.refetch} />
           ) : notifications.data.length === 0 ? (
-            <p className="empty compact">暂无任务通知</p>
+            <p className="empty compact">{tr("暂无任务通知")}</p>
           ) : (
             <NotificationList items={notifications.data} />
           )}

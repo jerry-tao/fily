@@ -19,6 +19,9 @@
 .music-queue header {
   justify-content: space-between;
 }
+.music-heading { flex-wrap: wrap; }
+.music-toolbar .search { flex: 1 1 220px; max-width: 100%; }
+.music-toolbar .search input { width: 100%; min-width: 0; }
 .music-heading p,
 .music-row small,
 .album-card small,

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/jerry-tao/fily/cmd/commands/internal/locale"
 	"github.com/jerry-tao/fily/pkg/synced"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
@@ -24,15 +25,15 @@ func executeKey(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Println("Key:", key)
+	fmt.Println(locale.Text(cmd, "Key:", "密钥："), key)
 	return nil
 }
 
 // Recovery commands accept a plain Base64 key or an existing JSON configuration.
-func loadRecoveryService() (*synced.Service, error) {
+func loadRecoveryService(cmd *cobra.Command) (*synced.Service, error) {
 	path := viper.GetString("config")
 	if path == "" {
-		return nil, errors.New("config is required")
+		return nil, errors.New(locale.Text(cmd, "config is required", "请使用 --config 指定配置或密钥文件"))
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {

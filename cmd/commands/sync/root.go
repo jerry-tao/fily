@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/jerry-tao/fily/cmd/commands/internal/locale"
 	"github.com/jerry-tao/fily/pkg/synced"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
@@ -44,11 +45,11 @@ func Command() *cobra.Command {
 func exectueSync(cmd *cobra.Command, args []string) error {
 	configFile := viper.GetString("config")
 	if configFile == "" {
-		return errors.New("config is required")
+		return errors.New(locale.Text(cmd, "config is required", "请使用 --config 指定配置或密钥文件"))
 	}
 	file, err := os.Open(configFile)
 	if err != nil {
-		panic(err)
+		return fmt.Errorf(locale.Text(cmd, "cannot open config: %w", "无法打开配置文件：%w"), err)
 	}
 
 	defer file.Close()
@@ -68,7 +69,7 @@ func exectueSync(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	fmt.Println("sync done")
+	fmt.Println(locale.Text(cmd, "sync done", "同步完成"))
 
 	return nil
 }

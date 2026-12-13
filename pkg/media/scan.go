@@ -275,6 +275,7 @@ func (c *collection) episodes(dir string) {
 				season.NFO = ""
 			}
 			season.Metadata = sn.metadata(title)
+			season.GeneratedTitle = first(sn.Title, sn.LocalTitle, sn.Name) == ""
 			c.artwork(season, sn, dir, "", dir != showDir)
 			if season.Poster == "" {
 				season.Poster = c.image(showDir, fmt.Sprintf("season%02d-poster", v.Season))

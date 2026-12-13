@@ -122,7 +122,8 @@ func (s *APIService) clearSyncKey(w http.ResponseWriter, r *http.Request) {
 		Fingerprint  string `json:"fingerprint"`
 		Confirmation string `json:"confirmation"`
 	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&input); err != nil || input.Confirmation != "确认删除" || input.Fingerprint == "" {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&input); err != nil ||
+		(input.Confirmation != "确认删除" && input.Confirmation != "DELETE") || input.Fingerprint == "" {
 		ErrorResponse(NewHTTPError(400, 400, "请输入“确认删除”并确认当前密钥。"), w)
 		return
 	}

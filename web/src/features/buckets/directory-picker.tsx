@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslation } from "@/i18n/provider";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowUp, ChevronRight, FileLock2, Folder, FolderOpen, FolderPlus, HardDrive } from "lucide-react";
 import { useId, useState } from "react";
@@ -33,6 +34,7 @@ export function DirectoryField({
   value: string;
   browse: () => void;
 }) {
+  const tr = useTranslation();
   const id = useId();
   return (
     <div className="directory-field">
@@ -42,12 +44,12 @@ export function DirectoryField({
         type="button"
         className="directory-trigger"
         aria-haspopup="dialog"
-        aria-label={`${label}，${value || "选择文件夹"}`}
+        aria-label={tr("{0}，{1}", label, value || tr("选择文件夹"))}
         title={value || undefined}
         onClick={browse}
       >
         <FolderOpen size={17} />
-        <span className={value ? undefined : "placeholder"}>{value || "选择文件夹"}</span>
+        <span className={value ? undefined : "placeholder"}>{value || tr("选择文件夹")}</span>
         <ChevronRight size={15} />
       </button>
     </div>
@@ -69,6 +71,7 @@ export function DirectoryPicker({
   select: (path: string) => void;
   close: () => void;
 }) {
+  const tr = useTranslation();
   const [path, setPath] = useState(() => {
     if (!absolutePath(initialPath)) return "/";
     return includeEncryptedFiles && /\.bin$/i.test(initialPath)
@@ -108,7 +111,7 @@ export function DirectoryPicker({
 
   return (
     <Dialog
-      title={mode === "create" ? "新建文件夹" : `选择${label}`}
+      title={mode === "create" ? tr("新建文件夹") : tr("选择{0}", label)}
       close={close}
       busy={create.isPending}
       className="directory-dialog"
@@ -122,10 +125,10 @@ export function DirectoryPicker({
           }}
         >
           <p className="directory-parent">
-            创建位置 <code>{path}</code>
+            {tr("创建位置 ")}<code>{path}</code>
           </p>
           <label>
-            文件夹名称
+            {tr("文件夹名称")}
             <input
               required
               autoFocus
@@ -136,11 +139,11 @@ export function DirectoryPicker({
                 if (create.isError) create.reset();
               }}
             />
-            <small>确认后会立即在服务器上创建此文件夹。</small>
+            <small>{tr("确认后会立即在服务器上创建此文件夹。")}</small>
           </label>
           {create.isError && (
             <p role="alert" className="error-text">
-              {create.error.message}
+              {tr.message(create.error.message)}
             </p>
           )}
           <div className="actions">
@@ -150,10 +153,10 @@ export function DirectoryPicker({
               disabled={create.isPending}
               onClick={() => setMode("browse")}
             >
-              返回浏览
+              {tr("返回浏览")}
             </button>
             <button className="btn primary" disabled={create.isPending || !folderName.trim()}>
-              {create.isPending ? "创建中…" : "创建并选中"}
+              {create.isPending ? tr("创建中…") : tr("创建并选中")}
             </button>
           </div>
         </form>
@@ -172,15 +175,15 @@ export function DirectoryPicker({
           }}
         >
           <label>
-            服务器绝对路径
+            {tr("服务器绝对路径")}
             <input autoFocus required value={draft} onChange={(e) => setDraft(e.target.value)} />
           </label>
           <div className="actions">
             <button type="button" className="btn" onClick={() => setMode("browse")}>
-              返回浏览
+              {tr("返回浏览")}
             </button>
             <button className="btn primary" disabled={!absolutePath(draft.trim())}>
-              {selectDirectly ? "使用此路径" : "浏览此目录"}
+              {selectDirectly ? tr("使用此路径") : tr("浏览此目录")}
             </button>
           </div>
         </form>
@@ -190,8 +193,8 @@ export function DirectoryPicker({
             <button
               type="button"
               className="icon-btn"
-              aria-label="返回服务器根目录"
-              title="服务器根目录"
+              aria-label={tr("返回服务器根目录")}
+              title={tr("服务器根目录")}
               disabled={path === "/"}
               onClick={() => setPath("/")}
             >
@@ -200,15 +203,15 @@ export function DirectoryPicker({
             <button
               type="button"
               className="icon-btn"
-              aria-label="上一级目录"
-              title="上一级目录"
+              aria-label={tr("上一级目录")}
+              title={tr("上一级目录")}
               disabled={path === "/"}
               onClick={() => setPath(parentDirectory(path))}
             >
               <ArrowUp size={17} />
             </button>
             <span aria-live="polite" className="directory-current">
-              {driveList && listing.isSuccess ? "服务器磁盘" : path}
+              {driveList && listing.isSuccess ? tr("服务器磁盘") : path}
             </span>
             {!includeEncryptedFiles && (
               <button
@@ -222,7 +225,7 @@ export function DirectoryPicker({
                 }}
               >
                 <FolderPlus size={15} />
-                新建文件夹
+                {tr("新建文件夹")}
               </button>
             )}
           </div>
@@ -232,7 +235,7 @@ export function DirectoryPicker({
             ) : listing.isError ? (
               <QueryError error={listing.error} retry={listing.refetch} />
             ) : folders.length || objects.length ? (
-              <ul aria-label={includeEncryptedFiles ? "子文件夹和加密文件" : "子文件夹"}>
+              <ul aria-label={includeEncryptedFiles ? tr("子文件夹和加密文件") : tr("子文件夹")}>
                 {folders.map((entry) => (
                   <li key={entry.path}>
                     <button type="button" onClick={() => setPath(entry.path)}>
@@ -254,10 +257,10 @@ export function DirectoryPicker({
             ) : (
               <p>
                 {driveList
-                  ? "未找到可浏览的磁盘。"
+                  ? tr("未找到可浏览的磁盘。")
                   : includeEncryptedFiles
-                    ? "此处没有子文件夹或 .bin 文件。"
-                    : "此文件夹没有子文件夹。"}
+                    ? tr("此处没有子文件夹或 .bin 文件。")
+                    : tr("此文件夹没有子文件夹。")}
               </p>
             )}
           </div>
@@ -270,10 +273,10 @@ export function DirectoryPicker({
                 setMode("manual");
               }}
             >
-              输入路径
+              {tr("输入路径")}
             </button>
             <button className="btn" type="button" onClick={close}>
-              取消
+              {tr("取消")}
             </button>
             <button
               className="btn primary"
@@ -281,7 +284,7 @@ export function DirectoryPicker({
               disabled={!ready}
               onClick={() => select(path)}
             >
-              选择此文件夹
+              {tr("选择此文件夹")}
             </button>
           </div>
         </>

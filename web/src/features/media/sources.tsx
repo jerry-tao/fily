@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslation } from "@/i18n/provider";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loading, QueryError } from "@/components/workspace";
@@ -26,6 +27,7 @@ function useRefreshMedia() {
 }
 
 function ScanDetails({ source, legacy = false }: { source: Source; legacy?: boolean }) {
+  const tr = useTranslation();
   const [showIssues, setShowIssues] = useState(false);
   const refresh = useRefreshMedia();
   const change = useMutation({
@@ -50,9 +52,8 @@ function ScanDetails({ source, legacy = false }: { source: Source; legacy?: bool
     <div className="media-scan">
       <div className="media-toolbar">
         <p role="status">
-          {status[source.state] ?? source.state} · {source.count}{" "}
-          {source.kind === "movie" ? "部" : "集"}
-          {source.lastScan && " · 上次完成 " + new Date(source.lastScan).toLocaleString()}
+          {tr.message(status[source.state] ?? source.state)} · {source.kind === "movie" ? tr("{0} 部电影", source.count) : tr("{0} 集", source.count)}
+          {source.lastScan && tr(" · 上次完成 ") + new Date(source.lastScan).toLocaleString(tr.locale)}
         </p>
         <div className="actions">
           <button
@@ -60,26 +61,26 @@ function ScanDetails({ source, legacy = false }: { source: Source; legacy?: bool
             disabled={change.isPending || isScanning(source)}
             onClick={() => change.mutate("refresh")}
           >
-            重新扫描
+            {tr("重新扫描")}
           </button>
           <button
             className="btn"
             aria-expanded={showIssues}
             onClick={() => setShowIssues(!showIssues)}
           >
-            {showIssues ? "收起" : "查看"}扫描问题
+            {showIssues ? tr("收起扫描问题") : tr("查看扫描问题")}
           </button>
           {source.bucketId === 0 && source.state === "offline" && (
             <button
               className="btn"
               disabled={change.isPending}
               onClick={() => {
-                if (window.confirm("请核对挂载和内容。确认当前目录是原片库后，将按当前文件重建索引。")) {
+                if (window.confirm(tr("请核对挂载和内容。确认当前目录是原片库后，将按当前文件重建索引。"))) {
                   change.mutate("rebind");
                 }
               }}
             >
-              重新确认目录
+              {tr("重新确认目录")}
             </button>
           )}
           {legacy && (
@@ -87,18 +88,18 @@ function ScanDetails({ source, legacy = false }: { source: Source; legacy?: bool
               className="btn"
               disabled={change.isPending}
               onClick={() => {
-                if (window.confirm("移除「" + source.name + "」？原文件保留，重新添加时需选择整个存储桶。")) {
+                if (window.confirm(tr("移除「{0}」？原文件保留，重新添加时需选择整个存储桶。", source.name))) {
                   change.mutate("remove");
                 }
               }}
             >
-              移除
+              {tr("移除")}
             </button>
           )}
         </div>
       </div>
-      {source.message && <p className="error-text" role="alert">{source.message}</p>}
-      {change.error && <p className="error-text" role="alert">{change.error.message}</p>}
+      {source.message && <p className="error-text" role="alert">{tr.message(source.message)}</p>}
+      {change.error && <p className="error-text" role="alert">{tr.message(change.error.message)}</p>}
       {showIssues &&
         (issues.isPending ? (
           <Loading />
@@ -108,18 +109,19 @@ function ScanDetails({ source, legacy = false }: { source: Source; legacy?: bool
           <ul className="media-issues">
             {issues.data.map((i) => (
               <li key={i.path + i.reason}>
-                <code>{i.path}</code> · {i.reason}
+                <code>{i.path}</code> · {tr.message(i.reason)}
               </li>
             ))}
           </ul>
         ) : (
-          <p>没有扫描问题。</p>
+          <p>{tr("没有扫描问题。")}</p>
         ))}
     </div>
   );
 }
 
 export function MediaSources() {
+  const tr = useTranslation();
   const sources = useQuery(sourcesQuery);
   const refresh = useRefreshMedia();
   const [kinds, setKinds] = useState<Record<number, string>>({});
@@ -161,20 +163,20 @@ export function MediaSources() {
           if (partial.has(id)) {
             return {
               disabled: true,
-              details: <p className="media-scan">已收录该桶的子目录，移除对应来源后可勾选整个桶。</p>,
+              details: <p className="media-scan">{tr("已收录该桶的子目录，移除对应来源后可勾选整个桶。")}</p>,
             };
           }
           return {
             option: (
               <select
-                aria-label={name + " 的内容类型"}
+                aria-label={name + tr(" 的内容类型")}
                 value={source?.kind ?? kinds[id] ?? "movie"}
                 disabled={!!source}
-                title={source ? "取消勾选后可更改类型" : "内容类型"}
+                title={source ? tr("取消勾选后可更改类型") : tr("内容类型")}
                 onChange={(e) => setKinds({ ...kinds, [id]: e.target.value })}
               >
-                <option value="movie">电影</option>
-                <option value="show">剧集</option>
+                <option value="movie">{tr("电影")}</option>
+                <option value="show">{tr("剧集")}</option>
               </select>
             ),
             details: source && <ScanDetails key={source.id} source={source} />,
@@ -183,10 +185,10 @@ export function MediaSources() {
       />
       {legacy.length ? (
         <section className="panel source-settings media-legacy">
-          <h2>已有目录来源</h2>
+          <h2>{tr("已有目录来源")}</h2>
           {legacy.map((src) => (
             <article className="media-source" key={src.id}>
-              <strong>{src.name} · {src.kind === "movie" ? "电影" : "剧集"}</strong>
+              <strong>{src.name} · {src.kind === "movie" ? tr("电影") : tr("剧集")}</strong>
               <p>{src.path}</p>
               <ScanDetails source={src} legacy />
             </article>

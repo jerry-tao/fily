@@ -46,21 +46,22 @@ func New(root string, database db.Database) *Service {
 }
 
 type Track struct {
-	ID          string  `json:"id"`
-	FileID      int     `json:"fileId"`
-	Bucket      string  `json:"bucket"`
-	Path        string  `json:"path"`
-	Title       string  `json:"title"`
-	Artist      string  `json:"artist"`
-	Album       string  `json:"album"`
-	AlbumArtist string  `json:"albumArtist"`
-	Group       string  `json:"group"`
-	Disc        int     `json:"disc"`
-	Number      int     `json:"number"`
-	Start       float64 `json:"start"`
-	End         float64 `json:"end"`
-	Cover       bool    `json:"cover"`
-	Offline     bool    `json:"offline,omitempty"`
+	ID             string  `json:"id"`
+	FileID         int     `json:"fileId"`
+	Bucket         string  `json:"bucket"`
+	Path           string  `json:"path"`
+	Title          string  `json:"title"`
+	GeneratedTitle bool    `json:"generatedTitle,omitempty"`
+	Artist         string  `json:"artist"`
+	Album          string  `json:"album"`
+	AlbumArtist    string  `json:"albumArtist"`
+	Group          string  `json:"group"`
+	Disc           int     `json:"disc"`
+	Number         int     `json:"number"`
+	Start          float64 `json:"start"`
+	End            float64 `json:"end"`
+	Cover          bool    `json:"cover"`
+	Offline        bool    `json:"offline,omitempty"`
 }
 type record struct {
 	Meta          metadata
@@ -248,6 +249,7 @@ func makeRecord(f sourceFile, m metadata, cue cueSheet, cover, lyrics string) re
 		ct.ID = fmt.Sprintf("%d.%d", t.FileID, c.Number)
 		ct.Number = c.Number
 		ct.Artist = first(c.Artist, cue.Artist, t.Artist)
+		ct.GeneratedTitle = strings.TrimSpace(c.Title) == ""
 		ct.Title = first(c.Title, fmt.Sprintf("第 %d 首", c.Number))
 		ct.Start = c.Start
 		if i+1 < len(cue.Tracks) {

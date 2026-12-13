@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslation } from "@/i18n/provider";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Film, FolderCog } from "lucide-react";
@@ -33,6 +34,7 @@ export function Poster({ item }: { item: MediaItem }) {
 }
 
 export function MediaLibrary() {
+  const tr = useTranslation();
   const [kind, setKind] = useState("movie");
   const [search, setSearch] = useState("");
   const [offset, setOffset] = useState(0);
@@ -54,20 +56,20 @@ export function MediaLibrary() {
   return (
     <>
       <PageHeading
-        title="媒体"
-        description="浏览电影与剧集。"
+        title={tr("媒体")}
+        description={tr("浏览电影与剧集。")}
         action={
           <Link className="btn" href="/settings/media">
             <FolderCog size={16} />
-            管理来源
+            {tr("管理来源")}
           </Link>
         }
       />
       <div className="media-toolbar">
         <div className="actions">
           {[
-            ["movie", "电影"],
-            ["show", "剧集"],
+            ["movie", tr("电影")],
+            ["show", tr("剧集")],
           ].map(([value, label]) => (
             <button
               className={"btn" + (kind === value ? " primary" : "")}
@@ -84,8 +86,8 @@ export function MediaLibrary() {
         </div>
         <input
           type="search"
-          aria-label="搜索影视"
-          placeholder="搜索片名、原名或文件名"
+          aria-label={tr("搜索影视")}
+          placeholder={tr("搜索片名、原名或文件名")}
           value={search}
           onChange={(e) => {
             setOffset(0);
@@ -94,7 +96,7 @@ export function MediaLibrary() {
         />
       </div>
       {scanning && (
-        <p role="status" className="media-scan-status">正在后台扫描，完成后会自动更新。</p>
+        <p role="status" className="media-scan-status">{tr("正在后台扫描，完成后会自动更新。")}</p>
       )}
       {catalog.isPending ? (
         <Loading />
@@ -124,10 +126,10 @@ export function MediaLibrary() {
       ) : scanning ? null : (
         <div className="empty">
           <Film />
-          <h3>{search ? "没有匹配的影片" : "片库中暂无条目"}</h3>
+          <h3>{search ? tr("没有匹配的影片") : tr("片库中暂无条目")}</h3>
           {!search && (
             <Link className="btn" href="/settings/media">
-              查看媒体来源
+              {tr("查看媒体来源")}
             </Link>
           )}
         </div>
@@ -139,15 +141,15 @@ export function MediaLibrary() {
             disabled={!offset}
             onClick={() => setOffset(offset - 60)}
           >
-            上一页
+            {tr("上一页")}
           </button>
-          <span>第 {Math.floor(offset / 60) + 1} 页</span>
+          <span>{tr("第 {0} 页", Math.floor(offset / 60) + 1)}</span>
           <button
             className="btn"
             disabled={!catalog.data?.more}
             onClick={() => setOffset(offset + 60)}
           >
-            下一页
+            {tr("下一页")}
           </button>
         </div>
       )}

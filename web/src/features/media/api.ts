@@ -17,6 +17,8 @@ export type MediaItem = {
   sourceId: number;
   kind: string;
   title: string;
+  generatedTitle?: boolean;
+  nfo?: string;
   original?: string;
   year?: string;
   plot?: string;

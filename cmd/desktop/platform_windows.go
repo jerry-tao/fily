@@ -30,9 +30,20 @@ func printVersion() {
 	fmt.Fprintln(console, pkg.VersionString())
 }
 
+func systemLocale() string {
+	id, _, _ := windows.NewLazySystemDLL("kernel32.dll").NewProc("GetUserDefaultUILanguage").Call()
+	if id&0x3ff == 0x09 { // PRIMARYLANGID, LANG_ENGLISH
+		return "en"
+	}
+	return "zh-CN"
+}
+
 func dataDir() (string, error) {
 	base := os.Getenv("LOCALAPPDATA")
 	if base == "" {
+		if systemLocale() == "en" {
+			return "", errors.New("Local application data folder not found")
+		}
 		return "", errors.New("未找到本地应用数据目录")
 	}
 	return filepath.Join(base, "Fily", "Data"), nil

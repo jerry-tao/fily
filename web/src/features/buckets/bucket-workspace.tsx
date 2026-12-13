@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslation } from "@/i18n/provider";
 import { useQuery } from "@tanstack/react-query";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import type { ReactNode } from "react";
@@ -7,6 +8,7 @@ import { BucketPicker, EmptyBuckets, Loading, QueryError } from "@/components/wo
 import { bucketsQuery, type Bucket } from "./api";
 
 export function BucketWorkspace({ children }: { children: (bucket: Bucket) => ReactNode }) {
+  const tr = useTranslation();
   const buckets = useQuery(bucketsQuery);
   const params = useSearchParams();
   const pathname = usePathname();
@@ -25,9 +27,9 @@ export function BucketWorkspace({ children }: { children: (bucket: Bucket) => Re
   if (!selected)
     return (
       <div className="error-box" role="alert">
-        找不到该存储桶。
+        {tr("找不到该存储桶。")}
         <button className="btn" onClick={() => router.replace(pathname)}>
-          返回存储桶选择
+          {tr("返回存储桶选择")}
         </button>
       </div>
     );

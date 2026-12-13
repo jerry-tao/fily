@@ -1,10 +1,12 @@
 "use client";
 
+import { useTranslation } from "@/i18n/provider";
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Dialog, Loading, QueryError } from "@/components/workspace";
 import {
   applyMetadata,
+  trackTitle,
   libraryQuery,
   previewMetadata,
   tagLabels,
@@ -20,13 +22,14 @@ type Props = {
   items: Track[];
   album: boolean;
   songs: Track[];
-  close: (message?: string) => void;
+  close: (message?: string | number) => void;
 };
 const keys = Object.keys(tagLabels) as TagKey[];
-const label = (v?: string | null) => v || "未填写";
 
 export function MetadataEditor({ items, album, songs, close }: Props) {
+  const tr = useTranslation();
   const client = useQueryClient();
+  const label = (v?: string | null) => v || tr("未填写");
   const coll = useCollection();
   const [personal, setPersonal] = useState(false);
   const [group, setGroup] = useState<string>();
@@ -163,7 +166,7 @@ export function MetadataEditor({ items, album, songs, close }: Props) {
       }
       void client.invalidateQueries({ queryKey: libraryQuery.queryKey });
       if (response.every((r) => r.tracks) && response.length === patches.length)
-        close("已同步 " + (completed + response.length) + " 个文件。");
+        close(completed + response.length);
     } catch {
       /* The mutation retains the error and the draft. */
     }
@@ -171,11 +174,11 @@ export function MetadataEditor({ items, album, songs, close }: Props) {
 
   return (
     <Dialog
-      title={personal ? "个人显示偏好" : album ? "整理专辑" : "整理曲目"}
+      title={personal ? tr("个人显示偏好") : album ? tr("整理专辑") : tr("整理曲目")}
       busy={busy}
       className="metadata-dialog"
       close={() =>
-        close(completed ? "已同步 " + completed + " 个文件。" : undefined)
+        close(completed || undefined)
       }
     >
       <div className="metadata-tabs">
@@ -185,7 +188,7 @@ export function MetadataEditor({ items, album, songs, close }: Props) {
           aria-pressed={!personal}
           onClick={() => setPersonal(false)}
         >
-          文件标签
+          {tr("文件标签")}
         </button>
         <button
           type="button"
@@ -193,56 +196,56 @@ export function MetadataEditor({ items, album, songs, close }: Props) {
           aria-pressed={personal}
           onClick={() => setPersonal(true)}
         >
-          个人显示
+          {tr("个人显示")}
         </button>
       </div>
       {personal ? (
         <div className="form">
-          <p>仅影响你的分组和封面显示。文件标签保持原样。</p>
+          <p>{tr("仅影响你的分组和封面显示。文件标签保持原样。")}</p>
           <label>
-            专辑归属
+            {tr("专辑归属")}
             <select
               value={group ?? "keep"}
               onChange={(e) =>
                 setGroup(e.target.value === "keep" ? undefined : e.target.value)
               }
             >
-              <option value="keep">保持当前分组</option>
-              <option value="">恢复文件分组</option>
+              <option value="keep">{tr("保持当前分组")}</option>
+              <option value="">{tr("恢复文件分组")}</option>
               {[...new Map(songs.map((t) => [t.group, t])).values()].map(
                 (t) => (
                   <option key={t.group} value={t.group}>
-                    {t.album || "未归档专辑"} · {t.albumArtist || t.bucket}
+                    {t.album || tr("未归档专辑")} · {t.albumArtist || t.bucket}
                   </option>
                 ),
               )}
-              <option value={"manual:" + items[0].id}>拆分为独立专辑</option>
+              <option value={"manual:" + items[0].id}>{tr("拆分为独立专辑")}</option>
             </select>
           </label>
           <label>
-            封面
+            {tr("封面")}
             <select
               value={coverId ?? ""}
               onChange={(e) =>
                 setCoverId(e.target.value ? Number(e.target.value) : undefined)
               }
             >
-              <option value="">保持当前封面</option>
-              <option value="0">恢复文件封面</option>
+              <option value="">{tr("保持当前封面")}</option>
+              <option value="0">{tr("恢复文件封面")}</option>
               {[
                 ...new Map(
                   songs.filter((t) => t.cover).map((t) => [t.fileId, t]),
                 ).values(),
               ].map((t) => (
                 <option key={t.fileId} value={t.fileId}>
-                  {t.album} · {t.title}
+                  {t.album} · {trackTitle(t, tr)}
                 </option>
               ))}
             </select>
           </label>
           {coll.error && (
             <p role="alert" className="error-text">
-              {coll.error.message}
+              {tr.message(coll.error.message)}
             </p>
           )}
           <button
@@ -268,7 +271,7 @@ export function MetadataEditor({ items, album, songs, close }: Props) {
               )
             }
           >
-            保存个人偏好
+            {tr("保存个人偏好")}
           </button>
         </div>
       ) : coll.loading ? (
@@ -276,21 +279,20 @@ export function MetadataEditor({ items, album, songs, close }: Props) {
       ) : !acknowledged ? (
         <div className="form">
           <div className="metadata-notice" role="note">
-            <strong>保存标签会同步修改磁盘上的原文件</strong>
+            <strong>{tr("保存标签会同步修改磁盘上的原文件")}</strong>
             <p>
-              点击「写入文件」后，Fily 会把改动写入音频文件或对应的 CUE
-              文件。其他播放器和使用这些文件的人也会看到更改。
+              {tr("点击「写入文件」后，Fily 会把改动写入音频文件或对应的 CUE 文件。其他播放器和使用这些文件的人也会看到更改。")}
             </p>
-            <small>继续编辑不会写入文件。「个人显示」仅对你生效。</small>
+            <small>{tr("继续编辑不会写入文件。「个人显示」仅对你生效。")}</small>
           </div>
           {coll.error && (
             <p className="error-text" role="alert">
-              {coll.error.message}
+              {tr.message(coll.error.message)}
             </p>
           )}
           <div className="actions">
             <button className="btn" disabled={busy} onClick={() => close()}>
-              取消
+              {tr("取消")}
             </button>
             <button
               className="btn primary"
@@ -299,7 +301,7 @@ export function MetadataEditor({ items, album, songs, close }: Props) {
                 coll.save((c) => ({ ...c, metadataWriteAcknowledged: true }))
               }
             >
-              我已了解，继续编辑
+              {tr("我已了解，继续编辑")}
             </button>
           </div>
         </div>
@@ -310,27 +312,30 @@ export function MetadataEditor({ items, album, songs, close }: Props) {
       ) : (
         <div className="form">
           <div>
-            <strong>{album ? items.length + " 首曲目" : items[0].title}</strong>
+            <strong>{album ? tr("{0} 首曲目", items.length) : trackTitle(items[0], tr)}</strong>
             <small>
-              {!album && all[0] && fileName(all[0]) + " · "}文件修改对所有人可见
+              {!album && all[0] && fileName(all[0]) + " · "}{tr("文件修改对所有人可见")}
             </small>
             {all.some((p) => p.cue) && (
               <small>
                 {album
-                  ? "CUE 的全局修改会影响整张碟，包括继承歌手的分轨。"
-                  : "仅写入当前 CUE 分轨。共享信息请从「整理专辑」修改。"}
+                  ? tr("CUE 的全局修改会影响整张碟，包括继承歌手的分轨。")
+                  : tr("仅写入当前 CUE 分轨。共享信息请从「整理专辑」修改。")}
               </small>
             )}
             {album && (
               <small>
-                未修改的字段会保留各自原值。更改专辑名或专辑艺术家可能改变分组。
+                {tr("未修改的字段会保留各自原值。更改专辑名或专辑艺术家可能改变分组。")}
               </small>
             )}
           </div>
           {fields.map((k) => {
             const initial = editable[0]?.values?.[k] ?? "";
             const mixed = common(k).size > 1;
-            const fallback = editable[0]?.fallback?.[k];
+            const rawFallback = editable[0]?.fallback?.[k];
+            const fallback = k === "title" && editable[0]?.cue && rawFallback
+              ? tr.message(rawFallback)
+              : rawFallback;
             const old = legacy?.[k];
             const value =
               draft[k] === undefined
@@ -340,16 +345,16 @@ export function MetadataEditor({ items, album, songs, close }: Props) {
                 : (draft[k] ?? "");
             return (
               <div key={k} className="metadata-field">
-                <label htmlFor={"tag-" + k}>{tagLabels[k]}</label>
+                <label htmlFor={"tag-" + k}>{tr(tagLabels[k])}</label>
                 <div>
                   {draft[k] !== undefined && (
                     <button disabled={busy} onClick={() => update(k)}>
-                      撤销
+                      {tr("撤销")}
                     </button>
                   )}
                   {(initial || mixed) && draft[k] !== null && (
                     <button disabled={busy} onClick={() => update(k, null)}>
-                      删除标签
+                      {tr("删除标签")}
                     </button>
                   )}
                 </div>
@@ -360,31 +365,31 @@ export function MetadataEditor({ items, album, songs, close }: Props) {
                   maxLength={1024}
                   placeholder={
                     draft[k] === null
-                      ? "将删除此标签"
+                      ? tr("将删除此标签")
                       : mixed
-                        ? "多个值，默认保留"
+                        ? tr("多个值，默认保留")
                         : fallback
-                          ? "默认显示 " + fallback
-                          : "未填写"
+                          ? tr("默认显示 ") + fallback
+                          : tr("未填写")
                   }
                   onChange={(e) => update(k, e.target.value)}
                 />
                 {draft[k] !== undefined && (
                   <small>
-                    {mixed ? "原值各不相同" : "原值 " + label(initial)}
+                    {mixed ? tr("原值各不相同") : tr("原值 ") + label(initial)}
                     {draft[k] === null && fallback
-                      ? " · 删除后显示 " + fallback
+                      ? tr(" · 删除后显示 ") + fallback
                       : ""}
                   </small>
                 )}
                 {old !== undefined && old !== initial && (
                   <small>
-                    旧版整理值　{label(old)}{" "}
+                    {tr("旧版整理值　")}{label(old)}{" "}
                     <button
                       disabled={busy}
                       onClick={() => update(k, old || null)}
                     >
-                      采用旧值
+                      {tr("采用旧值")}
                     </button>
                   </small>
                 )}
@@ -393,9 +398,9 @@ export function MetadataEditor({ items, album, songs, close }: Props) {
           })}
           {legacy && keys.some((k) => legacy[k] !== undefined) && (
             <details>
-              <summary>处理旧版整理记录</summary>
+              <summary>{tr("处理旧版整理记录")}</summary>
               <small>
-                确认不再需要后，可移除这首歌的旧版文字记录。磁盘文件和个人显示偏好不变。
+                {tr("确认不再需要后，可移除这首歌的旧版文字记录。磁盘文件和个人显示偏好不变。")}
               </small>
               <button
                 className="btn"
@@ -411,7 +416,7 @@ export function MetadataEditor({ items, album, songs, close }: Props) {
                   })
                 }
               >
-                移除旧版文字记录
+                {tr("移除旧版文字记录")}
               </button>
             </details>
           )}
@@ -443,14 +448,14 @@ export function MetadataEditor({ items, album, songs, close }: Props) {
                       />{" "}
                       {fileName(p)}
                       {result?.tracks
-                        ? " · 已同步"
+                        ? tr(" · 已同步")
                         : p.cue
-                          ? " · CUE · " + p.affected + " 首"
+                          ? tr(" · CUE · {0} 首", p.affected ?? 1)
                           : ""}
                     </label>
                     {failed && (
                       <small role="alert" className="error-text">
-                        {failed}
+                        {tr.message(failed)}
                       </small>
                     )}
                     {selected &&
@@ -458,9 +463,9 @@ export function MetadataEditor({ items, album, songs, close }: Props) {
                         .filter((k) => changes[k] !== undefined)
                         .map((k) => (
                           <small key={k}>
-                            {tagLabels[k]}　
+                            {tr(tagLabels[k])}　
                             {label((result?.current ?? p).values?.[k])} →{" "}
-                            {changes[k] ?? "删除"}
+                            {changes[k] ?? tr("删除")}
                           </small>
                         ))}
                     {selected &&
@@ -468,12 +473,12 @@ export function MetadataEditor({ items, album, songs, close }: Props) {
                         ?.filter((k) => draft[k] !== undefined)
                         .map((k) => (
                           <div className="metadata-conflict" key={k}>
-                            <strong>{tagLabels[k]}发生冲突</strong>
-                            <small>打开时　{label(p.values?.[k])}</small>
+                            <strong>{tr("{0}发生冲突", tr(tagLabels[k]))}</strong>
+                            <small>{tr("打开时　")}{label(p.values?.[k])}</small>
                             <small>
-                              磁盘当前值　{label(result.current?.values?.[k])}
+                              {tr("磁盘当前值　")}{label(result.current?.values?.[k])}
                             </small>
-                            <small>我的修改　{draft[k] ?? "删除"}</small>
+                            <small>{tr("我的修改　")}{draft[k] ?? tr("删除")}</small>
                             <div className="inline-actions">
                               <button
                                 disabled={busy}
@@ -486,7 +491,7 @@ export function MetadataEditor({ items, album, songs, close }: Props) {
                                   }))
                                 }
                               >
-                                保留磁盘值
+                                {tr("保留磁盘值")}
                               </button>
                               <button
                                 disabled={busy}
@@ -499,7 +504,7 @@ export function MetadataEditor({ items, album, songs, close }: Props) {
                                   }))
                                 }
                               >
-                                使用我的修改
+                                {tr("使用我的修改")}
                               </button>
                             </div>
                           </div>
@@ -511,7 +516,7 @@ export function MetadataEditor({ items, album, songs, close }: Props) {
           )}
           {invalid && (
             <small className="error-text">
-              要清空字段，请选择「删除标签」。
+              {tr("要清空字段，请选择「删除标签」。")}
             </small>
           )}
           {(all.some((p) => p.error) ||
@@ -531,23 +536,23 @@ export function MetadataEditor({ items, album, songs, close }: Props) {
                 }
               }}
             >
-              重新读取磁盘，保留草稿
+              {tr("重新读取磁盘，保留草稿")}
             </button>
           )}
           {save.error && (
             <p className="error-text" role="alert">
-              {save.error.message}
+              {tr.message(save.error.message)}
             </p>
           )}
           <div className="metadata-footer">
             <small role="status">
               {busy
-                ? "正在保存…"
+                ? tr("正在保存…")
                 : unresolved
-                  ? "请先处理冲突"
+                  ? tr("请先处理冲突")
                   : patches.length
-                    ? patches.length + " 个文件 · " + affected + " 首曲目"
-                    : "没有待写入的改动"}
+                    ? tr("{0} 个文件 · {1} 首曲目", patches.length, affected)
+                    : tr("没有待写入的改动")}
             </small>
             <button
               className="btn primary"
@@ -557,12 +562,12 @@ export function MetadataEditor({ items, album, songs, close }: Props) {
               onClick={keepDisk ? () => close("已保留磁盘上的修改。") : write}
             >
               {keepDisk
-                ? "完成"
+                ? tr("完成")
                 : deleting
-                  ? "确认删除并写入"
+                  ? tr("确认删除并写入")
                   : album
-                    ? "确认写入文件"
-                    : "写入文件"}
+                    ? tr("确认写入文件")
+                    : tr("写入文件")}
             </button>
           </div>
         </div>

@@ -1,4 +1,5 @@
 "use client";
+import { useTranslation } from "@/i18n/provider";
 import Image from "next/image";
 import Link from "next/link";
 
@@ -23,6 +24,7 @@ import { usePlayer } from "./player";
 import { MetadataEditor } from "./metadata-editor";
 import {
   playlistId,
+  trackTitle,
   libraryQuery,
   useCollection,
   coverUrl,
@@ -54,6 +56,7 @@ function Artwork({ t }: { t: Track }) {
 const tabs = ["专辑", "艺术家", "歌曲", "文件夹", "歌单", "待整理"] as const;
 type Tab = (typeof tabs)[number];
 export function MusicLibrary() {
+  const tr = useTranslation();
   const library = useQuery(libraryQuery);
   const coll = useCollection();
   const p = usePlayer();
@@ -66,7 +69,7 @@ export function MusicLibrary() {
     album: boolean;
   } | null>(null);
   const [original, setOriginal] = useState(false);
-  const [saved, setSaved] = useState("");
+  const [saved, setSaved] = useState<string | number>("");
   const [playlistName, setPlaylistName] = useState("");
   const [naming, setNaming] = useState<"new" | "rename" | null>(null);
   if (library.isPending) return <Loading />;
@@ -108,13 +111,13 @@ export function MusicLibrary() {
     tab === "专辑"
       ? t.group
       : tab === "艺术家"
-        ? t.artist || "未知艺术家"
+        ? t.artist || "\0"
         : t.bucket + " · " + (t.path.slice(0, t.path.lastIndexOf("/")) || "/");
   const groupTitle = (t: Track) =>
-    tab === "专辑" ? t.album || "未归档专辑" : keyOf(t);
+    tab === "专辑" ? t.album || tr("未归档专辑") : t.artist || tr("未知艺术家");
   const term = search.trim().toLocaleLowerCase();
   const filtered = songs.filter((t) =>
-    [t.title, t.artist, t.album, t.albumArtist].some((v) =>
+    [trackTitle(t, tr), t.artist, t.album, t.albumArtist].some((v) =>
       v.toLocaleLowerCase().includes(term),
     ),
   );
@@ -166,12 +169,12 @@ export function MusicLibrary() {
     folders && group
       ? group
       : playlist
-        ? list?.name || "我的收藏"
+        ? list?.name || tr("我的收藏")
         : group && grouped && rows[0]
           ? groupTitle(rows[0])
           : term
-            ? "搜索结果"
-            : tab;
+            ? tr("搜索结果")
+            : tr(tab);
   function favorite(id: string) {
     coll.save((c) => {
       const f = c.favorites || [];
@@ -205,10 +208,10 @@ export function MusicLibrary() {
     <section className="music-library">
       <header className="music-heading">
         <div>
-          <h1>音乐库</h1>
+          <h1>{tr("音乐库")}</h1>
           <p>
-            {songs.length} 首歌曲 · {sourceCount} 个来源
-            {data.scanning && <span role="status"> · 正在后台扫描</span>}
+            {tr("{0} 首歌曲 · {1} 个来源", songs.length, sourceCount)}
+            {data.scanning && <span role="status">{tr(" · 正在后台扫描")}</span>}
           </p>
         </div>
         <div className="inline-actions">
@@ -217,16 +220,16 @@ export function MusicLibrary() {
             disabled={library.isFetching}
             onClick={() => library.refetch()}
           >
-            刷新
+            {tr("刷新")}
           </button>
           <Link className="btn" href="/settings/music">
             <FolderCog size={17} />
-            管理来源
+            {tr("管理来源")}
           </Link>
         </div>
       </header>
       <div className="music-toolbar">
-        <nav aria-label="音乐库视图">
+        <nav aria-label={tr("音乐库视图")}>
           {tabs.map((i) => (
             <button
               key={i}
@@ -237,15 +240,15 @@ export function MusicLibrary() {
                 setSearch("");
               }}
             >
-              {i}
+              {tr(i)}
             </button>
           ))}
         </nav>
         <label className="search">
           <Search size={16} />
           <input
-            aria-label="搜索音乐库"
-            placeholder="曲名、艺术家、专辑"
+            aria-label={tr("搜索音乐库")}
+            placeholder={tr("曲名、艺术家、专辑")}
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
@@ -253,7 +256,7 @@ export function MusicLibrary() {
       </div>
       {saved && (
         <p role="status" className="notice">
-          {saved}
+          {typeof saved === "number" ? tr("已同步 {0} 个文件。", saved) : tr.message(saved)}
         </p>
       )}
       {hasPreferences && (
@@ -266,17 +269,17 @@ export function MusicLibrary() {
               setGroup(null);
             }}
           />{" "}
-          仅看文件原始分组和封面
+          {tr("仅看文件原始分组和封面")}
         </label>
       )}
       {legacy.length > 0 && (
         <details className="notice">
-          <summary>旧版整理记录（{legacy.length} 首）</summary>
-          <p>曲库已使用文件信息。旧值仍保留，可逐首核对并选择要写入的字段。</p>
+          <summary>{tr("旧版整理记录（{0} 首）", legacy.length)}</summary>
+          <p>{tr("曲库已使用文件信息。旧值仍保留，可逐首核对并选择要写入的字段。")}</p>
           <div className="legacy-edits">
             {legacy.map((t) => (
               <button className="btn" key={t.id} onClick={() => edit([t])}>
-                {t.title} · {t.bucket}
+                {trackTitle(t, tr)} · {t.bucket}
                 {t.path}
               </button>
             ))}
@@ -285,22 +288,22 @@ export function MusicLibrary() {
       )}
       {data.warnings.length > 0 && (
         <details className="notice">
-          <summary>来源提示（{data.warnings.length}）</summary>
+          <summary>{tr("来源提示（{0}）", data.warnings.length)}</summary>
           {data.warnings.map((w, i) => (
-            <p key={i}>{w}</p>
+            <p key={i}>{tr.warning(w)}</p>
           ))}
         </details>
       )}
       {coll.error && (
         <p className="error-box" role="alert">
-          {coll.error.message}
+          {tr.message(coll.error.message)}
         </p>
       )}
       <header className="collection-heading">
         {group !== null && !term && (
           <button
             className="icon-btn"
-            aria-label="返回列表"
+            aria-label={tr("返回列表")}
             onClick={() =>
               setGroup(
                 folders && group.includes("/")
@@ -321,7 +324,7 @@ export function MusicLibrary() {
               setNaming("new");
             }}
           >
-            新建歌单
+            {tr("新建歌单")}
           </button>
         )}
         {list && playlist && (
@@ -332,7 +335,7 @@ export function MusicLibrary() {
               setNaming("rename");
             }}
           >
-            重命名
+            {tr("重命名")}
           </button>
         )}
         {tab === "专辑" && group && !term && rows.length > 0 && (
@@ -345,7 +348,7 @@ export function MusicLibrary() {
               )
             }
           >
-            整理专辑
+            {tr("整理专辑")}
           </button>
         )}
         {!showingGroups && rows.some((t) => t && !t.offline) && (
@@ -356,7 +359,7 @@ export function MusicLibrary() {
             }
           >
             <Play size={14} />
-            播放全部
+            {tr("播放全部")}
           </button>
         )}
       </header>
@@ -373,7 +376,7 @@ export function MusicLibrary() {
       {showingGroups && tab === "歌单" ? (
         <div className="album-grid">
           {[
-            { id: "favorites", name: "我的收藏", tracks: favorites },
+            { id: "favorites", name: tr("我的收藏"), tracks: favorites },
             ...lists,
           ].map((l) => (
             <button
@@ -385,7 +388,7 @@ export function MusicLibrary() {
                 {l.id === "favorites" ? <Heart /> : <ListPlus />}
               </div>
               <strong>{l.name}</strong>
-              <small>{l.tracks.length} 首</small>
+              <small>{tr("{0} 首", l.tracks.length)}</small>
             </button>
           ))}
         </div>
@@ -400,7 +403,7 @@ export function MusicLibrary() {
               <small>
                 {[
                   tab === "专辑" ? items[0].albumArtist : "",
-                  items.length + " 首",
+                  tr("{0} 首", items.length),
                 ]
                   .filter(Boolean)
                   .join(" · ")}
@@ -416,7 +419,7 @@ export function MusicLibrary() {
               group &&
               t?.disc &&
               t.disc !== rows[i - 1]?.disc ? (
-                <h3 className="disc-header">Disc {t.disc}</h3>
+                <h3 className="disc-header">{tr("第 {0} 张碟", t.disc)}</h3>
               ) : null}
               <div className="music-row">
                 <button
@@ -426,9 +429,9 @@ export function MusicLibrary() {
                 >
                   <span className="track-number">{t?.number || i + 1}</span>
                   <span>
-                    <strong>{t?.title || "已失效的曲目"}</strong>
+                    <strong>{t ? trackTitle(t, tr) : tr("已失效的曲目")}</strong>
                     <small>
-                      {t?.offline ? "来源离线" : t?.artist || t?.bucket}
+                      {t?.offline ? tr("来源离线") : t?.artist || t?.bucket}
                     </small>
                   </span>
                 </button>
@@ -438,7 +441,7 @@ export function MusicLibrary() {
                     <button
                       className="icon-btn"
                       aria-pressed={favorites.includes(t.id)}
-                      aria-label="收藏歌曲"
+                      aria-label={tr("收藏歌曲")}
                       onClick={() => favorite(t.id)}
                     >
                       <Heart
@@ -450,7 +453,7 @@ export function MusicLibrary() {
                     </button>
                     <button
                       className="icon-btn"
-                      aria-label={"操作 " + t.title}
+                      aria-label={tr("操作 ") + trackTitle(t, tr)}
                       onClick={() => setMenu(t)}
                     >
                       <MoreHorizontal size={18} />
@@ -459,7 +462,7 @@ export function MusicLibrary() {
                 )}
                 {playlist && group === "favorites" && !t && (
                   <button className="btn" onClick={() => favorite(ids[i])}>
-                    移除
+                    {tr("移除")}
                   </button>
                 )}
                 {playlist && list && (
@@ -467,7 +470,7 @@ export function MusicLibrary() {
                     <button
                       className="icon-btn"
                       disabled={!i}
-                      aria-label="歌单上移"
+                      aria-label={tr("歌单上移")}
                       onClick={() =>
                         changeList((old) => {
                           const v = [...old];
@@ -481,7 +484,7 @@ export function MusicLibrary() {
                     <button
                       className="icon-btn"
                       disabled={i === rows.length - 1}
-                      aria-label="歌单下移"
+                      aria-label={tr("歌单下移")}
                       onClick={() =>
                         changeList((old) => {
                           const v = [...old];
@@ -498,7 +501,7 @@ export function MusicLibrary() {
                         changeList((old) => old.filter((_, j) => j !== i))
                       }
                     >
-                      移除
+                      {tr("移除")}
                     </button>
                   </>
                 )}
@@ -511,21 +514,21 @@ export function MusicLibrary() {
           <Music2 size={38} />
           <h3>
             {!sourceCount
-              ? "添加第一个音乐来源"
+              ? tr("添加第一个音乐来源")
               : data.scanning && !songs.length
-                ? "正在扫描音乐，歌曲会陆续显示在这里"
-                : "暂无符合条件的音乐"}
+                ? tr("正在扫描音乐，歌曲会陆续显示在这里")
+                : tr("暂无符合条件的音乐")}
           </h3>
           {!sourceCount && (
             <Link className="btn primary" href="/settings/music">
-              选择存储桶
+              {tr("选择存储桶")}
             </Link>
           )}
         </div>
       )}
       {naming && (
         <Dialog
-          title={naming === "new" ? "新建歌单" : "重命名歌单"}
+          title={naming === "new" ? tr("新建歌单") : tr("重命名歌单")}
           close={() => setNaming(null)}
           busy={coll.busy}
         >
@@ -555,7 +558,7 @@ export function MusicLibrary() {
             }}
           >
             <label>
-              歌单名称
+              {tr("歌单名称")}
               <input
                 autoFocus
                 required
@@ -563,12 +566,12 @@ export function MusicLibrary() {
                 onChange={(e) => setPlaylistName(e.target.value)}
               />
             </label>
-            <button className="btn primary">保存</button>
+            <button className="btn primary">{tr("保存")}</button>
           </form>
         </Dialog>
       )}
       {menu && (
-        <Dialog title={menu.title} busy={coll.busy} close={() => setMenu(null)}>
+        <Dialog title={trackTitle(menu, tr)} busy={coll.busy} close={() => setMenu(null)}>
           <div className="music-menu">
             <button
               className="btn"
@@ -578,7 +581,7 @@ export function MusicLibrary() {
                 setMenu(null);
               }}
             >
-              下一首播放
+              {tr("下一首播放")}
             </button>
             <button
               className="btn"
@@ -588,13 +591,13 @@ export function MusicLibrary() {
                 setMenu(null);
               }}
             >
-              添加到队尾
+              {tr("添加到队尾")}
             </button>
             <button className="btn" onClick={() => edit([menu])}>
-              整理曲目信息
+              {tr("整理曲目信息")}
             </button>
             <label>
-              加入歌单
+              {tr("加入歌单")}
               <select
                 value=""
                 onChange={(e) => {
@@ -612,7 +615,7 @@ export function MusicLibrary() {
                   );
                 }}
               >
-                <option value="">选择歌单</option>
+                <option value="">{tr("选择歌单")}</option>
                 {lists.map((l) => (
                   <option key={l.id} value={l.id}>
                     {l.name}

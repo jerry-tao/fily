@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslation } from "@/i18n/provider";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArchiveRestore,
@@ -27,6 +28,7 @@ import { bindBucketMarker, bucketsQuery, removeBucket, runBucketTask, unbindBuck
 import { BucketForm } from "./bucket-form";
 
 function BucketActions({ bucket, children }: { bucket: Bucket; children: ReactNode }) {
+  const tr = useTranslation();
   const client = useQueryClient();
   const task = useMutation({
     mutationFn: (action: "scan" | "sync") => runBucketTask(bucket.id, action),
@@ -39,31 +41,32 @@ function BucketActions({ bucket, children }: { bucket: Bucket; children: ReactNo
       <div className="row-actions bucket-actions">
         <button
           className="btn"
-          aria-label={`立即扫描 ${bucket.name}`}
-          title={offline ? "请先连接并核对存储桶目录" : "扫描整个存储桶并更新文件索引"}
+          aria-label={tr("立即扫描 {0}", bucket.name)}
+          title={offline ? tr("请先连接并核对存储桶目录") : tr("扫描整个存储桶并更新文件索引")}
           disabled={Boolean(offline) || task.isPending}
           onClick={() => task.mutate("scan")}
         >
-          <FolderSearch size={15} />立即扫描
+          <FolderSearch size={15} />{tr("立即扫描")}
         </button>
         <button
           className="btn"
-          aria-label={`立即备份 ${bucket.name}`}
-          title={!hasTargets ? "请先编辑存储桶并添加备份地址" : offline ? "请先连接并核对存储桶目录" : "同步到已配置的备份地址"}
+          aria-label={tr("立即备份 {0}", bucket.name)}
+          title={!hasTargets ? tr("请先编辑存储桶并添加备份地址") : offline ? tr("请先连接并核对存储桶目录") : tr("同步到已配置的备份地址")}
           disabled={!hasTargets || Boolean(offline) || task.isPending}
           onClick={() => task.mutate("sync")}
         >
-          <HardDriveUpload size={15} />立即备份
+          <HardDriveUpload size={15} />{tr("立即备份")}
         </button>
         {children}
       </div>
-      {task.isSuccess && <small className="notice" role="status">{task.variables === "scan" ? "已提交扫描请求" : "已提交备份请求"}</small>}
-      {task.isError && <small className="error-text" role="alert">{task.error.message}</small>}
+      {task.isSuccess && <small className="notice" role="status">{task.variables === "scan" ? tr("已提交扫描请求") : tr("已提交备份请求")}</small>}
+      {task.isError && <small className="error-text" role="alert">{tr.message(task.error.message)}</small>}
     </>
   );
 }
 
 function BucketMarkerStatus({ bucket }: { bucket: Bucket }) {
+  const tr = useTranslation();
   const client = useQueryClient();
   const [confirming, setConfirming] = useState(false);
   const bind = useMutation({
@@ -75,20 +78,20 @@ function BucketMarkerStatus({ bucket }: { bucket: Bucket }) {
   });
   if (!bucket.markerStatus || bucket.markerStatus === "ready") return null;
   if (bucket.markerStatus !== "missing") {
-    return <p role="status">同步已暂停 · {bucket.markerStatus === "mismatch" ? "目录标记不匹配，请接回原盘。" : "无法读取目录标记，请检查挂载和权限。"}</p>;
+    return <p role="status">{tr("同步已暂停 · ")}{bucket.markerStatus === "mismatch" ? tr("目录标记不匹配，请接回原盘。") : tr("无法读取目录标记，请检查挂载和权限。")}</p>;
   }
   return (
     <>
-      <p role="status">同步已暂停 · 缺少目录标记。</p>
-      <button className="btn" onClick={() => setConfirming(true)}>核对目录</button>
+      <p role="status">{tr("同步已暂停 · 缺少目录标记。")}</p>
+      <button className="btn" onClick={() => setConfirming(true)}>{tr("核对目录")}</button>
       {confirming && (
-        <Dialog title="绑定存储桶目录" close={() => setConfirming(false)} busy={bind.isPending}>
+        <Dialog title={tr("绑定存储桶目录")} close={() => setConfirming(false)} busy={bind.isPending}>
           <p>{bucket.location}</p>
-          <p>请检查原盘已挂载，目录内容完整。绑定后将恢复索引和同步，备份中独有的文件可能被移除。</p>
-          {bind.error && <p role="alert" className="error-text">{bind.error.message}</p>}
+          <p>{tr("请检查原盘已挂载，目录内容完整。绑定后将恢复索引和同步，备份中独有的文件可能被移除。")}</p>
+          {bind.error && <p role="alert" className="error-text">{tr.message(bind.error.message)}</p>}
           <div className="actions">
-            <button className="btn" disabled={bind.isPending} onClick={() => setConfirming(false)}>取消</button>
-            <button className="btn primary" disabled={bind.isPending} onClick={() => bind.mutate()}>已核对，绑定此目录</button>
+            <button className="btn" disabled={bind.isPending} onClick={() => setConfirming(false)}>{tr("取消")}</button>
+            <button className="btn primary" disabled={bind.isPending} onClick={() => bind.mutate()}>{tr("已核对，绑定此目录")}</button>
           </div>
         </Dialog>
       )}
@@ -97,6 +100,7 @@ function BucketMarkerStatus({ bucket }: { bucket: Bucket }) {
 }
 
 function DeleteBucket({ bucket, close }: { bucket: Bucket; close: () => void }) {
+  const tr = useTranslation();
   const client = useQueryClient();
   const remove = useMutation({
     mutationFn: () => removeBucket(bucket.id),
@@ -113,19 +117,19 @@ function DeleteBucket({ bucket, close }: { bucket: Bucket; close: () => void }) 
     },
   });
   return (
-    <Dialog title="移除存储桶" close={close} busy={remove.isPending}>
-      <p>将「{bucket.name}」及其文件索引从 Fily 移除。磁盘文件会保留在原目录。</p>
+    <Dialog title={tr("移除存储桶")} close={close} busy={remove.isPending}>
+      <p>{tr("将「{0}」及其文件索引从 Fily 移除。磁盘文件会保留在原目录。", bucket.name)}</p>
       {remove.error && (
         <p role="alert" className="error-text">
-          {remove.error.message}
+          {tr.message(remove.error.message)}
         </p>
       )}
       <div className="actions">
         <button className="btn" onClick={close} disabled={remove.isPending}>
-          取消
+          {tr("取消")}
         </button>
         <button className="btn danger" disabled={remove.isPending} onClick={() => remove.mutate()}>
-          确认移除
+          {tr("确认移除")}
         </button>
       </div>
     </Dialog>
@@ -133,6 +137,7 @@ function DeleteBucket({ bucket, close }: { bucket: Bucket; close: () => void }) 
 }
 
 function BucketEncryption({ bucket, close }: { bucket: Bucket; close: () => void }) {
+  const tr = useTranslation();
   const client = useQueryClient();
   const targets = bucket.backups?.filter((target) => target.encrypted) ?? [];
   const unbind = useMutation({
@@ -145,10 +150,10 @@ function BucketEncryption({ bucket, close }: { bucket: Bucket; close: () => void
     },
   });
   return (
-    <Dialog title={`加密绑定 · ${bucket.name}`} close={close} busy={unbind.isPending}>
+    <Dialog title={tr("加密绑定 · {0}", bucket.name)} close={close} busy={unbind.isPending}>
       {targets.length ? (
         <>
-          <p>解除后，此桶将停止向以下目录自动加密同步。已有备份保留在原目录，恢复时仍需原密钥。</p>
+          <p>{tr("解除后，此桶将停止向以下目录自动加密同步。已有备份保留在原目录，恢复时仍需原密钥。")}</p>
           <ul className="path-cell">
             {targets.map((target, index) => (
               <li key={index}>{target.location}</li>
@@ -156,16 +161,16 @@ function BucketEncryption({ bucket, close }: { bucket: Bucket; close: () => void
           </ul>
         </>
       ) : (
-        <p role="status">此存储桶已无加密绑定。</p>
+        <p role="status">{tr("此存储桶已无加密绑定。")}</p>
       )}
       {unbind.error && (
         <p className="error-text" role="alert">
-          {unbind.error.message}
+          {tr.message(unbind.error.message)}
         </p>
       )}
       <div className="actions">
         <button className="btn" onClick={close} disabled={unbind.isPending}>
-          关闭
+          {tr("关闭")}
         </button>
         {targets.length ? (
           <button
@@ -173,11 +178,11 @@ function BucketEncryption({ bucket, close }: { bucket: Bucket; close: () => void
             disabled={unbind.isPending}
             onClick={() => unbind.mutate()}
           >
-            {unbind.isPending ? "正在解除…" : "解除此桶的加密绑定"}
+            {unbind.isPending ? tr("正在解除…") : tr("解除此桶的加密绑定")}
           </button>
         ) : (
           <Link className="btn primary" href="/settings/keys">
-            返回密钥管理
+            {tr("返回密钥管理")}
           </Link>
         )}
       </div>
@@ -186,6 +191,7 @@ function BucketEncryption({ bucket, close }: { bucket: Bucket; close: () => void
 }
 
 export function BucketPage() {
+  const tr = useTranslation();
   const query = useQuery(bucketsQuery);
   const params = useSearchParams();
   const router = useRouter();
@@ -206,12 +212,12 @@ export function BucketPage() {
   return (
     <>
       <PageHeading
-        title="存储桶"
-        description="管理已关联的服务器目录，查看文件和存储用量。"
+        title={tr("存储桶")}
+        description={tr("管理已关联的服务器目录，查看文件和存储用量。")}
         action={
           <button className="btn primary" onClick={() => setForm("new")}>
             <Plus size={17} />
-            新建存储桶
+            {tr("新建存储桶")}
           </button>
         }
       />
@@ -221,9 +227,9 @@ export function BucketPage() {
             <Database />
           </div>
           <div>
-            <span>存储桶总数</span>
+            <span>{tr("存储桶总数")}</span>
             <strong>
-              {query.data ? buckets.length : "—"} <small>个</small>
+              {query.data ? buckets.length : "—"}
             </strong>
           </div>
         </div>
@@ -232,7 +238,7 @@ export function BucketPage() {
             <HardDrive />
           </div>
           <div>
-            <span>已索引大小</span>
+            <span>{tr("已索引大小")}</span>
             <strong>
               {query.data ? formatBytes(buckets.reduce((sum, b) => sum + b.size, 0)) : "—"}
             </strong>
@@ -243,21 +249,21 @@ export function BucketPage() {
         <div className="panel-bar">
           <h2>
             <FileStack size={19} />
-            存储桶列表
+            {tr("存储桶列表")}
           </h2>
           <div className="toolbar">
             <label className="search">
               <Search size={15} />
               <input
-                aria-label="搜索存储桶"
-                placeholder="搜索名称或目录"
+                aria-label={tr("搜索存储桶")}
+                placeholder={tr("搜索名称或目录")}
                 value={filter}
                 onChange={(e) => setFilter(e.target.value)}
               />
             </label>
             <button
               className="btn square"
-              aria-label="刷新存储桶"
+              aria-label={tr("刷新存储桶")}
               disabled={query.isFetching}
               onClick={() => query.refetch()}
             >
@@ -272,19 +278,19 @@ export function BucketPage() {
         ) : buckets.length === 0 ? (
           <div className="empty">
             <StorageArt />
-            <h3>添加第一个存储桶</h3>
-            <p>将服务器目录关联到 Fily，即可在这里管理文件。</p>
+            <h3>{tr("添加第一个存储桶")}</h3>
+            <p>{tr("将服务器目录关联到 Fily，即可在这里管理文件。")}</p>
             <button className="btn" onClick={() => setForm("new")}>
               <Plus size={16} />
-              新建存储桶
+              {tr("新建存储桶")}
             </button>
           </div>
         ) : shown.length === 0 ? (
           <div className="empty compact">
             <Search size={26} />
-            <h3>没有匹配的存储桶</h3>
+            <h3>{tr("没有匹配的存储桶")}</h3>
             <button className="btn" onClick={() => setFilter("")}>
-              清除搜索
+              {tr("清除搜索")}
             </button>
           </div>
         ) : (
@@ -292,10 +298,10 @@ export function BucketPage() {
             <table className="bucket-table">
               <thead>
                 <tr>
-                  <th>存储桶名称</th>
-                  <th>服务器目录</th>
-                  <th>索引大小</th>
-                  <th>操作</th>
+                  <th>{tr("存储桶名称")}</th>
+                  <th>{tr("服务器目录")}</th>
+                  <th>{tr("索引大小")}</th>
+                  <th>{tr("操作")}</th>
                 </tr>
               </thead>
               <tbody>
@@ -320,8 +326,8 @@ export function BucketPage() {
                         <Link
                           className="icon-btn"
                           href={`/backups?bucket=${b.id}`}
-                          title="创建手动快照"
-                          aria-label={`为 ${b.name} 创建手动快照`}
+                          title={tr("创建手动快照")}
+                          aria-label={tr("为 {0} 创建手动快照", b.name)}
                         >
                           <ArchiveRestore size={15} />
                         </Link>
@@ -329,24 +335,24 @@ export function BucketPage() {
                           <Link
                             className="icon-btn"
                             href={`/buckets?encryption=${b.id}`}
-                            title="管理加密绑定"
-                            aria-label={`管理 ${b.name} 的加密绑定`}
+                            title={tr("管理加密绑定")}
+                            aria-label={tr("管理 {0} 的加密绑定", b.name)}
                           >
                             <LockKeyhole size={15} />
                           </Link>
                         )}
                         <button
                           className="icon-btn"
-                          title="编辑"
-                          aria-label={`编辑 ${b.name}`}
+                          title={tr("编辑")}
+                          aria-label={tr("编辑 {0}", b.name)}
                           onClick={() => setForm(b)}
                         >
                           <Pencil size={15} />
                         </button>
                         <button
                           className="icon-btn"
-                          title="移除"
-                          aria-label={`移除 ${b.name}`}
+                          title={tr("移除")}
+                          aria-label={tr("移除 {0}", b.name)}
                           onClick={() => setSelected(b)}
                         >
                           <Trash2 size={15} />
@@ -368,9 +374,9 @@ export function BucketPage() {
         (encryptionBucket ? (
           <BucketEncryption bucket={encryptionBucket} close={() => router.replace("/buckets")} />
         ) : (
-          <Dialog title="找不到该存储桶" busy={false} close={() => router.replace("/buckets")}>
+          <Dialog title={tr("找不到该存储桶")} busy={false} close={() => router.replace("/buckets")}>
             <Link className="btn" href="/settings/keys">
-              返回密钥管理
+              {tr("返回密钥管理")}
             </Link>
           </Dialog>
         ))}

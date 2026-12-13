@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslation } from "@/i18n/provider";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ExternalLink, LockKeyhole, Plus, Trash2 } from "lucide-react";
 import Link from "next/link";
@@ -11,6 +12,7 @@ import { bucketsQuery, saveBucket, type BackupTarget, type Bucket, type BucketFi
 import { DirectoryField, DirectoryPicker } from "./directory-picker";
 
 export function BucketForm({ bucket, close }: { bucket?: Bucket; close: () => void }) {
+  const tr = useTranslation();
   const client = useQueryClient();
   const [rows, setRows] = useState(() =>
     (bucket?.backups ?? []).map((target, id) => ({ id, target })),
@@ -77,7 +79,7 @@ export function BucketForm({ bucket, close }: { bucket?: Bucket; close: () => vo
     const input = form.elements.namedItem("name") as HTMLInputElement;
     const name = input.value.trim();
     if (!name || name === "." || name === ".." || /[/\\:*?"<>|]/.test(name)) {
-      input.setCustomValidity("请输入有效的目录名称");
+      input.setCustomValidity(tr("请输入有效的目录名称"));
       input.reportValidity();
       return;
     }
@@ -94,7 +96,7 @@ export function BucketForm({ bucket, close }: { bucket?: Bucket; close: () => vo
   return (
     <>
       <Dialog
-        title={bucket ? "编辑存储桶" : "新建存储桶"}
+        title={bucket ? tr("编辑存储桶") : tr("新建存储桶")}
         className="bucket-form-dialog"
         busy={save.isPending}
         close={close}
@@ -102,51 +104,51 @@ export function BucketForm({ bucket, close }: { bucket?: Bucket; close: () => vo
         <form onSubmit={submit} className="form">
           <fieldset disabled={save.isPending}>
             <label>
-              名称
+              {tr("名称")}
               <input
                 name="name"
                 required
                 autoFocus
                 defaultValue={bucket?.name}
-                placeholder="例如：项目文档"
+                placeholder={tr("例如：项目文档")}
                 onInput={(e) => e.currentTarget.setCustomValidity("")}
               />
             </label>
             <div>
               <DirectoryField
-                label="服务器目录"
+                label={tr("服务器目录")}
                 value={location}
                 browse={() => setPicker("source")}
               />
               {bucket && location !== bucket.location && (
                 <small role="status">
-                  新目录的 .fily-bucket-id 须与此桶匹配，索引和同步才会继续。
+                  {tr("新目录的 .fily-bucket-id 须与此桶匹配，索引和同步才会继续。")}
                   {rows.length > 0 &&
-                    "备份将与新目录同步，只在旧目录中存在的文件可能从备份中移除。"}
+                    tr("备份将与新目录同步，只在旧目录中存在的文件可能从备份中移除。")}
                 </small>
               )}
             </div>
             <label>
-              描述 <span className="optional">（选填）</span>
+              {tr("描述 ")}<span className="optional">{tr("（选填）")}</span>
               <textarea name="description" rows={2} defaultValue={bucket?.description} />
             </label>
-            <section aria-label="备份" className="bucket-backups">
+            <section aria-label={tr("备份")} className="bucket-backups">
               <div className="bucket-backups-heading">
-                <h3>备份</h3>
+                <h3>{tr("备份")}</h3>
                 <button type="button" className="btn" onClick={add}>
                   <Plus size={15} />
-                  添加备份地址
+                  {tr("添加备份地址")}
                 </button>
               </div>
               {rows.length === 0 ? (
-                <p>尚未配置备份地址。</p>
+                <p>{tr("尚未配置备份地址。")}</p>
               ) : (
                 <>
-                  <p>保存后自动同步到以下目录。每个地址可单独启用加密。</p>
+                  <p>{tr("保存后自动同步到以下目录。每个地址可单独启用加密。")}</p>
                   {rows.map(({ id, target }, index) => (
                     <div key={id} className="backup-target">
                       <DirectoryField
-                        label={`备份地址 ${index + 1}`}
+                        label={tr("备份地址 {0}", index + 1)}
                         value={target.location}
                         browse={() => setPicker(id)}
                       />
@@ -154,16 +156,16 @@ export function BucketForm({ bucket, close }: { bucket?: Bucket; close: () => vo
                         <input
                           type="checkbox"
                           checked={target.encrypted}
-                          aria-label={`加密备份地址 ${index + 1}`}
+                          aria-label={tr("加密备份地址 {0}", index + 1)}
                           onChange={(e) => update(id, { encrypted: e.target.checked })}
                         />
-                        加密
+                        {tr("加密")}
                       </label>
                       <button
                         type="button"
                         className="icon-btn"
-                        aria-label={`移除备份地址 ${index + 1}`}
-                        title="移除备份地址"
+                        aria-label={tr("移除备份地址 {0}", index + 1)}
+                        title={tr("移除备份地址")}
                         onClick={() =>
                           setRows((previous) => previous.filter((row) => row.id !== id))
                         }
@@ -176,7 +178,7 @@ export function BucketForm({ bucket, close }: { bucket?: Bucket; close: () => vo
               )}
               {changesModeInPlace && (
                 <p className="error-text" role="alert">
-                  更改加密方式时，请选择新的备份地址。原目录中的备份会保留。
+                  {tr("更改加密方式时，请选择新的备份地址。原目录中的备份会保留。")}
                 </p>
               )}
               {needsKey &&
@@ -190,16 +192,16 @@ export function BucketForm({ bucket, close }: { bucket?: Bucket; close: () => vo
                     <LockKeyhole size={16} />
                     <div>
                       {key.isPending ? (
-                        "正在检查全局密钥…"
+                        tr("正在检查全局密钥…")
                       ) : key.data.fingerprint ? (
-                        "加密备份将使用全局 Sync.key。"
+                        tr("加密备份将使用全局 Sync.key。")
                       ) : (
                         <>
-                          尚未配置全局密钥。
+                          {tr("尚未配置全局密钥。")}
                           <Link target="_blank" rel="noopener noreferrer" href="/settings/keys">
-                            前往密钥管理新建或导入 <ExternalLink size={12} />
+                            {tr("前往密钥管理新建或导入 ")}<ExternalLink size={12} />
                           </Link>
-                          <small>密钥管理将在新标签页打开，配置后回到这里即可继续。</small>
+                          <small>{tr("密钥管理将在新标签页打开，配置后回到这里即可继续。")}</small>
                         </>
                       )}
                     </div>
@@ -209,37 +211,37 @@ export function BucketForm({ bucket, close }: { bucket?: Bucket; close: () => vo
           </fieldset>
           {save.error && !pendingConfirmation && (
             <p role="alert" className="error-text">
-              {save.error.message}
+              {tr.message(save.error.message)}
             </p>
           )}
           <div className="actions">
             <button className="btn" type="button" disabled={save.isPending} onClick={close}>
-              取消
+              {tr("取消")}
             </button>
             <button className="btn primary" disabled={save.isPending || !canSave}>
-              {save.isPending ? "保存中…" : "保存存储桶"}
+              {save.isPending ? tr("保存中…") : tr("保存存储桶")}
             </button>
           </div>
         </form>
       </Dialog>
       {pendingConfirmation && (
-        <Dialog title="确认重新添加存储桶" close={() => save.reset()} busy={false}>
+        <Dialog title={tr("确认重新添加存储桶")} close={() => save.reset()} busy={false}>
           <p>{pendingConfirmation.fields.location}</p>
-          <p>{pendingConfirmation.message}</p>
+          <p>{tr.message(pendingConfirmation.message)}</p>
           <div className="actions">
-            <button type="button" className="btn" onClick={() => save.reset()}>返回</button>
+            <button type="button" className="btn" onClick={() => save.reset()}>{tr("返回")}</button>
             <button type="button" className="btn primary" onClick={() => save.mutate({
               fields: pendingConfirmation.fields,
               confirmation: pendingConfirmation.token,
             })}>
-              确认重新添加
+              {tr("确认重新添加")}
             </button>
           </div>
         </Dialog>
       )}
       {picker !== null && (
         <DirectoryPicker
-          label={picker === "source" ? "服务器目录" : `备份地址 ${targetIndex + 1}`}
+          label={picker === "source" ? tr("服务器目录") : tr("备份地址 {0}", targetIndex + 1)}
           initialPath={picker === "source" ? location : rows[targetIndex].target.location}
           allowNewPath={picker !== "source" || !bucket}
           close={() => setPicker(null)}

@@ -9,6 +9,7 @@
 .media-toolbar {
   margin: 16px 0;
 }
+.media-toolbar input[type="search"] { width: min(100%, 320px); }
 .media-toolbar input,
 .media-toolbar select {
   border: 1px solid var(--line);

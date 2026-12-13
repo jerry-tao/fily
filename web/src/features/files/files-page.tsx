@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslation } from "@/i18n/provider";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ChevronRight,
@@ -37,6 +38,7 @@ type UploadProgress = {
 };
 
 function Directory({ bucket, path }: { bucket: Bucket; path: string }) {
+  const tr = useTranslation();
   const client = useQueryClient();
   const query = useQuery(directoryQuery(bucket.id, path));
   const input = useRef<HTMLInputElement>(null);
@@ -47,7 +49,7 @@ function Directory({ bucket, path }: { bucket: Bucket; path: string }) {
   const entries = query.data?.files ?? [];
   const upload = useMutation({
     mutationFn: async (files: File[]) => {
-      const failures: string[] = [];
+      const failures: { name: string; reason: string }[] = [];
       for (const [i, file] of files.entries()) {
         const current = { file, position: i + 1, total: files.length };
         setProgress({ ...current, percent: 0 });
@@ -56,7 +58,7 @@ function Directory({ bucket, path }: { bucket: Bucket; path: string }) {
             setProgress({ ...current, percent });
           });
         } catch (error) {
-          failures.push(`${file.name} · ${error instanceof Error ? error.message : "上传失败"}`);
+          failures.push({ name: file.name, reason: error instanceof Error ? error.message : "上传失败" });
         }
       }
       setProgress(null);
@@ -73,7 +75,7 @@ function Directory({ bucket, path }: { bucket: Bucket; path: string }) {
     if (!files.length || upload.isPending || !query.data?.isDir) return;
     if (
       files.some((file) => entries.some((entry) => entry.name === file.name && !entry.isDir)) &&
-      !window.confirm("所选文件与当前目录中的文件同名，继续上传会覆盖同名文件。是否继续？")
+      !window.confirm(tr("所选文件与当前目录中的文件同名，继续上传会覆盖同名文件。是否继续？"))
     )
       return;
     upload.mutate(files);
@@ -83,9 +85,9 @@ function Directory({ bucket, path }: { bucket: Bucket; path: string }) {
   return (
     <section className="panel">
       <div className="panel-bar">
-        <nav className="crumbs" aria-label="文件目录">
+        <nav className="crumbs" aria-label={tr("文件目录")}>
           <FolderOpen size={18} />
-          <Link href={directoryUrl(bucket.id, "/")}>根目录</Link>
+          <Link href={directoryUrl(bucket.id, "/")}>{tr("根目录")}</Link>
           {segments.map((name, index) => (
             <Fragment key={index}>
               <ChevronRight size={13} />
@@ -97,7 +99,7 @@ function Directory({ bucket, path }: { bucket: Bucket; path: string }) {
         </nav>
         <button
           className="btn square"
-          aria-label="刷新目录"
+          aria-label={tr("刷新目录")}
           disabled={query.isFetching}
           onClick={() => query.refetch()}
         >
@@ -110,7 +112,7 @@ function Directory({ bucket, path }: { bucket: Bucket; path: string }) {
         <QueryError error={query.error} retry={query.refetch} />
       ) : !query.data.isDir ? (
         <div className="error-box">
-          请选择一个目录。<Link href={directoryUrl(bucket.id, "/")}>返回根目录</Link>
+          {tr("请选择一个目录。")}<Link href={directoryUrl(bucket.id, "/")}>{tr("返回根目录")}</Link>
         </div>
       ) : (
         <>
@@ -131,11 +133,11 @@ function Directory({ bucket, path }: { bucket: Bucket; path: string }) {
               <Upload size={23} />
             </span>
             <div>
-              <strong>上传到当前目录</strong>
-              <p>将文件拖到这里，或从设备中选择多个文件。</p>
+              <strong>{tr("上传到当前目录")}</strong>
+              <p>{tr("将文件拖到这里，或从设备中选择多个文件。")}</p>
             </div>
             <input
-              aria-label="待上传文件"
+              aria-label={tr("待上传文件")}
               ref={input}
               type="file"
               hidden
@@ -151,18 +153,18 @@ function Directory({ bucket, path }: { bucket: Bucket; path: string }) {
               onClick={() => input.current?.click()}
             >
               {upload.isPending ? <LoaderCircle size={15} className="spin" /> : <Upload size={15} />}
-              选择文件
+              {tr("选择文件")}
             </button>
           </div>
           {upload.isPending && progress && (
             <div className="notice upload-progress">
               <span role="status">
-                {progress.percent === 100 ? "等待服务器确认" : "正在上传"} {progress.position} / {progress.total}
+                {progress.percent === 100 ? tr("等待服务器确认") : tr("正在上传")} {progress.position} / {progress.total}
                 {" · "}{progress.file.name}（{formatBytes(progress.file.size)}）
               </span>
               {progress.percent !== undefined && <strong>{progress.percent}%</strong>}
               <progress
-                aria-label={`${progress.file.name} 上传进度`}
+                aria-label={tr("{0} 上传进度", progress.file.name)}
                 max={100}
                 value={progress.percent}
               />
@@ -170,31 +172,31 @@ function Directory({ bucket, path }: { bucket: Bucket; path: string }) {
           )}
           {upload.isSuccess && (
             <div className="notice" role="status">
-              已上传 {upload.data.count} 个文件。
-              {upload.data.failures.map((message, i) => (
+              {tr("已上传 {0} 个文件。", upload.data.count)}
+              {upload.data.failures.map(({ name, reason }, i) => (
                 <p className="error-text" key={i}>
-                  {message}
+                  {name} · {tr.message(reason)}
                 </p>
               ))}
             </div>
           )}
           <div className="file-count">
-            目录内容 <span>{entries.length}</span>
+            {tr("目录内容 ")}<span>{entries.length}</span>
           </div>
           {entries.length === 0 ? (
             <div className="empty compact">
               <FolderOpen size={30} />
-              <h3>此目录为空</h3>
+              <h3>{tr("此目录为空")}</h3>
             </div>
           ) : (
             <div className="table-wrap">
               <table className="file-table">
                 <thead>
                   <tr>
-                    <th>名称</th>
-                    <th>大小</th>
-                    <th>修改时间</th>
-                    <th>操作</th>
+                    <th>{tr("名称")}</th>
+                    <th>{tr("大小")}</th>
+                    <th>{tr("修改时间")}</th>
+                    <th>{tr("操作")}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -212,7 +214,7 @@ function Directory({ bucket, path }: { bucket: Bucket; path: string }) {
                         ) : entry.playableAudio ? (
                           <button
                             className="item-link file-preview-link"
-                            aria-label={`播放 ${entry.name}`}
+                            aria-label={tr("播放 {0}", entry.name)}
                             onClick={() => {
                               const tracks = entries.filter((file) => file.playableAudio)
                                 .map((file) => fileTrack(file, bucket.name));
@@ -225,8 +227,8 @@ function Directory({ bucket, path }: { bucket: Bucket; path: string }) {
                         ) : entry.previewType ? (
                           <button
                             className="item-link file-preview-link"
-                            title="预览"
-                            aria-label={`预览 ${entry.name}`}
+                            title={tr("预览")}
+                            aria-label={tr("预览 {0}", entry.name)}
                             onClick={() => setPreview(entry)}
                           >
                             <span className="file-icon"><Eye size={17} /></span>
@@ -242,15 +244,15 @@ function Directory({ bucket, path }: { bucket: Bucket; path: string }) {
                         )}
                       </td>
                       <td className="numeric">{entry.isDir ? "—" : formatBytes(entry.size)}</td>
-                      <td className="numeric">{formatTime(entry.modTime)}</td>
+                      <td className="numeric">{formatTime(entry.modTime, tr.locale)}</td>
                       <td>
                         {entry.isDir ? (
                           "—"
                         ) : (
                           <a
                             className="icon-btn"
-                            title="下载"
-                            aria-label={`下载 ${entry.name}`}
+                            title={tr("下载")}
+                            aria-label={tr("下载 {0}", entry.name)}
                             download={entry.name}
                             href={transferUrl(bucket.name, entry.path)}
                           >
@@ -272,10 +274,11 @@ function Directory({ bucket, path }: { bucket: Bucket; path: string }) {
 }
 
 export function FilesPage() {
+  const tr = useTranslation();
   const path = useSearchParams().get("path") || "/";
   return (
     <>
-      <PageHeading title="文件浏览" description="浏览存储桶目录，预览、上传或下载文件。" />
+      <PageHeading title={tr("文件浏览")} description={tr("浏览存储桶目录，预览、上传或下载文件。")} />
       <BucketWorkspace>
         {(bucket) => <Directory key={bucket.id + ":" + path} bucket={bucket} path={path} />}
       </BucketWorkspace>

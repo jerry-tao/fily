@@ -1,4 +1,5 @@
 "use client";
+import { useTranslation } from "@/i18n/provider";
 import Image from "next/image";
 
 import Link from "next/link";
@@ -29,6 +30,7 @@ import { Dialog } from "@/components/workspace";
 import { usePlayer } from "./player";
 import {
   playlistId,
+  trackTitle,
   time,
   coverUrl,
   quality,
@@ -38,12 +40,13 @@ import {
 import { transferUrl } from "@/features/files/api";
 
 function Toggle() {
+  const tr = useTranslation();
   const p = usePlayer();
   return (
     <button
       type="button"
       className="music-play"
-      aria-label={p.playing ? "暂停" : "播放"}
+      aria-label={p.playing ? tr("暂停") : tr("播放")}
       onClick={p.toggle}
     >
       {p.playing ? <Pause /> : <Play />}
@@ -51,6 +54,7 @@ function Toggle() {
   );
 }
 export function MiniPlayer() {
+  const tr = useTranslation();
   const p = usePlayer();
   const path = usePathname();
   if (!p.track || path.replace(/\/$/, "") === "/music/player") return null;
@@ -58,7 +62,7 @@ export function MiniPlayer() {
     <aside className="music-mini">
       <Disc3 />
       <Link href="/music/player">
-        <strong>{p.track.title}</strong>
+        <strong>{trackTitle(p.track, tr)}</strong>
         <small>{p.message || p.track.artist || p.output}</small>
       </Link>
       <time>
@@ -67,7 +71,7 @@ export function MiniPlayer() {
       <Toggle />
       <button
         className="icon-btn"
-        aria-label="下一首"
+        aria-label={tr("下一首")}
         onClick={() => p.step(1)}
       >
         <SkipForward />
@@ -95,6 +99,7 @@ function parseLyrics(plan: Playback) {
   return lines.sort((a, b) => a.at - b.at);
 }
 function Lyrics() {
+  const tr = useTranslation();
   const p = usePlayer();
   const lines = useMemo(() => (p.plan ? parseLyrics(p.plan) : []), [p.plan]);
   const active = lines.findLastIndex((l) => l.at <= p.position);
@@ -115,10 +120,10 @@ function Lyrics() {
   return (
     <section className="music-lyrics">
       <header>
-        <h2>歌词</h2>
+        <h2>{tr("歌词")}</h2>
         {!follow && (
           <button className="btn" onClick={() => setFollow(true)}>
-            回到当前行
+            {tr("回到当前行")}
           </button>
         )}
       </header>
@@ -151,9 +156,9 @@ function Lyrics() {
         ) : (
           <div className="no-lyrics">
             <Headphones />
-            <h3>{p.track?.title}</h3>
+            <h3>{p.track && trackTitle(p.track, tr)}</h3>
             <p>{p.track?.artist}</p>
-            <small>暂无歌词</small>
+            <small>{tr("暂无歌词")}</small>
           </div>
         )}
       </div>
@@ -161,24 +166,25 @@ function Lyrics() {
   );
 }
 function Queue({ close }: { close: () => void }) {
+  const tr = useTranslation();
   const p = usePlayer();
   const collection = useCollection();
   const [saving, setSaving] = useState(false);
   const [name, setName] = useState("");
   const drag = useRef(-1);
   return (
-    <aside className="music-queue" aria-label="播放队列">
+    <aside className="music-queue" aria-label={tr("播放队列")}>
       <header>
         <h2>
-          播放队列 <small>{p.queue.length}</small>
+          {tr("播放队列 ")}<small>{p.queue.length}</small>
         </h2>
         <button className="btn" onClick={() => setSaving(true)}>
-          存为歌单
+          {tr("存为歌单")}
         </button>
         <button
           className="queue-close icon-btn"
           onClick={close}
-          aria-label="收起队列"
+          aria-label={tr("收起队列")}
         >
           <X size={16} />
         </button>
@@ -200,20 +206,20 @@ function Queue({ close }: { close: () => void }) {
           >
             <GripVertical size={13} />
             <button className="queue-name" onClick={() => p.jump(entry.key)}>
-              <strong>{entry.track.title}</strong>
+              <strong>{trackTitle(entry.track, tr)}</strong>
               <small>
                 {p.key === entry.key
-                  ? "正在播放"
+                  ? tr("正在播放")
                   : i > p.index
-                    ? "即将播放"
-                    : "已播队列"}{" "}
+                    ? tr("即将播放")
+                    : tr("已播队列")}{" "}
                 · {entry.track.artist || entry.track.bucket}
               </small>
             </button>
             <button
               className="icon-btn"
               disabled={!i}
-              aria-label="上移"
+              aria-label={tr("上移")}
               onClick={() => p.move(i, i - 1)}
             >
               <ArrowUp size={14} />
@@ -221,7 +227,7 @@ function Queue({ close }: { close: () => void }) {
             <button
               className="icon-btn"
               disabled={i === p.queue.length - 1}
-              aria-label="下移"
+              aria-label={tr("下移")}
               onClick={() => p.move(i, i + 1)}
             >
               <ArrowDown size={14} />
@@ -229,7 +235,7 @@ function Queue({ close }: { close: () => void }) {
             <button
               className="icon-btn"
               disabled={p.key === entry.key}
-              aria-label="从队列移除"
+              aria-label={tr("从队列移除")}
               onClick={() => p.remove(entry.key)}
             >
               <X size={14} />
@@ -239,7 +245,7 @@ function Queue({ close }: { close: () => void }) {
       </ol>
       {saving && (
         <Dialog
-          title="将队列存为歌单"
+          title={tr("将队列存为歌单")}
           busy={collection.busy}
           close={() => setSaving(false)}
         >
@@ -272,7 +278,7 @@ function Queue({ close }: { close: () => void }) {
             }}
           >
             <label>
-              歌单名称
+              {tr("歌单名称")}
               <input
                 autoFocus
                 required
@@ -281,9 +287,9 @@ function Queue({ close }: { close: () => void }) {
               />
             </label>
             <button className="btn primary" disabled={collection.busy}>
-              保存
+              {tr("保存")}
             </button>
-            {collection.error && <p role="alert">{collection.error.message}</p>}
+            {collection.error && <p role="alert">{tr.message(collection.error.message)}</p>}
           </form>
         </Dialog>
       )}
@@ -296,6 +302,7 @@ function listenWidth(change: () => void) {
   return () => query.removeEventListener("change", change);
 }
 export function ListeningRoom() {
+  const tr = useTranslation();
   const p = usePlayer();
   const narrow = useSyncExternalStore(
     listenWidth,
@@ -311,9 +318,9 @@ export function ListeningRoom() {
     return (
       <div className="empty">
         <Disc3 size={48} />
-        <h1>播放器</h1>
+        <h1>{tr("播放器")}</h1>
         <Link className="btn primary" href="/music">
-          去音乐库选歌
+          {tr("去音乐库选歌")}
         </Link>
       </div>
     );
@@ -322,7 +329,7 @@ export function ListeningRoom() {
     <section className="listening-room">
       <header className="room-heading">
         <Link href="/music">
-          <ChevronDown /> 音乐库
+          <ChevronDown />{tr(" 音乐库")}
         </Link>
         <button
           className="btn"
@@ -330,18 +337,18 @@ export function ListeningRoom() {
           onClick={() => setQueue(!queue)}
         >
           <ListMusic size={16} />
-          播放队列
+          {tr("播放队列")}
         </button>
       </header>
       <div className="room-tabs">
-        {["唱片", "歌词"].map((i) => (
+        {(["唱片", "歌词"] as const).map((i) => (
           <button
             className="btn"
             key={i}
             aria-pressed={tab === i}
             onClick={() => setTab(i)}
           >
-            {i}
+            {tr(i)}
           </button>
         ))}
       </div>
@@ -350,7 +357,7 @@ export function ListeningRoom() {
           <div className="deck" data-playing={p.playing}>
             <button
               className="vinyl"
-              aria-label="查看专辑封面"
+              aria-label={tr("查看专辑封面")}
               disabled={!art}
               onClick={() => setCover(true)}
             >
@@ -363,7 +370,7 @@ export function ListeningRoom() {
             </button>
             <div className="tonearm" aria-hidden />
           </div>
-          <h1>{t.title}</h1>
+          <h1>{trackTitle(t, tr)}</h1>
           <p>{[t.artist, t.album].filter(Boolean).join(" · ") || t.bucket}</p>
         </section>
         <Lyrics key={p.key} />
@@ -371,7 +378,7 @@ export function ListeningRoom() {
           <>
             <button
               className="queue-shade"
-              aria-label="关闭队列面板"
+              aria-label={tr("关闭队列面板")}
               onClick={() => setQueue(false)}
             />
             <Queue close={() => setQueue(false)} />
@@ -382,7 +389,7 @@ export function ListeningRoom() {
         <div className="music-progress">
           <time>{time(p.position)}</time>
           <input
-            aria-label="播放进度"
+            aria-label={tr("播放进度")}
             type="range"
             min={0}
             max={p.duration || 1}
@@ -394,18 +401,18 @@ export function ListeningRoom() {
         </div>
         <div className="transport">
           <select
-            aria-label="播放模式"
+            aria-label={tr("播放模式")}
             value={p.mode}
             onChange={(e) => p.setMode(e.target.value as typeof p.mode)}
           >
-            {["顺序", "随机", "单曲循环"].map((x) => (
-              <option key={x}>{x}</option>
+            {(["顺序", "随机", "单曲循环"] as const).map((x) => (
+              <option key={x} value={x}>{tr(x)}</option>
             ))}
           </select>
           <div>
             <button
               className="icon-btn"
-              aria-label="上一首"
+              aria-label={tr("上一首")}
               onClick={() => p.step(-1)}
             >
               <SkipBack />
@@ -413,7 +420,7 @@ export function ListeningRoom() {
             <Toggle />
             <button
               className="icon-btn"
-              aria-label="下一首"
+              aria-label={tr("下一首")}
               onClick={() => p.step(1)}
             >
               <SkipForward />
@@ -422,7 +429,7 @@ export function ListeningRoom() {
           <label>
             <Volume2 size={17} />
             <input
-              aria-label="音量"
+              aria-label={tr("音量")}
               type="range"
               min={0}
               max={1}
@@ -434,8 +441,8 @@ export function ListeningRoom() {
         </div>
         {p.output && (
           <details>
-            <summary>{p.output}</summary>源音轨 ·{" "}
-            {p.plan && quality(p.plan.audio)}
+            <summary>{p.output}</summary>{tr("源音轨 ·")}{" "}
+            {p.plan && quality(p.plan.audio, tr)}
           </details>
         )}
         {p.message && (
@@ -444,22 +451,22 @@ export function ListeningRoom() {
             {p.compat ? (
               <>
                 <span>
-                  {p.plan && quality(p.plan.audio)} → {quality(p.compat)}
+                  {p.plan && quality(p.plan.audio, tr)} → {quality(p.compat, tr)}
                 </span>
                 <button className="btn" onClick={p.confirm}>
-                  兼容播放
+                  {tr("兼容播放")}
                 </button>
                 <a
                   className="btn"
                   download
                   href={transferUrl(t.bucket, t.path)}
                 >
-                  下载原件
+                  {tr("下载原件")}
                 </a>
               </>
             ) : (
               <button className="btn" onClick={p.retry}>
-                重新准备
+                {tr("重新准备")}
               </button>
             )}
           </div>
@@ -467,7 +474,7 @@ export function ListeningRoom() {
       </section>
       {cover && art && (
         <Dialog
-          title={t.album || t.title}
+          title={t.album || trackTitle(t, tr)}
           close={() => setCover(false)}
           busy={false}
         >
@@ -477,7 +484,7 @@ export function ListeningRoom() {
             height={600}
             className="large-cover"
             src={art}
-            alt={t.album || t.title}
+            alt={t.album || trackTitle(t, tr)}
           />
         </Dialog>
       )}

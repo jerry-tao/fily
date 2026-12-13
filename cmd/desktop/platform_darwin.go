@@ -14,6 +14,14 @@ import (
 
 func printVersion() { pkg.PrintVersion() }
 
+func systemLocale() string {
+	locale, err := exec.Command("/usr/bin/defaults", "read", "-g", "AppleLocale").Output()
+	if err == nil && bytes.HasPrefix(locale, []byte("en")) {
+		return "en"
+	}
+	return "zh-CN"
+}
+
 func dataDir() (string, error) {
 	base, err := os.UserConfigDir()
 	return filepath.Join(base, "Fily"), err

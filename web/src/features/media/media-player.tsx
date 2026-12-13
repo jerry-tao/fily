@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslation } from "@/i18n/provider";
 import { useEffect, useRef, useState } from "react";
 import type Artplayer from "artplayer";
 import { asset } from "./api";
@@ -22,7 +23,9 @@ async function playbackProblem(src: string, code: number | undefined, signal: Ab
 }
 
 export function MediaPlayer({ id, title }: { id: string; title: string }) {
+  const tr = useTranslation();
   const src = asset(id, "file");
+  const resume = useRef<{ src: string; time: number; paused: boolean; rate: number; muted: boolean }>(null);
   const [instance, setInstance] = useState<Artplayer>();
   const container = useRef<HTMLDivElement>(null);
   const [problem, setProblem] = useState("");
@@ -47,10 +50,10 @@ export function MediaPlayer({ id, title }: { id: string; title: string }) {
       const art = new Artplayer({
         container: target,
         url: src,
-        lang: "zh-cn",
+        lang: tr.locale === "en" ? "en" : "zh-cn",
         theme: "#a3d59c",
         cssVar: { "--art-border-radius": "12px" },
-        autoplay: true,
+        autoplay: resume.current?.src !== src || !resume.current.paused,
         playsInline: true,
         hotkey: true,
         setting: true,
@@ -60,6 +63,14 @@ export function MediaPlayer({ id, title }: { id: string; title: string }) {
         fullscreenWeb: !document.fullscreenEnabled,
       });
       player = art;
+      // Artplayer builds its menus in the constructor. Restore the current
+      // playback state when rebuilding them for another language.
+      const previous = resume.current;
+      if (previous?.src === src) {
+        art.video.muted = previous.muted;
+        art.video.playbackRate = previous.rate;
+        art.once("video:loadedmetadata", () => { art.video.currentTime = previous.time; });
+      }
       setInstance(art);
       art.video.setAttribute("aria-label", title);
       art.once("video:error", () => void reportError(art.video.error?.code));
@@ -69,17 +80,21 @@ export function MediaPlayer({ id, title }: { id: string; title: string }) {
 
     return () => {
       controller.abort();
-      player?.destroy();
+      if (player) {
+        const { currentTime, paused, playbackRate, muted } = player.video;
+        resume.current = { src, time: currentTime, paused, rate: playbackRate, muted };
+        player.destroy();
+      }
     };
-  }, [src, title, attempt]);
+  }, [src, title, attempt, tr.locale]);
 
   return (
     <>
-      <div ref={container} className="media-player" role="region" aria-label={title + " 播放器"} />
+      <div ref={container} className="media-player" role="region" aria-label={title + tr(" 播放器")} />
       {instance && <TrackControls art={instance} id={id} />}
       {problem && (
         <p className="error-box" role="alert">
-          {problem}{" "}
+          {tr.message(problem)}{" "}
           <button
             className="btn"
             onClick={() => {
@@ -88,7 +103,7 @@ export function MediaPlayer({ id, title }: { id: string; title: string }) {
               setAttempt((value) => value + 1);
             }}
           >
-            重试
+            {tr("重试")}
           </button>
         </p>
       )}

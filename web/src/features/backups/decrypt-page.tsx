@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslation } from "@/i18n/provider";
 import { useQuery } from "@tanstack/react-query";
 import {
   Archive,
@@ -32,6 +33,7 @@ import { BackupCatalog } from "./backup-catalog";
 import "./decrypt.css";
 
 function DownloadResult({ result }: { result: DecryptResult }) {
+  const tr = useTranslation();
   const element = useRef<HTMLDivElement>(null);
   const [status, setStatus] = useState<"ready" | "started" | "expired">("ready");
   useEffect(() => {
@@ -47,13 +49,13 @@ function DownloadResult({ result }: { result: DecryptResult }) {
       <div>
         <strong>{result.name}</strong>
         <p>
-          共 {result.files} 个文件 · {formatBytes(result.size)}
+          {tr("共 {0} 个文件 · {1}", result.files, formatBytes(result.size))}
         </p>
         {status === "ready" ? (
-          <small>请在 {result.expiresIn / 60} 分钟内下载，链接仅可使用一次。</small>
+          <small>{tr("请在 {0} 分钟内下载，链接仅可使用一次。", result.expiresIn / 60)}</small>
         ) : (
           <small>
-            {status === "started" ? "已发起下载" : "链接已过期"}，如需再次下载，请重新解密。
+            {status === "started" ? tr("已发起下载") : tr("链接已过期")}{tr("，如需再次下载，请重新解密。")}
           </small>
         )}
       </div>
@@ -64,7 +66,7 @@ function DownloadResult({ result }: { result: DecryptResult }) {
           download={result.name}
           onClick={() => setStatus("started")}
         >
-          <Download size={16} /> 下载
+          <Download size={16} />{tr(" 下载")}
         </a>
       )}
     </div>
@@ -72,6 +74,7 @@ function DownloadResult({ result }: { result: DecryptResult }) {
 }
 
 export function DecryptPage() {
+  const tr = useTranslation();
   const info = useQuery(syncKeyQuery);
   const [upload, setUpload] = useState(false);
   const [file, setFile] = useState<File | null>(null);
@@ -186,7 +189,7 @@ export function DecryptPage() {
     <>
       {error && (
         <p className="error-text" role="alert">
-          {error}
+          {tr.message(error)}
         </p>
       )}
       {result && <DownloadResult key={result.token} result={result} />}
@@ -196,7 +199,7 @@ export function DecryptPage() {
   if (catalog) {
     return (
       <>
-        <PageHeading title="解密备份" description={source} />
+        <PageHeading title={tr("解密备份")} description={source} />
         <BackupCatalog
           firstPage={catalog}
           busy={!!busy}
@@ -208,7 +211,7 @@ export function DecryptPage() {
         >
           {busy && (
             <p role="status">
-              <LoaderCircle className="spin" size={16} /> 正在解密并校验…
+              <LoaderCircle className="spin" size={16} />{tr(" 正在解密并校验…")}
             </p>
           )}
           {feedback}
@@ -220,8 +223,8 @@ export function DecryptPage() {
   return (
     <>
       <PageHeading
-        title="解密备份"
-        description="从 Fily v2 备份中查找原文件，或上传单个加密文件解密下载。"
+        title={tr("解密备份")}
+        description={tr("从 Fily v2 备份中查找原文件，或上传单个加密文件解密下载。")}
       />
       <form
         className="panel form backup-form decrypt-form"
@@ -231,7 +234,7 @@ export function DecryptPage() {
         }}
       >
         <fieldset disabled={!!busy}>
-          <div className="decrypt-modes" role="group" aria-label="解密方式">
+          <div className="decrypt-modes" role="group" aria-label={tr("解密方式")}>
             {[false, true].map((local) => (
               <button
                 type="button"
@@ -245,7 +248,7 @@ export function DecryptPage() {
                 }}
               >
                 {local ? <FileUp size={17} /> : <FolderTree size={17} />}
-                {local ? "上传文件解密" : "服务器备份"}
+                {local ? tr("上传文件解密") : tr("服务器备份")}
               </button>
             ))}
           </div>
@@ -267,27 +270,27 @@ export function DecryptPage() {
                 <FileUp size={18} />
               </span>
               <div>
-                <strong>{file?.name || "拖入一个 .bin 文件"}</strong>
-                <p>{file ? formatBytes(file.size) : "上传至 Fily 服务器，按原文件名下载。"}</p>
+                <strong>{file?.name || tr("拖入一个 .bin 文件")}</strong>
+                <p>{file ? formatBytes(file.size) : tr("上传至 Fily 服务器，按原文件名下载。")}</p>
               </div>
               <input
                 type="file"
                 accept=".bin,application/octet-stream"
                 hidden
                 ref={encryptedInput}
-                aria-label="选择本机加密文件"
+                aria-label={tr("选择本机加密文件")}
                 onChange={(event) => {
                   selectFile(event.currentTarget.files);
                   event.currentTarget.value = "";
                 }}
               />
               <button className="btn" type="button" onClick={() => encryptedInput.current?.click()}>
-                {file ? "更换文件" : "选择文件"}
+                {file ? tr("更换文件") : tr("选择文件")}
               </button>
             </div>
           ) : (
             <div>
-              <label htmlFor="source">备份目录或加密文件</label>
+              <label htmlFor="source">{tr("备份目录或加密文件")}</label>
               <div className="decrypt-input">
                 <input
                   id="source"
@@ -295,26 +298,26 @@ export function DecryptPage() {
                   spellCheck={false}
                   value={source}
                   title={source || undefined}
-                  placeholder="服务器绝对路径"
+                  placeholder={tr("服务器绝对路径")}
                   onChange={(event) => updateSource(event.target.value)}
                 />
                 <button
                   type="button"
                   className="btn"
-                  aria-label="浏览备份目录或加密文件"
+                  aria-label={tr("浏览备份目录或加密文件")}
                   aria-haspopup="dialog"
                   onClick={() => setPicker(true)}
                 >
-                  <FolderOpen size={16} /> 浏览
+                  <FolderOpen size={16} />{tr(" 浏览")}
                 </button>
               </div>
-              <small>选择包含 .sync 的备份根目录，或直接选择服务器上的 .bin 文件。</small>
+              <small>{tr("选择包含 .sync 的备份根目录，或直接选择服务器上的 .bin 文件。")}</small>
             </div>
           )}
           <section className="key-section">
             <div className="decrypt-key-heading">
               <h3>
-                <KeyRound size={16} /> 解密密钥
+                <KeyRound size={16} />{tr(" 解密密钥")}
               </h3>
               {fingerprint && (
                 <button
@@ -322,40 +325,40 @@ export function DecryptPage() {
                   type="button"
                   onClick={() => changeKey(useGlobal ? "" : null)}
                 >
-                  {useGlobal ? "使用其他密钥" : "使用全局密钥"}
+                  {useGlobal ? tr("使用其他密钥") : tr("使用全局密钥")}
                 </button>
               )}
             </div>
             {info.isPending ? (
-              <p>正在检查全局密钥…</p>
+              <p>{tr("正在检查全局密钥…")}</p>
             ) : useGlobal ? (
               <p className="key-status">
-                使用全局密钥，指纹 <code>{fingerprint.slice(0, 16)}</code>
+                {tr("使用全局密钥，指纹 ")}<code>{fingerprint.slice(0, 16)}</code>
               </p>
             ) : (
               <>
                 {info.isError && <QueryError error={info.error} retry={info.refetch} />}
                 <p>
-                  {!fingerprint && !info.isError && "尚未配置全局密钥。"}
-                  请提供备份时的密钥，不会更改全局密钥。
+                  {!fingerprint && !info.isError && tr("尚未配置全局密钥。") + " "}
+                  {tr("请提供备份时的密钥，不会更改全局密钥。")}
                 </p>
                 <div className="decrypt-input">
                   <input
-                    aria-label="Base64 恢复密钥"
+                    aria-label={tr("Base64 恢复密钥")}
                     type="password"
                     autoComplete="off"
-                    placeholder="粘贴 Base64 密钥"
+                    placeholder={tr("粘贴 Base64 密钥")}
                     value={key ?? ""}
                     onChange={(event) => changeKey(event.target.value)}
                   />
                   <button type="button" className="btn" onClick={() => fileInput.current?.click()}>
-                    <FileKey2 size={16} /> 选择密钥文件
+                    <FileKey2 size={16} />{tr(" 选择密钥文件")}
                   </button>
                   <input
                     type="file"
                     ref={fileInput}
                     hidden
-                    aria-label="读取恢复密钥"
+                    aria-label={tr("读取恢复密钥")}
                     accept=".txt,text/plain,.json,application/json"
                     onChange={(event) => {
                       const file = event.currentTarget.files?.[0];
@@ -365,7 +368,7 @@ export function DecryptPage() {
                   />
                 </div>
                 <small role="status">
-                  {busy === "reading" ? "读取中…" : keyFile || "支持密钥文本文件和 JSON 配置。"}
+                  {busy === "reading" ? tr("读取中…") : keyFile || tr("支持密钥文本文件和 JSON 配置。")}
                 </small>
               </>
             )}
@@ -379,7 +382,7 @@ export function DecryptPage() {
                   ) : (
                     <FolderTree size={16} />
                   )}
-                  {busy === "index" ? "正在读取…" : "读取目录"}
+                  {busy === "index" ? tr("正在读取…") : tr("读取目录")}
                 </button>
                 <button
                   type="button"
@@ -392,7 +395,7 @@ export function DecryptPage() {
                   ) : (
                     <Archive size={16} />
                   )}
-                  {busy === "decrypting" ? "正在解密并打包…" : "整份解密为 ZIP"}
+                  {busy === "decrypting" ? tr("正在解密并打包…") : tr("整份解密为 ZIP")}
                 </button>
               </>
             ) : (
@@ -404,9 +407,9 @@ export function DecryptPage() {
                 )}
                 {busy === "decrypting"
                   ? upload && percent < 100
-                    ? "正在上传…"
-                    : "正在解密并校验…"
-                  : "开始解密"}
+                    ? tr("正在上传…")
+                    : tr("正在解密并校验…")
+                  : tr("开始解密")}
               </button>
             )}
           </div>
@@ -414,16 +417,16 @@ export function DecryptPage() {
             <div className="upload-progress" role="status">
               <span>{file?.name}</span>
               <strong>{percent}%</strong>
-              <progress max="100" value={percent} aria-label="上传进度" />
+              <progress max="100" value={percent} aria-label={tr("上传进度")} />
             </div>
           )}
         </fieldset>
         {feedback}
-        <small>解密结果暂存于服务器，传输结束或链接过期后自动清理。</small>
+        <small>{tr("解密结果暂存于服务器，传输结束或链接过期后自动清理。")}</small>
       </form>
       {picker && (
         <DirectoryPicker
-          label="备份目录或加密文件"
+          label={tr("备份目录或加密文件")}
           initialPath={source.trim()}
           allowNewPath={false}
           includeEncryptedFiles

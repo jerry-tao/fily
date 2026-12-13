@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslation } from "@/i18n/provider";
 import { useQuery } from "@tanstack/react-query";
 import {
   CalendarDays,
@@ -49,12 +50,13 @@ function Groups({
   sources: number[];
   select: (group: Selection) => void;
 }) {
+  const tr = useTranslation();
   const query = useQuery(groupsQuery(sources, kind));
   return (
     <section className="panel photo-panel">
       <LibraryBar
-        title={kind === "city" ? "城市" : "拍摄日期"}
-        count={query.data ? `${query.data.length} 组` : undefined}
+        title={kind === "city" ? tr("城市") : tr("拍摄日期")}
+        count={query.data ? tr("{0} 组", query.data.length) : undefined}
         refresh={query.refetch}
         fetching={query.isFetching}
       />
@@ -65,7 +67,7 @@ function Groups({
       ) : !query.data.length ? (
         <div className="empty compact">
           <Images size={30} />
-          <h3>暂无照片分组</h3>
+          <h3>{tr("暂无照片分组")}</h3>
         </div>
       ) : (
         <div className="photo-grid photo-group-grid">
@@ -77,8 +79,8 @@ function Groups({
                   <Thumbnail key={cover.id} photo={cover} />
                 </span>
                 <span className="photo-group-caption">
-                  <strong>{groupLabel(group)}</strong>
-                  <span>{count} 项</span>
+                  <strong>{groupLabel(group, tr)}</strong>
+                  <span>{tr("{0} 项", count)}</span>
                 </span>
               </button>
             );
@@ -90,6 +92,7 @@ function Groups({
 }
 
 function Library({ sources }: { sources: number[] }) {
+  const tr = useTranslation();
   const router = useRouter();
   const requestedView = useSearchParams().get("view");
   const view: View = views.find(({ key }) => key === requestedView)?.key ?? "all";
@@ -103,18 +106,18 @@ function Library({ sources }: { sources: number[] }) {
         <span className="photo-empty-icon">
           <Images size={40} />
         </span>
-        <h2>添加第一个照片来源</h2>
-        <p>选择一个存储桶，浏览其中的照片和视频。</p>
+        <h2>{tr("添加第一个照片来源")}</h2>
+        <p>{tr("选择一个存储桶，浏览其中的照片和视频。")}</p>
         <Link className="btn primary" href="/settings/sources">
           <Plus size={16} />
-          选择存储桶
+          {tr("选择存储桶")}
         </Link>
       </section>
     );
   return (
     <>
       <div className="photo-controls">
-        <div className="photo-views" role="group" aria-label="浏览方式">
+        <div className="photo-views" role="group" aria-label={tr("浏览方式")}>
           {views.map(({ key, label, icon: Icon }) => (
             <button
               key={key}
@@ -125,23 +128,23 @@ function Library({ sources }: { sources: number[] }) {
               }}
             >
               <Icon size={16} />
-              {label}
+              {tr(label)}
             </button>
           ))}
         </div>
         {view !== "people" && (
           <div className="people-row">
             {!!people.data?.unnamed && (
-              <Link className="btn" href="/photos?view=people&review=pending">待命名（{people.data.unnamed}）</Link>
+              <Link className="btn" href="/photos?view=people&review=pending">{tr("待命名（{0}）", people.data.unnamed)}</Link>
             )}
             {!!suggestions.data?.length && (
-              <Link className="btn" href="/photos?view=people&review=merges">合并建议（{suggestions.data.length}）</Link>
+              <Link className="btn" href="/photos?view=people&review=merges">{tr("合并建议（{0}）", suggestions.data.length)}</Link>
             )}
           </div>
         )}
         <span className="photo-source-count">
           <Database size={15} />
-          {sources.length} 个来源
+          {tr("{0} 个来源", sources.length)}
         </span>
       </div>
       {view === "people" ? (
@@ -163,16 +166,17 @@ function Library({ sources }: { sources: number[] }) {
 }
 
 export function PhotosPage() {
+  const tr = useTranslation();
   const query = useQuery(sourcesQuery);
   return (
     <>
       <PageHeading
-        title="照片"
-        description="按文件夹、拍摄日期、城市或人物浏览照片与视频。"
+        title={tr("照片")}
+        description={tr("按文件夹、拍摄日期、城市或人物浏览照片与视频。")}
         action={
           <Link className="btn" href="/settings/sources">
             <FolderCog size={16} />
-            管理来源
+            {tr("管理来源")}
           </Link>
         }
       />

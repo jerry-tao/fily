@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslation } from "@/i18n/provider";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowLeft, ChevronLeft, ChevronRight, CirclePlay, Images, RotateCw, Video } from "lucide-react";
 import { useState, type ReactNode } from "react";
@@ -22,11 +23,12 @@ export function LibraryBar({
   fetching: boolean;
   action?: ReactNode;
 }) {
+  const tr = useTranslation();
   return (
     <div className="panel-bar">
       <div className="photo-panel-title">
         {back && (
-          <button className="icon-btn" aria-label="返回分组" onClick={back}>
+          <button className="icon-btn" aria-label={tr("返回分组")} onClick={back}>
             <ArrowLeft size={18} />
           </button>
         )}
@@ -35,7 +37,7 @@ export function LibraryBar({
       </div>
       <div className="people-row">
         {action}
-        <button className="btn square" aria-label="刷新照片" disabled={fetching} onClick={refresh}>
+        <button className="btn square" aria-label={tr("刷新照片")} disabled={fetching} onClick={refresh}>
           <RotateCw size={15} className={fetching ? "spin" : ""} />
         </button>
       </div>
@@ -54,6 +56,7 @@ export function Gallery({
   back?: () => void;
   action?: ReactNode;
 }) {
+  const tr = useTranslation();
   const [page, setPage] = useState(0);
   const [openId, setOpenId] = useState<number | null>(null);
   const query = useQuery(photosQuery(sources, selection, page));
@@ -64,10 +67,10 @@ export function Gallery({
   const current = photos[index];
   const inFolder = selection?.kind === "folder";
   return (
-    <section className={inFolder ? "folder-media" : "panel photo-panel"} aria-label={inFolder ? `目录照片 ${selection.key}` : undefined}>
+    <section className={inFolder ? "folder-media" : "panel photo-panel"} aria-label={inFolder ? tr("目录照片 {0}", selection.key) : undefined}>
       {!inFolder && <LibraryBar
-        title={selection ? groupLabel(selection) : "全部照片"}
-        count={total === undefined ? undefined : `${total} ${selection?.kind === "person" ? "张照片" : "项"}`}
+        title={selection ? groupLabel(selection, tr) : tr("全部照片")}
+        count={total === undefined ? undefined : selection?.kind === "person" ? tr("{0} 张照片", total) : tr("{0} 项", total)}
         back={selection ? back : undefined}
         action={action}
         refresh={query.refetch}
@@ -80,13 +83,13 @@ export function Gallery({
       ) : photos.length === 0 ? (
         <div className="empty compact">
           <Images size={30} />
-          <h3>{page > 0 ? "此页已没有照片" : "暂无照片"}</h3>
+          <h3>{page > 0 ? tr("此页已没有照片") : tr("暂无照片")}</h3>
           {page > 0 ? (
             <button className="btn" onClick={() => setPage(0)}>
-              返回第一页
+              {tr("返回第一页")}
             </button>
           ) : (
-            <p>{selection ? "这个分组中已没有照片。" : "来源中已索引的照片和视频会显示在这里。"}</p>
+            <p>{selection ? tr("这个分组中已没有照片。") : tr("来源中已索引的照片和视频会显示在这里。")}</p>
           )}
         </div>
       ) : (
@@ -95,7 +98,7 @@ export function Gallery({
             <button
               className="photo-tile"
               key={photo.id}
-              aria-label={`预览 ${photo.bucketName} / ${photo.fileName}`}
+              aria-label={tr("预览 {0} / {1}", photo.bucketName, photo.fileName)}
               onClick={() => setOpenId(photo.id)}
             >
               <span className="photo-frame">
@@ -103,7 +106,7 @@ export function Gallery({
                 {(photo.live || photo.video) && (
                   <span className="media-type">
                     {photo.video ? <Video size={12} /> : <CirclePlay size={12} />}
-                    {photo.video ? "视频" : "实况"}
+                    {photo.video ? tr("视频") : tr("实况")}
                   </span>
                 )}
               </span>
@@ -116,16 +119,16 @@ export function Gallery({
         </div>
       )}
       {pages > 1 && photos.length > 0 && (
-        <nav className="photo-pages" aria-label="照片分页">
+        <nav className="photo-pages" aria-label={tr("照片分页")}>
           <button className="btn" disabled={page === 0} onClick={() => setPage(page - 1)}>
             <ChevronLeft size={16} />
-            上一页
+            {tr("上一页")}
           </button>
           <span>
             {page + 1} / {pages}
           </span>
           <button className="btn" disabled={page + 1 >= pages} onClick={() => setPage(page + 1)}>
-            下一页
+            {tr("下一页")}
             <ChevronRight size={16} />
           </button>
         </nav>

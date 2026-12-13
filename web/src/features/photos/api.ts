@@ -1,3 +1,4 @@
+import type { Translator } from "@/i18n/translate";
 import { queryOptions } from "@tanstack/react-query";
 import { request } from "@/lib/api-client";
 
@@ -79,16 +80,16 @@ export function mediaUrl(photo: Pick<Photo, "id">, thumbnail = false, live = fal
   return `/api/photos/${thumbnail ? "thumbnail" : "liveview"}?id=${photo.id}${live ? "&live=1" : ""}`;
 }
 
-export function dateLabel(key: string) {
-  if (!key || key.startsWith("0001-01-01")) return "日期未知";
+function dateLabel(key: string, tr: Translator) {
+  if (!key || key.startsWith("0001-01-01")) return tr("日期未知");
   const date = new Date(key);
-  if (Number.isNaN(date.valueOf())) return "日期未知";
-  return date.toLocaleDateString("zh-CN", { dateStyle: "long", timeZone: "UTC" });
+  if (Number.isNaN(date.valueOf())) return tr("日期未知");
+  return date.toLocaleDateString(tr.locale, { dateStyle: "long", timeZone: "UTC" });
 }
 
-export function groupLabel(selection: Selection) {
+export function groupLabel(selection: Selection, tr: Translator) {
   if (selection.kind === "person") return selection.name;
   if (selection.kind === "folder") return selection.key;
   const { kind, key } = selection;
-  return kind === "date" ? dateLabel(key) : key || "城市未知";
+  return kind === "date" ? dateLabel(key, tr) : key || tr("城市未知");
 }

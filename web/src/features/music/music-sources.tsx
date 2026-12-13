@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslation } from "@/i18n/provider";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { RotateCw } from "lucide-react";
 import { tasksQuery } from "@/features/dashboard/tasks";
@@ -8,6 +9,7 @@ import { fetchResponse } from "@/lib/api-client";
 import { libraryQuery, setSource, sourcesQuery } from "./api";
 
 export function MusicSources() {
+  const tr = useTranslation();
   const client = useQueryClient();
   const sources = useQuery(sourcesQuery);
   const tasks = useQuery({
@@ -50,10 +52,10 @@ export function MusicSources() {
       selected={(id) => paths.has(id)}
       scope={(id) => {
         const dirs = paths.get(id);
-        return dirs?.includes("/") ? undefined : dirs?.join("、");
+        return dirs?.includes("/") ? undefined : dirs?.join(tr("、"));
       }}
     >
-      {scan.error && <span role="alert" className="error-text">{scan.error.message}</span>}
+      {scan.error && <span role="alert" className="error-text">{tr.message(scan.error.message)}</span>}
       {!!sources.data?.length && (
         <button
           className="btn"
@@ -62,7 +64,7 @@ export function MusicSources() {
           onClick={() => scan.mutate()}
         >
           <RotateCw size={15} />
-          {tasks.data?.running ? "后台扫描中" : active || scan.isPending ? "扫描已排队" : "重新扫描"}
+          {tasks.data?.running ? tr("后台扫描中") : active || scan.isPending ? tr("扫描已排队") : tr("重新扫描")}
         </button>
       )}
     </BucketSources>

@@ -76,6 +76,8 @@ func run(login bool) error {
 	if err := os.MkdirAll(root, 0700); err != nil {
 		return err
 	}
+	locale := trayLocale(root)
+	labels := trayLanguages[locale]
 	lock := flock.New(filepath.Join(root, "desktop.lock"))
 	locked, err := lock.TryLock()
 	if err != nil {
@@ -88,11 +90,11 @@ func run(login bool) error {
 		}
 		port, err := os.ReadFile(portFile)
 		if err != nil {
-			return errors.New("Fily 正在启动，请稍后从托盘打开工作空间。")
+			return errors.New(labels.starting)
 		}
 		n, err := strconv.ParseUint(strings.TrimSpace(string(port)), 10, 16)
 		if err != nil || n == 0 {
-			return errors.New("请从 Fily 托盘菜单打开工作空间。")
+			return errors.New(labels.useTray)
 		}
 		return openWorkspace(fmt.Sprintf("http://127.0.0.1:%d/", n))
 	}
@@ -100,7 +102,7 @@ func run(login bool) error {
 	_ = os.Remove(portFile)
 	resources := resourceDir(exe)
 	if _, err := os.Stat(filepath.Join(resources, "dist", "index.html")); err != nil {
-		return fmt.Errorf("无法加载工作空间: %w", err)
+		return fmt.Errorf("%s: %w", labels.loadFailed, err)
 	}
 	if err := prepareMedia(exe); err != nil {
 		return err
@@ -125,14 +127,15 @@ func run(login bool) error {
 	systray.Run(func() {
 		systray.SetTemplateIcon(trayIcon, icon)
 		systray.SetTooltip("Fily")
-		open := systray.AddMenuItem("打开工作空间", url)
+		open := systray.AddMenuItem(labels.open, url)
 		enabled, err := loginEnabled(exe)
-		auto := systray.AddMenuItemCheckbox("登录时自动启动", "", enabled)
+		auto := systray.AddMenuItemCheckbox(labels.login, "", enabled)
 		if err != nil {
 			showError(err)
 		}
+		language := systray.AddMenuItem(labels.switchLanguage, "")
 		systray.AddSeparator()
-		quit := systray.AddMenuItem("退出 Fily", "")
+		quit := systray.AddMenuItem(labels.quit, "")
 		go func() {
 			if !login {
 				report(openWorkspace(url))
@@ -149,6 +152,18 @@ func run(login bool) error {
 					} else {
 						auto.Check()
 					}
+				case <-language.ClickedCh:
+					next, err := switchTrayLocale(root, locale)
+					if err != nil {
+						showError(err)
+						continue
+					}
+					locale = next
+					labels = trayLanguages[locale]
+					open.SetTitle(labels.open)
+					auto.SetTitle(labels.login)
+					language.SetTitle(labels.switchLanguage)
+					quit.SetTitle(labels.quit)
 				case <-quit.ClickedCh:
 					systray.Quit()
 					return

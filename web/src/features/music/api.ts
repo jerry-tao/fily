@@ -1,3 +1,4 @@
+import type { Translator } from "@/i18n/translate";
 import { queryOptions, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { request, jsonBody } from "@/lib/api-client";
 import type { FileEntry } from "@/features/files/api";
@@ -8,6 +9,7 @@ export type Track = {
   bucket: string;
   path: string;
   title: string;
+  generatedTitle?: boolean;
   artist: string;
   album: string;
   albumArtist: string;
@@ -138,12 +140,16 @@ export function time(seconds: number) {
   const value = Math.max(0, Math.floor(seconds) || 0);
   return Math.floor(value / 60) + ":" + String(value % 60).padStart(2, "0");
 }
-export function quality(s: Spec) {
+export function trackTitle(track: Track, tr: Translator) {
+  return track.generatedTitle ? tr("第 {0} 首", track.number) : track.title;
+}
+
+export function quality(s: Spec, tr: Translator) {
   return [
     s.codec.toUpperCase(),
     s.rate ? s.rate / 1000 + " kHz" : "",
     s.bits ? s.bits + " bit" : "",
-    s.channels === 2 ? "双声道" : s.channels + " 声道",
+    s.channels === 2 ? tr("双声道") : tr("{0} 声道", s.channels),
   ]
     .filter(Boolean)
     .join(" · ");
@@ -165,7 +171,7 @@ export const tagLabels = {
   artist: "曲目艺术家",
   album: "专辑名",
   albumArtist: "专辑艺术家",
-};
+} as const;
 export type TagKey = keyof typeof tagLabels;
 export type Changes = Partial<Record<TagKey, string | null>>;
 export type Preview = {

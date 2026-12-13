@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslation } from "@/i18n/provider";
 import { useState, type ReactNode } from "react";
 import { useQuery, type UseMutationResult, type UseQueryResult } from "@tanstack/react-query";
 import { Database, Plus } from "lucide-react";
@@ -22,7 +23,7 @@ const libraries = {
     href: "/media",
     description: "选择电影或剧集，再勾选存储桶。Fily 会在后台扫描，取消勾选会移除媒体索引，保留原文件。",
   },
-};
+} as const;
 
 type Props<T, Result> = {
   kind: keyof typeof libraries;
@@ -37,6 +38,7 @@ type Props<T, Result> = {
 export function BucketSources<T, Result>({
   kind, sources, save, selected, scope, row, children,
 }: Props<T, Result>) {
+  const tr = useTranslation();
   const buckets = useQuery(bucketsQuery);
   const [toggle, setToggle] = useState<Toggle | null>(null);
   const library = libraries[kind];
@@ -46,8 +48,8 @@ export function BucketSources<T, Result>({
   return (
     <>
       <PageHeading
-        title={kind === "媒体" ? "媒体库来源" : kind + "来源"}
-        description={library.description}
+        title={kind === "媒体" ? tr("媒体库来源") : kind === "音乐" ? tr("音乐来源") : tr("照片来源")}
+        description={tr(library.description)}
       />
       <section className="panel source-settings">
         {buckets.isError ? (
@@ -59,11 +61,11 @@ export function BucketSources<T, Result>({
         ) : (
           <fieldset
             className="bucket-source-list"
-            aria-label={kind + "来源存储桶"}
+            aria-label={tr("来源存储桶")}
             disabled={!!toggle}
           >
             {buckets.data.length === 0 && (
-              <p>还没有存储桶。先关联一个服务器目录，即可添加{kind}来源。</p>
+              <p>{tr("还没有存储桶。先关联一个服务器目录，即可添加来源。")}</p>
             )}
             {buckets.data.map((bucket) => {
               const extra = row?.(bucket);
@@ -79,7 +81,7 @@ export function BucketSources<T, Result>({
                       <span>
                         <strong>{bucket.name}</strong>
                         <small>{bucket.location}</small>
-                        {path && <small>仅收录 {path}</small>}
+                        {path && <small>{tr("仅收录 ")}{path}</small>}
                       </span>
                     </label>
                     {extra?.option}
@@ -104,17 +106,17 @@ export function BucketSources<T, Result>({
         )}
         {save.error && (
           <p role="alert" className="error-text">
-            {save.error.message}
+            {tr.message(save.error.message)}
           </p>
         )}
         <div className="actions bucket-source-actions">
           <Link className="btn" href="/buckets?create=1">
             <Plus size={15} />
-            新建存储桶
+            {tr("新建存储桶")}
           </Link>
           {children}
           <Link className="btn primary" href={library.href}>
-            浏览{kind}
+            {kind === "照片" ? tr("浏览照片") : kind === "音乐" ? tr("浏览音乐") : tr("浏览媒体")}
           </Link>
         </div>
       </section>

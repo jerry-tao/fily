@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslation } from "@/i18n/provider";
 import { useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
@@ -15,11 +16,13 @@ import {
   numberLabel,
   playUrl,
   type Detail,
+  type MediaItem,
 } from "./api";
 import { Poster } from "./library";
 import { MediaPlayer } from "./media-player";
 
 function Location({ data }: { data: Detail }) {
+  const tr = useTranslation();
   const [copied, setCopied] = useState(false);
   const { item, source } = data;
   const relative = [source.path === "." ? "" : source.path, item.path]
@@ -36,7 +39,7 @@ function Location({ data }: { data: Detail }) {
         {file && (
           <a className="btn" href={asset(item.id, "download")} download>
             <Download size={15} />
-            下载原文件
+            {tr("下载原文件")}
           </a>
         )}
         {source.bucketId ? (
@@ -50,7 +53,7 @@ function Location({ data }: { data: Detail }) {
               })
             }
           >
-            所在目录
+            {tr("所在目录")}
           </Link>
         ) : (
           <button
@@ -60,11 +63,11 @@ function Location({ data }: { data: Detail }) {
                 await navigator.clipboard.writeText(relative);
                 setCopied(true);
               } catch {
-                window.prompt("文件路径", relative);
+                window.prompt(tr("文件路径"), relative);
               }
             }}
           >
-            {copied ? "已复制" : "复制路径"}
+            {copied ? tr("已复制") : tr("复制路径")}
           </button>
         )}
       </div>
@@ -72,6 +75,7 @@ function Location({ data }: { data: Detail }) {
   );
 }
 function Player({ data }: { data: Detail }) {
+  const tr = useTranslation();
   const { item, show } = data;
   const episodes = (data.children ?? []).filter(
     (v) => v.kind === "episode" && v.season === item.season,
@@ -85,7 +89,7 @@ function Player({ data }: { data: Detail }) {
         href={detailUrl(show?.id ?? item.id, item.season)}
       >
         <ArrowLeft size={15} />
-        返回详情
+        {tr("返回详情")}
       </Link>
       <div className="page-heading">
         <div>
@@ -98,12 +102,12 @@ function Player({ data }: { data: Detail }) {
         </div>
       </div>
       <MediaPlayer key={item.id} id={item.id} title={item.title} />
-      {item.aired && <p>播出日期　{item.aired}</p>}
+      {item.aired && <p>{tr("播出日期　")}{item.aired}</p>}
       {item.plot && <p>{item.plot}</p>}
       {episodes.length > 0 && (
         <div className="media-toolbar">
           <label>
-            当季选集{" "}
+            {tr("当季选集")}{" "}
             <select
               value={item.id}
               onChange={(e) => window.location.assign(playUrl(e.target.value))}
@@ -117,7 +121,7 @@ function Player({ data }: { data: Detail }) {
           </label>
           {next && (
             <Link className="btn" href={playUrl(next.id)}>
-              下一集
+              {tr("下一集")}
             </Link>
           )}
         </div>
@@ -133,6 +137,14 @@ function EpisodeList({
   data: Detail;
   selected: number | null;
 }) {
+  const tr = useTranslation();
+  function seasonTitle(item: MediaItem) {
+    // Older indexes have no generatedTitle flag. Seasons without an NFO
+    // always use a generated title.
+    if (item.nfo && !item.generatedTitle) return item.title;
+    if (item.season === 0) return tr("特别篇");
+    return item.season < 0 ? tr("待归类") : tr("第 {0} 季", item.season);
+  }
   const entries = data.children ?? [];
   const seasons = entries
     .filter((v) => v.kind === "season")
@@ -146,8 +158,8 @@ function EpisodeList({
   return (
     <section className="panel media-season">
       <div className="media-toolbar">
-        <h2>选集</h2>
-        <nav className="actions" aria-label="选择季">
+        <h2>{tr("选集")}</h2>
+        <nav className="actions" aria-label={tr("选择季")}>
           {seasons.map((s) => (
             <Link
               aria-current={s.id === active.id ? "page" : undefined}
@@ -155,7 +167,7 @@ function EpisodeList({
               key={s.id}
               href={detailUrl(data.item.id, s.season)}
             >
-              {s.title}
+              {seasonTitle(s)}
             </Link>
           ))}
         </nav>
@@ -164,7 +176,7 @@ function EpisodeList({
         <Image
           className="media-season-art"
           src={asset(active.id, "poster")}
-          alt={active.title}
+          alt={seasonTitle(active)}
           width={90}
           height={135}
           unoptimized
@@ -195,12 +207,13 @@ function EpisodeList({
   );
 }
 function Overview({ data, season }: { data: Detail; season: number | null }) {
+  const tr = useTranslation();
   const { item } = data;
   return (
     <>
       <Link className="crumbs" href="/media">
         <ArrowLeft size={15} />
-        媒体库
+        {tr("媒体库")}
       </Link>
       <section className="panel media-overview">
         {item.backdrop && (
@@ -220,7 +233,7 @@ function Overview({ data, season }: { data: Detail; season: number | null }) {
             {[
               item.year,
               ...(item.genres ?? []),
-              item.rating ? "评分 " + item.rating : "",
+              item.rating ? tr("评分 ") + item.rating : "",
               data.source.name,
             ]
               .filter(Boolean)
@@ -228,22 +241,22 @@ function Overview({ data, season }: { data: Detail; season: number | null }) {
           </small>
           {item.plot && <p>{item.plot}</p>}
           {item.directors?.length ? (
-            <p>导演　{item.directors.join("、")}</p>
+            <p>{tr("导演　")}{item.directors.join(tr("、"))}</p>
           ) : null}
           {item.actors?.length ? (
             <details>
-              <summary>演员与角色（{item.actors.length}）</summary>
+              <summary>{tr("演员与角色（{0}）", item.actors.length)}</summary>
               <p>
                 {item.actors
-                  .map((a) => a.name + (a.role ? " 饰 " + a.role : ""))
-                  .join("、")}
+                  .map((a) => a.name + (a.role ? tr(" 饰 ") + a.role : ""))
+                  .join(tr("、"))}
               </p>
             </details>
           ) : null}
           {item.kind === "movie" && (
             <Link className="btn primary" href={playUrl(item.id)}>
               <Play size={16} />
-              播放
+              {tr("播放")}
             </Link>
           )}
         </div>
@@ -257,6 +270,7 @@ function Overview({ data, season }: { data: Detail; season: number | null }) {
   );
 }
 export function MediaDetail({ play = false }: { play?: boolean }) {
+  const tr = useTranslation();
   const params = useSearchParams();
   const id = params.get("id") ?? "";
   const query = useQuery({
@@ -268,7 +282,7 @@ export function MediaDetail({ play = false }: { play?: boolean }) {
   if (!id)
     return (
       <Link className="btn" href="/media">
-        返回媒体库
+        {tr("返回媒体库")}
       </Link>
     );
   if (query.isPending) return <Loading />;

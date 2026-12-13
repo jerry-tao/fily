@@ -1,5 +1,6 @@
 "use client";
 
+import { LanguagePicker, useTranslation } from "@/i18n/provider";
 import {
   Activity,
   Boxes,
@@ -39,11 +40,12 @@ const navigation = [
   { href: "/media", name: "媒体", icon: Film },
   { href: "/music", name: "音乐", icon: Music2 },
   { href: "/settings", name: "设置", icon: Settings },
-];
+] as const;
 
 const commit = process.env.FILY_BUILD_COMMIT!;
 
 export function Shell({ username, children }: { username: string; children: ReactNode }) {
+  const tr = useTranslation();
   const pathname = usePathname().replace(/\/$/, "") || "/";
   const [open, setOpen] = useState(false);
   const [showSystemInfo, setShowSystemInfo] = useState(false);
@@ -61,7 +63,7 @@ export function Shell({ username, children }: { username: string; children: Reac
   const section = settingsMenu.find(({ href }) => href === pathname);
   return (
     <div className="shell">
-      {open && <button className="scrim" aria-label="收起导航" onClick={() => setOpen(false)} />}
+      {open && <button className="scrim" aria-label={tr("收起导航")} onClick={() => setOpen(false)} />}
       <aside className={open ? "sidebar shown" : "sidebar"}>
         <Link className="brand" href="/" onClick={() => setOpen(false)}>
           <span className="brand-mark">
@@ -71,12 +73,12 @@ export function Shell({ username, children }: { username: string; children: Reac
         </Link>
         <button
           className="mobile-close icon-btn"
-          aria-label="关闭导航"
+          aria-label={tr("关闭导航")}
           onClick={() => setOpen(false)}
         >
           <X size={18} />
         </button>
-        <nav aria-label="主导航">
+        <nav aria-label={tr("主导航")}>
           {navigation.map(({ href, name, icon: Icon }) => (
             <Link
               href={href}
@@ -88,7 +90,7 @@ export function Shell({ username, children }: { username: string; children: Reac
               onClick={() => setOpen(false)}
             >
               <Icon size={18} />
-              <span>{name}</span>
+              <span>{tr(name)}</span>
               {current?.href === href && <ChevronRight className="nav-chevron" size={15} />}
             </Link>
           ))}
@@ -97,17 +99,17 @@ export function Shell({ username, children }: { username: string; children: Reac
           <div className="service-summary">
             <HardDrive size={18} />
             <div>
-              <strong>Fily 服务</strong>
+              <strong>{tr("Fily 服务")}</strong>
               <span>
                 <i className={buckets.isSuccess ? "dot online" : "dot"} />
-                {buckets.isPending ? "正在连接" : buckets.isError ? "连接异常" : "已连接"}
-                <code title={commit} aria-label={`Fily 版本 ${commit}`}>{commit.slice(0, 8)}</code>
+                {buckets.isPending ? tr("正在连接") : buckets.isError ? tr("连接异常") : tr("已连接")}
+                <code title={commit} aria-label={tr("Fily 版本 {0}", commit)}>{commit.slice(0, 8)}</code>
               </span>
             </div>
           </div>
           <button className="nav-link" aria-haspopup="dialog" onClick={() => setShowSystemInfo(true)}>
             <Activity size={18} />
-            系统信息
+            {tr("系统信息")}
           </button>
         </div>
       </aside>
@@ -116,41 +118,42 @@ export function Shell({ username, children }: { username: string; children: Reac
         <header className="topbar">
           <button
             className="mobile-menu icon-btn"
-            aria-label="打开导航"
+            aria-label={tr("打开导航")}
             onClick={() => setOpen(true)}
           >
             <PanelLeft size={19} />
           </button>
           <Boxes size={16} />
-          <span>工作空间</span>
+          <span>{tr("工作空间")}</span>
           <ChevronRight size={13} />
           {manualBackup ? (
             <>
-              <Link href="/buckets">存储桶</Link>
+              <Link href="/buckets">{tr("存储桶")}</Link>
               <ChevronRight size={13} />
-              <b>手动快照</b>
+              <b>{tr("手动快照")}</b>
             </>
           ) : section ? (
             <>
-              <Link href="/settings">设置</Link>
+              <Link href="/settings">{tr("设置")}</Link>
               <ChevronRight size={13} />
-              <b>{section.name}</b>
+              <b>{tr(section.name)}</b>
             </>
           ) : (
-            <b>{decrypt ? "解密备份" : current?.name}</b>
+            <b>{decrypt ? tr("解密备份") : current && tr(current.name)}</b>
           )}
           <div className="account-actions">
+            <LanguagePicker />
             <Link href="/decrypt" className="decrypt-link" aria-current={decrypt ? "page" : undefined}>
               <LockKeyholeOpen size={15} />
-              解密
+              {tr("解密")}
             </Link>
             <span title={username}>{username}</span>
-            <button className="icon-btn" title="退出登录" aria-label="退出登录" disabled={logout.isPending} onClick={() => logout.mutate()}>
+            <button className="icon-btn" title={tr("退出登录")} aria-label={tr("退出登录")} disabled={logout.isPending} onClick={() => logout.mutate()}>
               <LogOut size={17} />
             </button>
           </div>
         </header>
-        {logout.isError && <p className="error-box" role="alert">{logout.error.message}</p>}
+        {logout.isError && <p className="error-box" role="alert">{tr.message(logout.error.message)}</p>}
         <MusicProvider>
           <main>{children}</main>
           <MiniPlayer />

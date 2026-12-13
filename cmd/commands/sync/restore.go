@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"path/filepath"
 
+	"github.com/jerry-tao/fily/cmd/commands/internal/locale"
 	"github.com/spf13/cobra"
 )
 
@@ -16,7 +17,7 @@ var restoreCmd = &cobra.Command{
 }
 
 func executeRestore(cmd *cobra.Command, args []string) error {
-	service, err := loadRecoveryService()
+	service, err := loadRecoveryService(cmd)
 	if err != nil {
 		return err
 	}
@@ -26,7 +27,7 @@ func executeRestore(cmd *cobra.Command, args []string) error {
 	}
 	for _, item := range index.Items {
 		if !item.IsDir {
-			fmt.Println("Decrypted", filepath.Join(args[0], item.Target), "to", filepath.Join(args[1], item.Path))
+			fmt.Println(locale.Text(cmd, "Decrypted", "已解密"), filepath.Join(args[0], item.Target), locale.Text(cmd, "to", "到"), filepath.Join(args[1], item.Path))
 		}
 	}
 	return nil

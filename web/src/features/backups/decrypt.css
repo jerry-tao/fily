@@ -14,9 +14,11 @@
   margin-top: 0;
 }
 .decrypt-input .btn {
+  flex: none;
   min-height: 39px;
 }
 .decrypt-key-heading {
+  flex-wrap: wrap;
   justify-content: space-between;
 }
 .decrypt-key-heading h3 {
@@ -119,5 +121,5 @@
   .backup-catalog fieldset { padding: 14px; }
   .backup-catalog .backup-result .btn { width: 100%; }
   .catalog-items .btn, .catalog-pages .btn { padding: 6px 9px; }
-  .decrypt-form .inline-actions .btn { flex: 1; }
+  .decrypt-form .inline-actions .btn { flex: 1 1 135px; align-self: stretch; }
 }

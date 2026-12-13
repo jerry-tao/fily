@@ -4,6 +4,6 @@ export function formatBytes(bytes: number) {
   return `${Number((bytes / 1024 ** index).toFixed(index ? 1 : 0))} ${units[index]}`;
 }
 
-export function formatTime(value: string) {
-  return new Date(value).toLocaleString("zh-CN", { hour12: false });
+export function formatTime(value: string, locale: string) {
+  return new Date(value).toLocaleString(locale, { hour12: false });
 }

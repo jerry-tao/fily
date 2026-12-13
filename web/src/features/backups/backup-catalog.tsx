@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslation } from "@/i18n/provider";
 import {
   ArrowLeft,
   ChevronRight,
@@ -26,6 +27,7 @@ export function BackupCatalog({
   busy: boolean;
   children: ReactNode;
 }) {
+  const tr = useTranslation();
   const [view, setView] = useState({ page: firstPage, folder: "", query: "", offset: 0 });
   const { page, folder, query, offset } = view;
   const [draft, setDraft] = useState("");
@@ -48,12 +50,12 @@ export function BackupCatalog({
   }
 
   return (
-    <section className="panel backup-catalog" aria-label="备份内容">
+    <section className="panel backup-catalog" aria-label={tr("备份内容")}>
       <div className="panel-bar">
         <button type="button" className="btn" onClick={close} disabled={busy || loading}>
-          <ArrowLeft size={16} /> 返回选择
+          <ArrowLeft size={16} />{tr(" 返回选择")}
         </button>
-        <span>备份时间　{formatTime(firstPage.time)}</span>
+        <span>{tr("备份时间　")}{formatTime(firstPage.time, tr.locale)}</span>
       </div>
       <fieldset disabled={loading || busy}>
         <form
@@ -67,19 +69,19 @@ export function BackupCatalog({
             <Search size={16} />
             <input
               type="search"
-              placeholder="搜索整个备份中的原文件名或路径"
-              aria-label="搜索原文件名或路径"
+              placeholder={tr("搜索整个备份中的原文件名或路径")}
+              aria-label={tr("搜索原文件名或路径")}
               value={draft}
               onChange={(event) => setDraft(event.target.value)}
             />
           </label>
           <button className="btn primary">
-            {loading && <LoaderCircle size={16} className="spin" />} 搜索
+            {loading && <LoaderCircle size={16} className="spin" />}{tr(" 搜索")}
           </button>
         </form>
-        <nav className="crumbs" aria-label="备份目录">
+        <nav className="crumbs" aria-label={tr("备份目录")}>
           <button type="button" onClick={() => void browse("")}>
-            根目录
+            {tr("根目录")}
           </button>
           {parts.map((part, index) => (
             <span key={index}>
@@ -94,14 +96,14 @@ export function BackupCatalog({
           ))}
           {query && (
             <span>
-              <ChevronRight size={14} /> “{query}” 的搜索结果
+              <ChevronRight size={14} /> {tr("“{0}” 的搜索结果", query)}
             </span>
           )}
-          <small>{page.total} 项</small>
+          <small>{tr("{0} 项", page.total)}</small>
         </nav>
         {error && (
           <p role="alert" className="error-text">
-            {error}
+            {tr.message(error)}
           </p>
         )}
         {children}
@@ -120,15 +122,15 @@ export function BackupCatalog({
                     <div>
                       <strong>{name}</strong>
                       <small>
-                        {formatBytes(entry.size)} · {formatTime(entry.modTime)}
+                        {formatBytes(entry.size)} · {formatTime(entry.modTime, tr.locale)}
                       </small>
                     </div>
                     <button
                       className="btn"
                       onClick={() => decrypt(entry.path)}
-                      aria-label={`解密 ${entry.path}`}
+                      aria-label={tr("解密 {0}", entry.path)}
                     >
-                      <LockKeyholeOpen size={15} /> 解密
+                      <LockKeyholeOpen size={15} />{tr(" 解密")}
                     </button>
                   </>
                 )}
@@ -137,7 +139,7 @@ export function BackupCatalog({
           })}
         </ul>
         {!page.entries.length && (
-          <p className="catalog-empty">{query ? "未找到匹配的文件或文件夹。" : "此目录为空。"}</p>
+          <p className="catalog-empty">{query ? tr("未找到匹配的文件或文件夹。") : tr("此目录为空。")}</p>
         )}
         {page.total > page.pageSize && (
           <div className="catalog-pages">
@@ -146,7 +148,7 @@ export function BackupCatalog({
               disabled={offset === 0}
               onClick={() => void browse(folder, query, offset - page.pageSize)}
             >
-              上一页
+              {tr("上一页")}
             </button>
             <span>
               {offset + 1}–{offset + page.entries.length} / {page.total}
@@ -156,7 +158,7 @@ export function BackupCatalog({
               disabled={offset + page.pageSize >= page.total}
               onClick={() => void browse(folder, query, offset + page.pageSize)}
             >
-              下一页
+              {tr("下一页")}
             </button>
           </div>
         )}

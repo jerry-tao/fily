@@ -93,13 +93,16 @@ func TestGlobalSyncKeyForManualBackups(t *testing.T) {
 	require.Equal(t, db.Backups{plain}, bucket.Backups)
 	clearKey(oldKey, "", 400)
 	clearKey(oldKey, "确认删除 ", 400)
+	clearKey(oldKey, "DELETE ", 400)
+	clearKey(oldKey, "delete", 400)
+	clearKey(newKey, "DELETE", 409)
 	clearKey(newKey, "确认删除", 409)
 	_, err = api.beginManualBackup(nil)
 	require.NoError(t, err)
 	clearKey(oldKey, "确认删除", 409)
 	api.manualBackups.Add(-1)
 	api.ActiveEncryptedSyncs = func() int64 { return 1 }
-	clearKey(oldKey, "确认删除", 409) // worker finishing after unbinding
+	clearKey(oldKey, "DELETE", 409) // worker finishing after unbinding
 	api.ActiveEncryptedSyncs = nil
 	clearKey(oldKey, "确认删除", 204)
 	call(http.MethodGet, endpoint+"/export", nil, 409)
@@ -129,4 +132,5 @@ func TestGlobalSyncKeyForManualBackups(t *testing.T) {
 	require.NoError(t, err)
 	_, err = wrong.ReadIndex(oldSnapshot)
 	require.Error(t, err)
+	clearKey(newKey, "DELETE", 204)
 }

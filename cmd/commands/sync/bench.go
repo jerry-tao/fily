@@ -7,6 +7,7 @@ import (
 	"io"
 	"time"
 
+	"github.com/jerry-tao/fily/cmd/commands/internal/locale"
 	"github.com/jerry-tao/fily/pkg/synced"
 	"github.com/spf13/cobra"
 )
@@ -19,8 +20,8 @@ var benchCmd = &cobra.Command{
 }
 
 func executeBench(cmd *cobra.Command, args []string) error {
-	benchCompress()
-	benchEncrypt()
+	benchCompress(cmd)
+	benchEncrypt(cmd)
 	return nil
 }
 
@@ -29,7 +30,7 @@ var (
 	benchDuration = 30 * time.Second
 )
 
-func benchCompress() {
+func benchCompress(cmd *cobra.Command) {
 	now := time.Now()
 	writer := gzip.NewWriter(io.Discard)
 	block := make([]byte, blockSize)
@@ -46,10 +47,10 @@ func benchCompress() {
 	}
 
 	writer.Close()
-	fmt.Printf("compress: %.2f MB/s\n", float64(total)/1024/1024/benchDuration.Seconds())
+	fmt.Printf(locale.Text(cmd, "compress: %.2f MB/s\n", "压缩速度：%.2f MB/s\n"), float64(total)/1024/1024/benchDuration.Seconds())
 }
 
-func benchEncrypt() {
+func benchEncrypt(cmd *cobra.Command) {
 	now := time.Now()
 	block := make([]byte, blockSize)
 	_, _ = rand.Read(block)
@@ -79,5 +80,5 @@ func benchEncrypt() {
 	if err := w.Close(); err != nil {
 		panic(err)
 	}
-	fmt.Printf("encrypt: %.2f MB/s\n", float64(total)/1024/1024/benchDuration.Seconds())
+	fmt.Printf(locale.Text(cmd, "encrypt: %.2f MB/s\n", "加密速度：%.2f MB/s\n"), float64(total)/1024/1024/benchDuration.Seconds())
 }

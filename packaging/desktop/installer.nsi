@@ -10,6 +10,9 @@ UninstallIcon "${ICON}"
 SetCompressor /SOLID lzma
 !include "MUI2.nsh"
 !include "x64.nsh"
+!define MUI_LANGDLL_REGISTRY_ROOT HKCU
+!define MUI_LANGDLL_REGISTRY_KEY "${UNINSTALL_KEY}"
+!define MUI_LANGDLL_REGISTRY_VALUENAME "InstallerLanguage"
 !define MUI_PAGE_CUSTOMFUNCTION_LEAVE ValidateInstallDir
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
@@ -24,6 +27,11 @@ LangString DirectoryInUse ${LANG_SIMPCHINESE} "此目录已有其他文件。请
 LangString DirectoryInUse ${LANG_ENGLISH} "This folder contains other files. Choose an empty folder or the existing Fily installation."
 LangString CannotWrite ${LANG_SIMPCHINESE} "无法写入此目录。请检查权限，或选择当前用户可写入的目录。"
 LangString CannotWrite ${LANG_ENGLISH} "Cannot write to this folder. Check the permissions or choose a writable folder."
+
+LangString QuitFirst ${LANG_SIMPCHINESE} "请先从托盘退出 Fily，再点重试。"
+LangString QuitFirst ${LANG_ENGLISH} "Quit Fily from the tray, then click Retry."
+LangString Requires64 ${LANG_SIMPCHINESE} "Fily 需要 64 位 Windows。"
+LangString Requires64 ${LANG_ENGLISH} "Fily requires 64-bit Windows."
 
 Var IsUpgrade
 
@@ -63,19 +71,23 @@ FunctionEnd
     FileClose $0
     Goto ready
   busy:
-    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "请先从托盘退出 Fily，再点重试。$\nQuit Fily from the tray before continuing." /SD IDCANCEL IDRETRY retry
+    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "$(QuitFirst)" /SD IDCANCEL IDRETRY retry
     Abort
   ready:
 !macroend
 
 Function .onInit
+  SetRegView 64
+  !insertmacro MUI_LANGDLL_DISPLAY
   ${IfNot} ${RunningX64}
-    MessageBox MB_OK "Fily requires 64-bit Windows." /SD IDOK
+    MessageBox MB_OK "$(Requires64)" /SD IDOK
     Abort
   ${EndIf}
 FunctionEnd
 
 Function un.onInit
+  SetRegView 64
+  !insertmacro MUI_UNGETLANGUAGE
   !insertmacro CheckClosed
 FunctionEnd
 
@@ -104,6 +116,7 @@ SectionEnd
 Section "Uninstall"
   SetRegView 64
   DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "Fily"
+  DeleteRegValue HKCU "${UNINSTALL_KEY}" "InstallerLanguage"
   DeleteRegKey HKCU "${UNINSTALL_KEY}"
   Delete "$SMPROGRAMS\Fily.lnk"
   Delete "$INSTDIR\libopencv_world4100.dll"

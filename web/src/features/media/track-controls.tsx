@@ -1,3 +1,4 @@
+import { useTranslation, type Translator } from "@/i18n/provider";
 import type Artplayer from "artplayer";
 import { useQuery } from "@tanstack/react-query";
 import { Check, Captions, Languages, X } from "lucide-react";
@@ -43,20 +44,20 @@ const formats: Record<string, string> = {
   dvd_subtitle: "DVD",
   dvb_subtitle: "DVB",
 };
-function label(track: Track, index: number) {
+function label(track: Track, index: number, tr: Translator) {
   const lang = track.language?.toLowerCase() ?? "und";
   const info = [formats[track.codec] ?? track.codec.toUpperCase()];
-  if (track.channels) info.push(track.channels + " 声道");
-  if (track.default) info.push("默认");
-  if (track.forced) info.push("强制");
-  const name = track.title || languages[lang] || lang;
+  if (track.channels) info.push(tr("{0} 声道", track.channels));
+  if (track.default) info.push(tr("默认"));
+  if (track.forced) info.push(tr("强制"));
+  const name = track.title || tr.message(languages[lang] || lang);
   return (
     <span>
       <strong>
         {index + 1} · {name}
       </strong>
       <small>
-        {track.external ? "外挂 · " : ""}
+        {track.external ? tr("外挂 · ") : ""}
         {info.join(" · ")}
       </small>
     </span>
@@ -109,6 +110,7 @@ function CaptionLayer({
   delay: number;
   style: typeof defaults;
 }) {
+  const tr = useTranslation();
   const video = art.video;
   const [clock, setClock] = useState(video.currentTime);
   useEffect(() => {
@@ -136,7 +138,7 @@ function CaptionLayer({
   if (cues.isError)
     return (
       <div className="movie-track-status" role="alert">
-        字幕加载失败，请切换字幕或关闭后重试。
+        {tr("字幕加载失败，请切换字幕或关闭后重试。")}
       </div>
     );
   if (!png && !text) return null;
@@ -166,6 +168,7 @@ function CaptionLayer({
 }
 
 export function TrackControls({ art, id }: { art: Artplayer; id: string }) {
+  const tr = useTranslation();
   const video = art.video;
   const { $controlsRight, $player } = art.template;
   const url = asset(id, "tracks");
@@ -268,25 +271,25 @@ export function TrackControls({ art, id }: { art: Artplayer; id: string }) {
         <div className="movie-track-buttons" ref={buttons}>
           <button
             type="button"
-            aria-label="字幕"
-            title="字幕"
+            aria-label={tr("字幕")}
+            title={tr("字幕")}
             aria-expanded={isSub}
             data-active={!!sub}
             onClick={() => toggle("subtitle")}
           >
             <Captions />
-            <span>字幕</span>
+            <span>{tr("字幕")}</span>
           </button>
           <button
             type="button"
-            aria-label="音轨"
-            title="音轨"
+            aria-label={tr("音轨")}
+            title={tr("音轨")}
             aria-expanded={panel === "audio"}
             data-active={!!activeAudio}
             onClick={() => toggle("audio")}
           >
             <Languages />
-            <span>音轨</span>
+            <span>{tr("音轨")}</span>
           </button>
         </div>,
         $controlsRight
@@ -298,29 +301,29 @@ export function TrackControls({ art, id }: { art: Artplayer; id: string }) {
           )}
           {failure && (
             <button className="movie-track-status" role="alert" onClick={() => setFailure("")}>
-              {failure}
+              {tr.message(failure)}
             </button>
           )}
           {panel && (
             <div
               ref={root}
               role="dialog"
-              aria-label={isSub ? "字幕设置" : "选择音轨"}
+              aria-label={isSub ? tr("字幕设置") : tr("选择音轨")}
               className="movie-track-panel"
               onKeyDown={(e) => {
                 if (e.key !== "Escape") e.stopPropagation();
               }}
             >
               <header>
-                <strong>{isSub ? "字幕" : "音轨"}</strong>
-                <button aria-label="关闭面板" onClick={() => setPanel(null)}>
+                <strong>{isSub ? tr("字幕") : tr("音轨")}</strong>
+                <button aria-label={tr("关闭面板")} onClick={() => setPanel(null)}>
                   <X size={18} />
                 </button>
               </header>
               {tracks.isPending ? (
-                <p>正在读取轨道…</p>
+                <p>{tr("正在读取轨道…")}</p>
               ) : tracks.isError ? (
-                <button onClick={() => tracks.refetch()}>读取轨道失败，点击重试</button>
+                <button onClick={() => tracks.refetch()}>{tr("读取轨道失败，点击重试")}</button>
               ) : (
                 <div className="movie-track-options">
                   <button
@@ -333,7 +336,7 @@ export function TrackControls({ art, id }: { art: Artplayer; id: string }) {
                       }
                     }}
                   >
-                    {isSub ? "关闭字幕" : "原片直放"}
+                    {isSub ? tr("关闭字幕") : tr("原片直放")}
                     <Check />
                   </button>
                   {list.map((track, i) => (
@@ -348,20 +351,20 @@ export function TrackControls({ art, id }: { art: Artplayer; id: string }) {
                         }
                       }}
                     >
-                      {label(track, i)}
+                      {label(track, i, tr)}
                       <Check />
                     </button>
                   ))}
-                  {list.length === 0 && <p>{isSub ? "未找到内嵌或同名外挂字幕" : "未找到音轨"}</p>}
+                  {list.length === 0 && <p>{isSub ? tr("未找到内嵌或同名外挂字幕") : tr("未找到音轨")}</p>}
                 </div>
               )}
               {isSub && sub && (
                 <div className="movie-track-style">
                   <label>
-                    大小
+                    {tr("大小")}
                     <input
                       type="range"
-                      aria-label="字幕大小"
+                      aria-label={tr("字幕大小")}
                       min="60"
                       max="160"
                       step="5"
@@ -371,10 +374,10 @@ export function TrackControls({ art, id }: { art: Artplayer; id: string }) {
                     <output>{style.size}%</output>
                   </label>
                   <label>
-                    位置
+                    {tr("位置")}
                     <input
                       type="range"
-                      aria-label="字幕位置"
+                      aria-label={tr("字幕位置")}
                       min="2"
                       max="40"
                       value={style.lift}
@@ -383,25 +386,25 @@ export function TrackControls({ art, id }: { art: Artplayer; id: string }) {
                     <output>{style.lift}%</output>
                   </label>
                   <label>
-                    延迟
+                    {tr("延迟")}
                     <input
                       type="range"
-                      aria-label="字幕延迟"
+                      aria-label={tr("字幕延迟")}
                       min="-10"
                       max="10"
                       step="0.1"
                       value={delay}
                       onChange={(e) => setDelay(+e.target.value)}
                     />
-                    <output>{delay.toFixed(1)} 秒</output>
+                    <output>{delay.toFixed(1)}{tr(" 秒")}</output>
                   </label>
                   {!sub.bitmap && (
                     <div>
                       <label>
-                        颜色
+                        {tr("颜色")}
                         <input
                           type="color"
-                          aria-label="字幕颜色"
+                          aria-label={tr("字幕颜色")}
                           value={style.color}
                           onChange={(e) => changeStyle({ color: e.target.value })}
                         />
@@ -412,7 +415,7 @@ export function TrackControls({ art, id }: { art: Artplayer; id: string }) {
                           checked={style.shade}
                           onChange={(e) => changeStyle({ shade: e.target.checked })}
                         />
-                        深色底
+                        {tr("深色底")}
                       </label>
                     </div>
                   )}
@@ -422,7 +425,7 @@ export function TrackControls({ art, id }: { art: Artplayer; id: string }) {
                       setDelay(0);
                     }}
                   >
-                    恢复默认设置
+                    {tr("恢复默认设置")}
                   </button>
                 </div>
               )}

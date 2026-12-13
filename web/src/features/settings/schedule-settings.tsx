@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslation } from "@/i18n/provider";
 import { useState } from "react";
 import { queryOptions, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArchiveRestore, Files, FolderSearch } from "lucide-react";
@@ -28,7 +29,7 @@ const presets = [
   ["*/15 * * * *", "每 15 分钟"],
   ["*/30 * * * *", "每 30 分钟"],
   ["0 * * * *", "每小时整点"],
-];
+] as const;
 
 function readSchedule(schedule: string) {
   const daily = /^(\d{1,2}) (\d{1,2}) \* \* \*$/.exec(schedule);
@@ -58,6 +59,7 @@ function ScheduleForm({
   enabled?: boolean;
   similarImages?: boolean;
 }) {
+  const tr = useTranslation();
   const { title, icon: Icon } = tasks[name];
   const client = useQueryClient();
   const [draft, setDraft] = useState<ReturnType<typeof readSchedule> | null>(null);
@@ -96,7 +98,7 @@ function ScheduleForm({
       <div className="panel-bar">
         <h2 id={name}>
           <Icon size={19} />
-          {title}
+          {tr(title)}
         </h2>
       </div>
       <form
@@ -113,22 +115,22 @@ function ScheduleForm({
                 save.reset();
                 setEnabledDraft(e.target.checked);
               }} />
-              {name === "indexBucket" ? "计算所有文件的完整哈希" : "启用重复文件检测"}
+              {name === "indexBucket" ? tr("计算所有文件的完整哈希") : tr("启用重复文件检测")}
             </label>
           )}
-          {name === "indexBucket" && <small>默认按需计算。开启后，下次索引会为所有缺少完整哈希的文件补算。</small>}
+          {name === "indexBucket" && <small>{tr("默认按需计算。开启后，下次索引会为所有缺少完整哈希的文件补算。")}</small>}
           {name === "detectDuplicates" && <>
             <label className="duplicate-switch">
               <input type="checkbox" checked={includeSimilar ?? false} disabled={!checked} onChange={(e) => {
                 save.reset();
                 setSimilarDraft(e.target.checked);
               }} />
-              同时检测相似图片
+              {tr("同时检测相似图片")}
             </label>
-            <small>比较所有存储桶中已索引图片的画面。相似结果会在首页任务通知中列出，供你逐组核对。</small>
+            <small>{tr("比较所有存储桶中已索引图片的画面。相似结果会在首页任务通知中列出，供你逐组核对。")}</small>
           </>}
           <label>
-            运行频率
+            {tr("运行频率")}
             <select
               value={mode}
               onChange={(e) => {
@@ -141,16 +143,16 @@ function ScheduleForm({
             >
               {presets.map(([spec, label]) => (
                 <option key={spec} value={spec}>
-                  {label}
+                  {tr(label)}
                 </option>
               ))}
-              <option value="daily">每天</option>
-              <option value="custom">自定义 Cron</option>
+              <option value="daily">{tr("每天")}</option>
+              <option value="custom">{tr("自定义 Cron")}</option>
             </select>
           </label>
           {mode === "daily" && (
             <label>
-              运行时刻
+              {tr("运行时刻")}
               <input
                 type="time"
                 required
@@ -161,7 +163,7 @@ function ScheduleForm({
           )}
           {mode === "custom" && (
             <label>
-              Cron 表达式
+              {tr("Cron 表达式")}
               <input
                 required
                 value={value}
@@ -171,29 +173,29 @@ function ScheduleForm({
                 onChange={(e) => edit(mode, e.target.value)}
               />
               <small id={name + "-hint"}>
-                依次填写分、时、日、月、星期。例如 0 2 * * 1 表示每周一 02:00。
+                {tr("依次填写分、时、日、月、星期。例如 0 2 * * 1 表示每周一 02:00。")}
               </small>
             </label>
           )}
           <div className="inline-actions">
             <button className="btn primary" disabled={!schedule || !hasChanges}>
-              {save.isPending ? "正在保存…" : enabled !== undefined ? "保存设置" : "保存时间"}
+              {save.isPending ? tr("正在保存…") : enabled !== undefined ? tr("保存设置") : tr("保存时间")}
             </button>
             {name === "detectDuplicates" && <button type="button" className="btn" disabled={!enabled || hasChanges || scan.isPending} onClick={() => scan.mutate()}>
-              {scan.isPending ? "正在检测…" : "立即检测"}
+              {scan.isPending ? tr("正在检测…") : tr("立即检测")}
             </button>}
-            {save.isSuccess && <span role="status">已保存</span>}
+            {save.isSuccess && <span role="status">{tr("已保存")}</span>}
           </div>
         </fieldset>
-        {scan.isSuccess && <p role="status">检测完成，明细见首页任务通知。</p>}
-        {scan.error && <p className="error-text" role="alert">{scan.error.message}</p>}
+        {scan.isSuccess && <p role="status">{tr("检测完成，明细见首页任务通知。")}</p>}
+        {scan.error && <p className="error-text" role="alert">{tr.message(scan.error.message)}</p>}
         {save.error && (
           <p className="error-text" role="alert">
-            保存失败，{save.error.message}
+            {tr("保存失败，")}{tr.message(save.error.message)}
           </p>
         )}
         {nextRun !== undefined && (
-          <p>{nextRun ? `下次调度（本地时间） ${formatTime(nextRun)}` : "未安排定时调度"}</p>
+          <p>{nextRun ? tr("下次调度（本地时间） {0}", formatTime(nextRun, tr.locale)) : tr("未安排定时调度")}</p>
         )}
       </form>
     </section>
@@ -201,13 +203,14 @@ function ScheduleForm({
 }
 
 export function ScheduleSettings() {
+  const tr = useTranslation();
   const schedules = useQuery(schedulesQuery);
   const activity = useQuery(tasksQuery);
   return (
     <>
       <PageHeading
-        title="任务调度"
-        description="按服务器时间运行。索引适用于所有存储桶，自动备份适用于已绑定备份目标的桶。"
+        title={tr("任务调度")}
+        description={tr("按服务器时间运行。索引适用于所有存储桶，自动备份适用于已绑定备份目标的桶。")}
       />
       {schedules.isPending ? (
         <Loading />

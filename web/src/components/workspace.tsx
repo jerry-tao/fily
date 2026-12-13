@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslation } from "@/i18n/provider";
 import { Database, LoaderCircle, RotateCw, X } from "lucide-react";
 import { useId, useLayoutEffect, useRef, type ReactNode } from "react";
 import Link from "next/link";
@@ -26,34 +27,37 @@ export function PageHeading({
 }
 
 export function Loading() {
+  const tr = useTranslation();
   return (
     <div className="loading" role="status">
       <LoaderCircle className="spin" size={20} />
-      正在加载…
+      {tr("正在加载…")}
     </div>
   );
 }
 
 export function QueryError({ error, retry }: { error: Error; retry: () => void }) {
+  const tr = useTranslation();
   return (
     <div role="alert" className="error-box">
-      {error.message}
+      {tr.message(error.message)}
       <button type="button" className="btn" onClick={retry}>
         <RotateCw size={15} />
-        重试
+        {tr("重试")}
       </button>
     </div>
   );
 }
 
 export function EmptyBuckets() {
+  const tr = useTranslation();
   return (
     <div className="empty">
       <StorageArt />
-      <h3>还没有存储桶</h3>
-      <p>先关联一个服务器目录，即可浏览文件和创建备份。</p>
+      <h3>{tr("还没有存储桶")}</h3>
+      <p>{tr("先关联一个服务器目录，即可浏览文件和创建备份。")}</p>
       <Link className="btn" href="/buckets?create=1">
-        新建存储桶
+        {tr("新建存储桶")}
       </Link>
     </div>
   );
@@ -84,10 +88,11 @@ export function BucketPicker({
   selected: number;
   change: (id: number) => void;
 }) {
+  const tr = useTranslation();
   return (
     <label className="bucket-picker">
       <Database size={16} />
-      <select aria-label="选择存储桶" value={selected} onChange={(e) => change(Number(e.target.value))}>
+      <select aria-label={tr("选择存储桶")} value={selected} onChange={(e) => change(Number(e.target.value))}>
         {buckets.map((b) => (
           <option value={b.id} key={b.id}>
             {b.name}
@@ -111,6 +116,7 @@ export function Dialog({
   className?: string;
   children: ReactNode;
 }) {
+  const tr = useTranslation();
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   useLayoutEffect(() => {
@@ -130,7 +136,7 @@ export function Dialog({
     >
       <div className="dialog-heading">
         <h2 id={titleId}>{title}</h2>
-        <button className="icon-btn" aria-label="关闭" disabled={busy} onClick={close}>
+        <button className="icon-btn" aria-label={tr("关闭")} disabled={busy} onClick={close}>
           <X size={18} />
         </button>
       </div>

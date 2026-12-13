@@ -10,6 +10,7 @@ import {
   type ReactNode,
 } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { useTranslation } from "@/i18n/provider";
 import { useRouter } from "next/navigation";
 import { request, jsonBody } from "@/lib/api-client";
 import { transferUrl } from "@/features/files/api";
@@ -25,6 +26,7 @@ import {
 type Entry = { key: number; track: Track };
 type Mode = "顺序" | "随机" | "单曲循环";
 export function MusicProvider({ children }: { children: ReactNode }) {
+  const tr = useTranslation();
   const audio = useRef<HTMLAudioElement>(null);
   const router = useRouter();
   const [queue, setQueue] = useState<Entry[]>([]);
@@ -36,7 +38,7 @@ export function MusicProvider({ children }: { children: ReactNode }) {
   const [volume, setVolume] = useState(1);
   const [message, setMessage] = useState("");
   const [plan, setPlan] = useState<Playback | null>(null);
-  const [output, setOutput] = useState("");
+  const [output, setOutput] = useState<{ label: string; spec: Spec }>();
   const [compat, setCompat] = useState<Option | null>(null);
   const serial = useRef(0);
   const compatibleSource = useRef({ version: "", mode: "" });
@@ -58,6 +60,7 @@ export function MusicProvider({ children }: { children: ReactNode }) {
             track: {
               ...item.track,
               title: t.title,
+              generatedTitle: t.generatedTitle,
               artist: t.artist,
               album: t.album,
               albumArtist: t.albumArtist,
@@ -80,7 +83,7 @@ export function MusicProvider({ children }: { children: ReactNode }) {
     setPlaying(false);
     setPlan(null);
     setPosition(0);
-    setOutput("");
+    setOutput(undefined);
     setCompat(null);
     setMessage("正在读取音频…");
   }
@@ -266,7 +269,7 @@ export function MusicProvider({ children }: { children: ReactNode }) {
           aac: "兼容播放",
           mp3: "兼容播放",
         };
-        setOutput(label[opt.mode] + " · " + quality(spec));
+        setOutput({ label: label[opt.mode], spec });
         setMessage("");
         const url =
           transferUrl(info.track.bucket, info.track.path) +
@@ -406,8 +409,8 @@ export function MusicProvider({ children }: { children: ReactNode }) {
     mode,
     setMode,
     playing,
-    message,
-    output,
+    message: tr.message(message),
+    output: output ? tr.message(output.label) + " · " + quality(output.spec, tr) : "",
     compat,
     confirm: () => allow.current(),
     start,

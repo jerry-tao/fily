@@ -1,5 +1,6 @@
 "use client";
 
+import { LanguagePicker, useTranslation } from "@/i18n/provider";
 import { useQuery } from "@tanstack/react-query";
 import { Layers3 } from "lucide-react";
 import { useState, type FormEvent, type ReactNode } from "react";
@@ -21,7 +22,14 @@ export function WorkspaceAccess({ children }: { children: ReactNode }) {
   });
   if (status.isPending) return <main className="auth-screen"><Loading /></main>;
   if (status.isError) {
-    return <main className="auth-screen"><QueryError error={status.error} retry={() => void status.refetch()} /></main>;
+    return (
+      <main className="auth-screen">
+        <section className="auth-failure">
+          <LanguagePicker />
+          <QueryError error={status.error} retry={() => void status.refetch()} />
+        </section>
+      </main>
+    );
   }
   if (!status.data.account) {
     return <SignIn key={String(status.data.needsSetup)} setup={status.data.needsSetup} refresh={() => void status.refetch()} />;
@@ -34,6 +42,7 @@ export function WorkspaceAccess({ children }: { children: ReactNode }) {
 }
 
 function SignIn({ setup, refresh }: { setup: boolean; refresh: () => void }) {
+  const tr = useTranslation();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -59,16 +68,16 @@ function SignIn({ setup, refresh }: { setup: boolean; refresh: () => void }) {
   return (
     <main className="auth-screen">
       <section className="panel auth-card" aria-labelledby="auth-title">
-        <div className="auth-brand"><span className="brand-mark"><Layers3 size={24} /></span>Fily</div>
-        <h1 id="auth-title">{setup ? "创建管理员账户" : "登录工作空间"}</h1>
-        {setup && <p>首次使用，请为这个工作空间设置账户名和密码。</p>}
+        <div className="auth-brand"><span className="brand-mark"><Layers3 size={24} /></span>Fily<LanguagePicker /></div>
+        <h1 id="auth-title">{setup ? tr("创建管理员账户") : tr("登录工作空间")}</h1>
+        {setup && <p>{tr("首次使用，请为这个工作空间设置账户名和密码。")}</p>}
         <form className="form" onSubmit={submit}>
           <fieldset disabled={busy}>
-            <label>账户名<input name="username" autoComplete="username" required maxLength={128} /></label>
-            <label>密码<input name="password" type="password" autoComplete={setup ? "new-password" : "current-password"} required /></label>
-            {setup && <label>确认密码<input name="confirmation" type="password" autoComplete="new-password" required /></label>}
-            {error && <p className="error-text" role="alert">{error}</p>}
-            <button className="btn primary" type="submit">{busy ? "正在提交…" : setup ? "创建并登录" : "登录"}</button>
+            <label>{tr("账户名")}<input name="username" autoComplete="username" required maxLength={128} /></label>
+            <label>{tr("密码")}<input name="password" type="password" autoComplete={setup ? "new-password" : "current-password"} required /></label>
+            {setup && <label>{tr("确认密码")}<input name="confirmation" type="password" autoComplete="new-password" required /></label>}
+            {error && <p className="error-text" role="alert">{tr.message(error)}</p>}
+            <button className="btn primary" type="submit">{busy ? tr("正在提交…") : setup ? tr("创建并登录") : tr("登录")}</button>
           </fieldset>
         </form>
       </section>

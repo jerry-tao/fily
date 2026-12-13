@@ -45,17 +45,18 @@ type Metadata struct {
 }
 type Item struct {
 	Metadata
-	ID         string `json:"id"`
-	SourceID   int    `json:"sourceId"`
-	Kind       string `json:"kind"`
-	Path       string `json:"path"`
-	ShowID     string `json:"showId,omitempty"`
-	Season     int    `json:"season"`
-	Episode    int    `json:"episode"`
-	EndEpisode int    `json:"endEpisode,omitempty"`
-	NFO        string `json:"nfo,omitempty"`
-	Poster     string `json:"poster,omitempty"`
-	Backdrop   string `json:"backdrop,omitempty"`
+	ID             string `json:"id"`
+	SourceID       int    `json:"sourceId"`
+	Kind           string `json:"kind"`
+	Path           string `json:"path"`
+	ShowID         string `json:"showId,omitempty"`
+	Season         int    `json:"season"`
+	Episode        int    `json:"episode"`
+	EndEpisode     int    `json:"endEpisode,omitempty"`
+	NFO            string `json:"nfo,omitempty"`
+	GeneratedTitle bool   `json:"generatedTitle,omitempty"`
+	Poster         string `json:"poster,omitempty"`
+	Backdrop       string `json:"backdrop,omitempty"`
 }
 type Detail struct {
 	Item     Item   `json:"item"`

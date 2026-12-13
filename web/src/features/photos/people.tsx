@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslation } from "@/i18n/provider";
 import { useIsMutating, useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -25,7 +26,10 @@ type Person = {
   review: number;
 };
 type Member = { id: number; photoId: number; avatar: boolean; review: boolean };
-const label = (p: Person) => p.name || `未命名人物 #${p.id}`;
+function usePersonLabel() {
+  const tr = useTranslation();
+  return (p: Person) => p.name || tr("未命名人物 #{0}", p.id);
+}
 function PersonDetails({
   p,
   list,
@@ -37,6 +41,8 @@ function PersonDetails({
   close: () => void;
   sources: number[];
 }) {
+  const tr = useTranslation();
+  const label = usePersonLabel();
   const [name, setName] = useState(p.name);
   const [target, setTarget] = useState("");
   const [page, setPage] = useState(0);
@@ -70,7 +76,7 @@ function PersonDetails({
     <Dialog className="people-dialog" title={label(p)} close={close} busy={action.isPending}>
       <div className="people-detail">
         <p>
-          {p.count} 张照片{p.review > 0 && ` · ${p.review} 张脸需要复核`}
+          {tr("{0} 张照片", p.count)}{p.review > 0 && tr(" · {0} 张脸需要复核", p.review)}
         </p>
         <form
           className="people-row"
@@ -80,19 +86,19 @@ function PersonDetails({
           }}
         >
           <label>
-            姓名 <input value={name} onChange={(e) => setName(e.target.value)} />
+            {tr("姓名 ")}<input value={name} onChange={(e) => setName(e.target.value)} />
           </label>
           <button className="btn primary" disabled={action.isPending || !name.trim()}>
-            保存姓名
+            {tr("保存姓名")}
           </button>
         </form>
         <div className="people-row">
           <select
-            aria-label="合并到人物"
+            aria-label={tr("合并到人物")}
             value={target}
             onChange={(e) => setTarget(e.target.value)}
           >
-            <option value="">选择合并目标</option>
+            <option value="">{tr("选择合并目标")}</option>
             {list
               .filter((x) => x.id !== p.id && !x.ignored)
               .map((x) => (
@@ -106,17 +112,17 @@ function PersonDetails({
             disabled={!target || action.isPending}
             onClick={() => edit("merge", p.id, { target: Number(target) }, true)}
           >
-            合并到所选人物
+            {tr("合并到所选人物")}
           </button>
           <button
             className="btn"
             disabled={action.isPending}
             onClick={() => edit(p.ignored ? "restore" : "ignore", p.id, {}, true)}
           >
-            {p.ignored ? "恢复显示" : "忽略此人"}
+            {p.ignored ? tr("恢复显示") : tr("忽略此人")}
           </button>
         </div>
-        {action.error && <p role="alert">{action.error.message}</p>}
+        {action.error && <p role="alert">{tr.message(action.error.message)}</p>}
         {members.isPending ? (
           <Loading />
         ) : members.isError ? (
@@ -129,10 +135,10 @@ function PersonDetails({
                   href={`/api/photos/liveview?id=${m.photoId}`}
                   target="_blank"
                   rel="noreferrer"
-                  aria-label={`查看照片 ${m.photoId}`}
+                  aria-label={tr("查看照片 {0}", m.photoId)}
                 >
                   <Avatar id={m.avatar ? m.id : 0} />
-                  <span>照片 #{m.photoId}</span>
+                  <span>{tr("照片 #{0}", m.photoId)}</span>
                 </a>
                 {m.review && (
                   <button
@@ -140,7 +146,7 @@ function PersonDetails({
                     disabled={action.isPending}
                     onClick={() => edit("confirm", m.id)}
                   >
-                    确认归属
+                    {tr("确认归属")}
                   </button>
                 )}
                 <button
@@ -148,14 +154,14 @@ function PersonDetails({
                   disabled={action.isPending}
                   onClick={() => edit("remove", m.id, { target: p.id })}
                 >
-                  移出这张脸
+                  {tr("移出这张脸")}
                 </button>
                 <button
                   className="btn"
                   disabled={action.isPending}
                   onClick={() => edit("rescan", m.photoId)}
                 >
-                  重新识别这张照片
+                  {tr("重新识别这张照片")}
                 </button>
               </div>
             ))}
@@ -164,12 +170,12 @@ function PersonDetails({
         <div className="people-row">
           {page > 0 && (
             <button className="btn" onClick={() => setPage(page - 1)}>
-              上一页
+              {tr("上一页")}
             </button>
           )}
           {members.data?.length === 48 && (
             <button className="btn" onClick={() => setPage(page + 1)}>
-              下一页
+              {tr("下一页")}
             </button>
           )}
         </div>
@@ -179,6 +185,8 @@ function PersonDetails({
 }
 
 function Unassigned({ sources, list }: { sources: number[]; list: Person[] }) {
+  const tr = useTranslation();
+  const label = usePersonLabel();
   const [page, setPage] = useState(0);
   const [choice, setChoice] = useState("");
   const [name, setName] = useState("");
@@ -195,10 +203,10 @@ function Unassigned({ sources, list }: { sources: number[]; list: Person[] }) {
       {q.data.length > 0 && (
         <div className="people-row">
           <label>
-            将选中的脸归入{" "}
+            {tr("将选中的脸归入")}{" "}
             <select value={choice} onChange={(e) => setChoice(e.target.value)}>
-              <option value="">选择人物</option>
-              <option value="new">新建人物</option>
+              <option value="">{tr("选择人物")}</option>
+              <option value="new">{tr("新建人物")}</option>
               {list
                 .filter((p) => !p.ignored)
                 .map((p) => (
@@ -209,17 +217,17 @@ function Unassigned({ sources, list }: { sources: number[]; list: Person[] }) {
             </select>
           </label>
           {choice === "new" && (
-            <input aria-label="新人物姓名" value={name} onChange={(e) => setName(e.target.value)} />
+            <input aria-label={tr("新人物姓名")} value={name} onChange={(e) => setName(e.target.value)} />
           )}
         </div>
       )}
-      {action.error && <p role="alert">{action.error.message}</p>}
+      {action.error && <p role="alert">{tr.message(action.error.message)}</p>}
       <div className="people-samples">
         {q.data.map((m) => (
           <div className="people-sample" key={m.id}>
             <a href={`/api/photos/liveview?id=${m.photoId}`} target="_blank" rel="noreferrer">
               <Avatar id={m.avatar ? m.id : 0} />
-              查看原图 #{m.photoId}
+              {tr("查看原图 #{0}", m.photoId)}
             </a>
             <button
               className="btn"
@@ -236,21 +244,21 @@ function Unassigned({ sources, list }: { sources: number[]; list: Person[] }) {
                 })
               }
             >
-              确认归属
+              {tr("确认归属")}
             </button>
           </div>
         ))}
       </div>
-      {!q.data.length && <p>此页没有待归类的人脸。</p>}
+      {!q.data.length && <p>{tr("此页没有待归类的人脸。")}</p>}
       <div className="people-row">
         {page > 0 && (
           <button className="btn" onClick={() => setPage(page - 1)}>
-            上一页
+            {tr("上一页")}
           </button>
         )}
         {q.data.length === 48 && (
           <button className="btn" onClick={() => setPage(page + 1)}>
-            下一页
+            {tr("下一页")}
           </button>
         )}
       </div>
@@ -268,6 +276,8 @@ type Queue = (typeof queues)[number]["key"];
 const peopleURL = "/photos?view=people";
 
 export function People({ sources }: { sources: number[] }) {
+  const tr = useTranslation();
+  const label = usePersonLabel();
   const router = useRouter();
   const params = useSearchParams();
   const list = useQuery({
@@ -293,8 +303,8 @@ export function People({ sources }: { sources: number[] }) {
     router.replace(next ? albumURL + "&review=" + next : albumURL, { scroll: false });
   }
   function queueLabel(key: Queue, title: string) {
-    if (key === "pending") return `待命名（${pending.length}）`;
-    if (key === "merges" && suggestions.data) return `合并建议（${suggestions.data.length}）`;
+    if (key === "pending") return tr("待命名（{0}）", pending.length);
+    if (key === "merges" && suggestions.data) return tr("合并建议（{0}）", suggestions.data.length);
     return title;
   }
 
@@ -306,15 +316,15 @@ export function People({ sources }: { sources: number[] }) {
           sources={sources}
           selection={{ kind: "person", key: String(album.id), name: album.name }}
           back={() => router.push(peopleURL, { scroll: false })}
-          action={<button className="btn" onClick={() => setEditingId(album.id)}>管理人物</button>}
+          action={<button className="btn" onClick={() => setEditingId(album.id)}>{tr("管理人物")}</button>}
         />
       ) : (
         <section className="panel photo-panel">
           <div className="panel-bar">
-            <h2>已命名人物</h2>
+            <h2>{tr("已命名人物")}</h2>
             <div className="people-row">
-              <button className="btn" onClick={() => showQueue("pending")}>{queueLabel("pending", "待命名")}</button>
-              <button className="btn" onClick={() => showQueue("merges")}>{queueLabel("merges", "合并建议")}</button>
+              <button className="btn" onClick={() => showQueue("pending")}>{queueLabel("pending", tr("待命名"))}</button>
+              <button className="btn" onClick={() => showQueue("merges")}>{queueLabel("merges", tr("合并建议"))}</button>
             </div>
           </div>
           {named.length ? (
@@ -322,15 +332,15 @@ export function People({ sources }: { sources: number[] }) {
               {named.map(p => (
                 <Link key={p.id} className="photo-tile photo-group" href={peopleURL + "&person=" + p.id}>
                   <span className="photo-frame"><Thumbnail photo={{ id: p.coverPhotoId, video: false }} /></span>
-                  <span className="photo-group-caption"><strong>{p.name}</strong><span>{p.count} 张照片</span></span>
+                  <span className="photo-group-caption"><strong>{p.name}</strong><span>{tr("{0} 张照片", p.count)}</span></span>
                 </Link>
               ))}
             </div>
           ) : (
             <div className="empty compact">
               <Users size={30} />
-              <h3>暂无已命名人物</h3>
-              {pending.length > 0 && <p>在「待命名」中为人物取名后，即可浏览其照片。</p>}
+              <h3>{tr("暂无已命名人物")}</h3>
+              {pending.length > 0 && <p>{tr("在「待命名」中为人物取名后，即可浏览其照片。")}</p>}
             </div>
           )}
         </section>
@@ -338,11 +348,11 @@ export function People({ sources }: { sources: number[] }) {
       {editing ? (
         <PersonDetails key={editing.id} p={editing} list={list.data} sources={sources} close={() => setEditingId(null)} />
       ) : queue && (
-        <Dialog title="整理人物" className="people-dialog" busy={busy} close={() => showQueue()}>
-          <div className="photo-views review-tabs" role="group" aria-label="整理类别">
+        <Dialog title={tr("整理人物")} className="people-dialog" busy={busy} close={() => showQueue()}>
+          <div className="photo-views review-tabs" role="group" aria-label={tr("整理类别")}>
             {queues.map(({ key, title }) => (
               <button key={key} disabled={busy} aria-pressed={key === queue.key} onClick={() => showQueue(key)}>
-                {queueLabel(key, title)}
+                {queueLabel(key, tr(title))}
               </button>
             ))}
           </div>
@@ -361,10 +371,10 @@ export function People({ sources }: { sources: number[] }) {
                     </span>
                   )}
                   <strong>{label(p)}</strong>
-                  <span>{p.count} 张照片</span>
+                  <span>{tr("{0} 张照片", p.count)}</span>
                 </button>
               ))}
-              {!(queue.key === "pending" ? pending : ignored).length && <p>暂无{queue.title}人物。</p>}
+              {!(queue.key === "pending" ? pending : ignored).length && <p>{queue.key === "pending" ? tr("没有待命名的人物。") : tr("没有已忽略的人物。")}</p>}
             </div>
           )}
         </Dialog>

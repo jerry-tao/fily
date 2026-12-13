@@ -1,3 +1,4 @@
+import { useTranslation } from "@/i18n/provider";
 import { Download, ImageOff } from "lucide-react";
 import Image from "next/image";
 import { useState } from "react";
@@ -5,6 +6,7 @@ import { Dialog, Loading } from "@/components/workspace";
 import { transferUrl, type FileEntry } from "./api";
 
 export function FilePreview({ file, bucket, close }: { file: FileEntry; bucket: string; close: () => void }) {
+  const tr = useTranslation();
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
   const original = transferUrl(bucket, file.path);
   const src = original + "?preview=1";
@@ -15,8 +17,8 @@ export function FilePreview({ file, bucket, close }: { file: FileEntry; bucket: 
         {status === "error" ? (
           <div className="empty compact" role="alert">
             <ImageOff size={28} />
-            <p>无法预览此文件，可下载原文件查看。</p>
-            <button className="btn" onClick={() => setStatus("loading")}>重试</button>
+            <p>{tr("无法预览此文件，可下载原文件查看。")}</p>
+            <button className="btn" onClick={() => setStatus("loading")}>{tr("重试")}</button>
           </div>
         ) : (
           <>
@@ -32,7 +34,7 @@ export function FilePreview({ file, bucket, close }: { file: FileEntry; bucket: 
         )}
       </div>
       <div className="actions">
-        <a className="btn" href={original} download={file.name}><Download size={16} />下载原文件</a>
+        <a className="btn" href={original} download={file.name}><Download size={16} />{tr("下载原文件")}</a>
       </div>
     </Dialog>
   );
