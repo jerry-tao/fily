@@ -1,8 +1,7 @@
 import type { NextConfig } from "next";
 import { PHASE_DEVELOPMENT_SERVER, PHASE_PRODUCTION_BUILD } from "next/constants";
 import { execFileSync } from "node:child_process";
-
-const backend = (process.env.FILY_API_URL || "http://127.0.0.1:8000").replace(/\/$/, "");
+import { backend } from "./src/lib/backend";
 
 const desktop = process.env.FILY_DESKTOP_EXPORT === "1";
 

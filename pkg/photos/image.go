@@ -13,7 +13,7 @@ import (
 var startVips = sync.OnceFunc(func() { vips.Startup(nil) })
 
 func deinit() {
-	defer vips.Shutdown()
+	vips.Shutdown()
 }
 
 func similarityThumbnail(path string) ([]byte, error) {
@@ -34,13 +34,13 @@ func BasicImageInfo(path string) (BasicInfo, error) {
 		return BasicInfo{}, err
 	}
 
+	defer image.Close()
 	return BasicInfo{
 		Width:  image.Width(),
 		Height: image.Height(),
 	}, nil
 }
 
-// govips does not support windows, so we using vips cmd for it.
 // JPEGPreview returns a JPEG fitting within size pixels on each side, or full size for zero.
 func JPEGPreview(path string, size int) ([]byte, error) {
 	startVips()
@@ -68,16 +68,5 @@ func thumbnailTo(src string, dst string, size int) error {
 	if err != nil {
 		return err
 	}
-	dstFile, err := os.Create(dst)
-	if err != nil {
-		return err
-	}
-
-	defer dstFile.Close()
-	_, err = dstFile.Write(data)
-	if err != nil {
-		return err
-	}
-
-	return nil
+	return os.WriteFile(dst, data, 0o666)
 }

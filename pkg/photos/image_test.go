@@ -2,12 +2,12 @@ package photos
 
 import (
 	"bytes"
-	"github.com/stretchr/testify/assert"
 	"image/jpeg"
 	"path/filepath"
 	"testing"
 
 	"github.com/jerry-tao/fily/internal/testmedia"
+	"github.com/stretchr/testify/assert"
 )
 
 func TestService_Thumbnail(t *testing.T) {

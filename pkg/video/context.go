@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -177,14 +176,6 @@ func newContext(id, path string, config *ContextConfig, info *ProbeInfo, onClose
 		onClose:       onClose,
 		info:          info,
 	}
-	// TODO not valid config, seems to be valid in caller,
-	// if true, consider move mkdir to caller too.
-	if config.Format == FormatHLS {
-		if err := os.MkdirAll(filepath.Join(config.TmpPath, id), os.ModePerm); err != nil {
-			return nil, err
-		}
-	}
-
 	streams := make([]*Stream, 0, len(config.StreamSpec))
 
 	for _, spec := range config.StreamSpec {

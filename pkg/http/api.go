@@ -353,14 +353,6 @@ func (s *APIService) diskInfo(writer http.ResponseWriter, request *http.Request)
 // @Router       /system/dirs [get]
 func (s *APIService) dirInfo(writer http.ResponseWriter, request *http.Request) {
 	root := request.URL.Query().Get("path")
-	// on windows
-	// path := "D:\\" get D:
-	// path := "D:" // get nothing
-	// path := "/" //get current disk root
-	// if root == "" {
-	//	s.ErrorResponse(ErrInvalidParam, w)
-	//	return
-	//}
 	res := make(map[string]interface{})
 	dirs, err := s.impl.DirInfo(root)
 	if err != nil {
@@ -376,7 +368,6 @@ func (s *APIService) dirInfo(writer http.ResponseWriter, request *http.Request) 
 		}
 		res["objects"] = objects
 	}
-	// res["usage"] = usage
 	res["sep"] = fs.Sep
 	JSONResponse(res, writer)
 }

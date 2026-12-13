@@ -1,4 +1,5 @@
 import { type NextRequest } from "next/server";
+import { backend } from "@/lib/backend";
 import { sessionHeaders } from "@/lib/session-headers";
 
 type Params = { params: Promise<{ bucket: string; path: string[] }> };
@@ -25,8 +26,7 @@ async function transfer(request: NextRequest, { params }: Params) {
   if (upload && request.headers.get("sec-fetch-site") === "cross-site") {
     return Response.json({ error: "请求来源无效" }, { status: 403 });
   }
-  const base = process.env.FILY_API_URL || "http://127.0.0.1:8000";
-  const target = new URL("/file/" + parts.map(encodeURIComponent).join("/"), base);
+  const target = new URL("/file/" + parts.map(encodeURIComponent).join("/"), backend);
   if (upload) {
     target.searchParams.set("file", "/" + parts.join("/"));
     if (request.nextUrl.searchParams.get("overwrite") === "1") target.searchParams.set("overwrite", "1");

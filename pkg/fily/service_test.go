@@ -1,9 +1,9 @@
 package fily
 
 import (
-	"embed"
 	"encoding/json"
 	"fmt"
+	stdhttp "net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -23,15 +23,13 @@ import (
 
 func TestNewService(t *testing.T) {
 	root := t.TempDir()
-	bin := filepath.Join(root, "binary")
 	realPath := filepath.Join(root, "buckets", "tb")
 	realPath2 := filepath.Join(root, "buckets", "tb1")
 	realBackupPath := filepath.Join(root, "buckets", "btb")
 	target := filepath.Join(root, "new-target")
-	for _, dir := range []string{bin, realPath, realPath2, realBackupPath} {
+	for _, dir := range []string{realPath, realPath2, realBackupPath} {
 		require.NoError(t, os.MkdirAll(dir, 0o755))
 	}
-	require.NoError(t, os.WriteFile(filepath.Join(bin, "vips.bat"), nil, 0o600))
 	database, err := db.Initialize(root)
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, database.Close()) })
@@ -49,12 +47,23 @@ func TestNewService(t *testing.T) {
 		},
 	})
 	require.NoError(t, err)
-	s, err := NewService(root, "127.0.0.1:0", embed.FS{})
+	s, err := NewService(root, "127.0.0.1:0", nil)
 	require.NoError(t, err)
 	t.Cleanup(func() {
 		assert.NoError(t, s.Stop())
 		assert.NoError(t, settings.DeInit())
 	})
+	require.NoDirExists(t, filepath.Join(root, "binary"))
+	advanced, err := settings.Get("Advanced")
+	require.NoError(t, err)
+	require.False(t, advanced.Bool("pprof_enable"))
+	require.Equal(t, "127.0.0.1:6060", advanced.String("pprof_addr"))
+	for path, want := range map[string]int{"/api/auth/status": 200, "/": 404, "/settings/": 404} {
+		resp, err := stdhttp.Get("http://" + s.Address() + path)
+		require.NoError(t, err)
+		resp.Body.Close()
+		require.Equal(t, want, resp.StatusCode, path)
+	}
 	api := http.NewAPIImpl(s.db)
 	bucket := &db.Bucket{
 		Name:     "test100",

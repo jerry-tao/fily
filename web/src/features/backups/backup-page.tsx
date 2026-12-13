@@ -42,7 +42,7 @@ function BackupForm({ bucket }: { bucket: Bucket }) {
             <input
               required
               value={destination}
-              placeholder="/Volumes/Backup"
+              placeholder={tr("服务器目录")}
               onChange={(e) => setDestination(e.target.value)}
             />
             <small>{tr("选择服务器上已有的目录。每次备份都会在其中生成独立的快照目录。")}</small>

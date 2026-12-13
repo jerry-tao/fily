@@ -10,10 +10,10 @@ import (
 	"image"
 	"math"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 
+	"github.com/jerry-tao/fily/pkg/executable"
 	"github.com/zeebo/xxh3"
 	"gocv.io/x/gocv"
 )
@@ -59,7 +59,7 @@ func decode(req Request) (gocv.Mat, error) {
 	if err = os.WriteFile(source, raw, 0600); err != nil {
 		return gocv.Mat{}, err
 	}
-	if msg, err := exec.Command("vips", "autorot", source, target+"[strip]").CombinedOutput(); err != nil {
+	if msg, err := executable.Command("vips", "autorot", source, target+"[strip]").CombinedOutput(); err != nil {
 		return gocv.Mat{}, fmt.Errorf("解码失败: %w %s", err, msg)
 	}
 	data, err := os.ReadFile(target)

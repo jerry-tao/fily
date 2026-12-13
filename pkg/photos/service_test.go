@@ -14,6 +14,7 @@ import (
 	"github.com/jerry-tao/fily/pkg/db"
 	"github.com/jerry-tao/fily/pkg/fs"
 	"github.com/jerry-tao/fily/pkg/settings"
+	"github.com/jerry-tao/fily/pkg/video"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -277,15 +278,15 @@ func TestNewServiceReturnsServiceInstance(t *testing.T) {
 	assert.NotNil(t, service)
 }
 
+func initPhotoSettings(t *testing.T) {
+	t.Helper()
+	require.NoError(t, settings.Initialize(t.TempDir()))
+	t.Cleanup(func() { assert.NoError(t, settings.DeInit()) })
+}
+
 func TestServiceStartInitializesBuckets(t *testing.T) {
 	db := &mockDB{}
-	os.MkdirAll("td", os.ModePerm)
-	defer func() {
-		assert.NoError(t, settings.DeInit())
-		assert.NoError(t, os.RemoveAll("td"))
-	}()
-	// TODO depends on settings and cron may not be a good idea
-	settings.Initialize("td")
+	initPhotoSettings(t)
 	service := NewService(db)
 	err := service.Start()
 	if err != nil {
@@ -306,13 +307,7 @@ func TestBasicImageInfoOnBucketChangeUpdatesBuckets(t *testing.T) {
 			},
 		},
 	}
-	os.MkdirAll("td", os.ModePerm)
-	defer func() {
-		assert.NoError(t, settings.DeInit())
-		assert.NoError(t, os.RemoveAll("td"))
-	}()
-	// TODO depends on settings and cron may not be a good idea
-	settings.Initialize("td")
+	initPhotoSettings(t)
 
 	service := NewService(db)
 	// TODO settings register should before start
@@ -390,12 +385,7 @@ func TestScanAll(t *testing.T) {
 			},
 		},
 	}
-	os.MkdirAll("td", os.ModePerm)
-	defer func() {
-		assert.NoError(t, settings.DeInit())
-		assert.NoError(t, os.RemoveAll("td"))
-	}()
-	settings.Initialize("td")
+	initPhotoSettings(t)
 
 	service := NewService(db)
 	service.buckets = []int{1}
@@ -427,60 +417,29 @@ func TestGetTmpImageReturnsInMemoryThumbnail(t *testing.T) {
 	}
 }
 
-func TestGetTmpImageReturnsSameFolder(t *testing.T) {
-	base := testmedia.Photos(t)
-	path := "test.heic"
-	location := "same-folder"
-	strategy := "thumbnail"
-	size := 320
-	img, err := GetTmpImage(base, path, location, strategy, size)
-	if err != nil {
-		t.Fatalf("expected no error, got %v", err)
-	}
-
-	if img == nil {
-		t.Fatalf("expected image, got nil")
-	}
-	defer img.Close()
-	if _, err := os.Stat(filepath.Join(base, "test.heic.thumbnail.jpg")); os.IsNotExist(err) {
-		t.Fatalf("expected file, got not exist")
-	}
-}
-
-func TestGetTmpImageReturnsTmpFolder(t *testing.T) {
-	base := testmedia.Photos(t)
-	path := "test.heic"
-	// TODO make it const
-	location := "tmp-folder"
-	strategy := "thumbnail"
-	size := 320
-	os.MkdirAll(filepath.Join(base, ".tmp"), os.ModePerm)
-
-	img, err := GetTmpImage(base, path, location, strategy, size)
-	if err != nil {
-		t.Fatalf("expected no error, got %v", err)
-	}
-
-	defer img.Close()
-
-	if img == nil {
-		t.Fatalf("expected image, got nil")
-	}
-
-	if _, err := os.Stat(filepath.Join(base, ".tmp/thumbnail/test.heic.thumbnail.jpg")); os.IsNotExist(err) {
-		t.Fatalf("expected file, got not exist")
+func TestGetTmpImageCacheLocation(t *testing.T) {
+	for _, location := range []string{"same-folder", "tmp-folder"} {
+		t.Run(location, func(t *testing.T) {
+			base := exampleBucket(t).Location
+			img, err := GetTmpImage(base, "test.heic", location, "thumbnail", 320)
+			require.NoError(t, err)
+			require.NotNil(t, img)
+			defer img.Close()
+			dir := base
+			if location == "tmp-folder" {
+				dir = filepath.Join(base, ".tmp", "thumbnail")
+			}
+			require.FileExists(t, filepath.Join(dir, "test.heic.thumbnail.jpg"))
+		})
 	}
 }
 
 func TestGetTmpImageHandlesInvalidPath(t *testing.T) {
-	base := "testdata"
+	base := t.TempDir()
 	path := "invalid/image.jpg"
 	location := "same-folder"
 	strategy := "thumbnail"
 	size := 320
-
-	os.MkdirAll(base, os.ModePerm)
-	defer os.RemoveAll(base)
 
 	_, err := GetTmpImage(base, path, location, strategy, size)
 	if err == nil {
@@ -489,9 +448,12 @@ func TestGetTmpImageHandlesInvalidPath(t *testing.T) {
 }
 
 func TestMain(m *testing.M) {
-	os.MkdirAll("td", os.ModePerm)
-	defer os.RemoveAll("td")
-	cron.Init("td")
+	dir, err := os.MkdirTemp("", "fily-photo-cron-")
+	if err != nil {
+		panic(err)
+	}
+	defer os.RemoveAll(dir)
+	cron.Init(dir)
 	m.Run()
 }
 
@@ -706,22 +668,13 @@ func TestListRecognizeReturnsRecognitionsFromDB(t *testing.T) {
 }
 
 func TestPreviewReturnsInMemoryThumbnail(t *testing.T) {
-	os.MkdirAll("td", os.ModePerm)
-	defer func() {
-		assert.NoError(t, settings.DeInit())
-		assert.NoError(t, os.RemoveAll("td"))
-	}()
-	// TODO depends on settings and cron may not be a good idea
-	settings.Initialize("td")
-	settings.Register(defaultSetting)
-	// TODO settings register should before start
+	initPhotoSettings(t)
+	require.NoError(t, settings.Register(defaultSetting))
 	database := &mockDB{
 		buckets: []*db.Bucket{
 			exampleBucket(t),
 		},
 	}
-	os.MkdirAll("testdata", os.ModePerm)
-	defer os.RemoveAll("testdata")
 	service := NewService(database)
 	photo := &db.Photo{
 		ID:       1,
@@ -740,22 +693,13 @@ func TestPreviewReturnsInMemoryThumbnail(t *testing.T) {
 }
 
 func TestPreviewReturnsNoConvert(t *testing.T) {
-	os.MkdirAll("td", os.ModePerm)
-	defer func() {
-		assert.NoError(t, settings.DeInit())
-		assert.NoError(t, os.RemoveAll("td"))
-	}()
-	// TODO depends on settings and cron may not be a good idea
-	settings.Initialize("td")
-	settings.Register(defaultSetting)
-	// TODO settings register should before start
+	initPhotoSettings(t)
+	require.NoError(t, settings.Register(defaultSetting))
 	database := &mockDB{
 		buckets: []*db.Bucket{
 			exampleBucket(t),
 		},
 	}
-	os.MkdirAll("testdata", os.ModePerm)
-	defer os.RemoveAll("testdata")
 	service := NewService(database)
 	photo := &db.Photo{
 		ID:       1,
@@ -785,22 +729,13 @@ func TestPreviewHandlesInvalidPhotoID(t *testing.T) {
 }
 
 func TestLiveViewReturnsInMemoryThumbnail(t *testing.T) {
-	os.MkdirAll("td", os.ModePerm)
-	defer func() {
-		assert.NoError(t, settings.DeInit())
-		assert.NoError(t, os.RemoveAll("td"))
-	}()
-	// TODO depends on settings and cron may not be a good idea
-	settings.Initialize("td")
-	settings.Register(defaultSetting)
-	// TODO settings register should before start
+	initPhotoSettings(t)
+	require.NoError(t, settings.Register(defaultSetting))
 	database := &mockDB{
 		buckets: []*db.Bucket{
 			exampleBucket(t),
 		},
 	}
-	os.MkdirAll("testdata", os.ModePerm)
-	defer os.RemoveAll("testdata")
 	service := NewService(database)
 	photo := &db.Photo{
 		ID:       1,
@@ -819,22 +754,13 @@ func TestLiveViewReturnsInMemoryThumbnail(t *testing.T) {
 }
 
 func TestLiveViewReturnsNoConvert(t *testing.T) {
-	os.MkdirAll("td", os.ModePerm)
-	defer func() {
-		assert.NoError(t, settings.DeInit())
-		assert.NoError(t, os.RemoveAll("td"))
-	}()
-	// TODO depends on settings and cron may not be a good idea
-	settings.Initialize("td")
-	settings.Register(defaultSetting)
-	// TODO settings register should before start
+	initPhotoSettings(t)
+	require.NoError(t, settings.Register(defaultSetting))
 	database := &mockDB{
 		buckets: []*db.Bucket{
 			exampleBucket(t),
 		},
 	}
-	os.MkdirAll("testdata", os.ModePerm)
-	defer os.RemoveAll("testdata")
 	service := NewService(database)
 	photo := &db.Photo{
 		ID:       1,
@@ -856,22 +782,13 @@ func TestLiveViewReturnsNoConvert(t *testing.T) {
 
 // TODO failed on windows
 func TestLiveViewReturnsVideoFile(t *testing.T) {
-	os.MkdirAll("td", os.ModePerm)
-	defer func() {
-		assert.NoError(t, settings.DeInit())
-		assert.NoError(t, os.RemoveAll("td"))
-	}()
-	// TODO depends on settings and cron may not be a good idea
-	settings.Initialize("td")
-	settings.Register(defaultSetting)
-	// TODO settings register should before start
+	initPhotoSettings(t)
+	require.NoError(t, settings.Register(defaultSetting))
 	database := &mockDB{
 		buckets: []*db.Bucket{
 			exampleBucket(t),
 		},
 	}
-	os.MkdirAll("testdata", os.ModePerm)
-	defer os.RemoveAll("testdata")
 	service := NewService(database)
 	photo := &db.Photo{
 		ID:       1,
@@ -900,6 +817,18 @@ func TestLiveViewHandlesInvalidPhotoID(t *testing.T) {
 	}
 }
 
+func TestVideoRequestsWithoutFFmpeg(t *testing.T) {
+	t.Setenv("FFMPEG_PATH", filepath.Join(t.TempDir(), "missing"))
+	service := NewService(&mockDB{
+		photos:  []*db.Photo{{ID: 1, FilePath: "live.mov", Video: true}},
+		buckets: []*db.Bucket{exampleBucket(t)},
+	})
+	_, err := service.M3U8(1)
+	require.ErrorIs(t, err, video.ErrFFMpegNotFound)
+	_, err = service.TS("missing", 0)
+	require.ErrorIs(t, err, video.ErrFFMpegNotFound)
+}
+
 func TestM3U8ReturnsM3U8ContentForValidVideo(t *testing.T) {
 	database := &mockDB{
 		photos: []*db.Photo{
@@ -910,16 +839,18 @@ func TestM3U8ReturnsM3U8ContentForValidVideo(t *testing.T) {
 		},
 	}
 	service := NewService(database)
+	require.NotNil(t, service.vs)
+	t.Cleanup(func() { assert.NoError(t, service.vs.Stop()) })
 	content, err := service.M3U8(1)
-	assert.NoError(t, err)
+	require.NoError(t, err)
 	assert.NotNil(t, content)
 	id, err := extractID(string(content))
 	assert.NoError(t, err)
 
 	chunk, err := service.TS(id, 0)
-	assert.NoError(t, err)
-	assert.NotNil(t, chunk)
-
+	require.NoError(t, err)
+	require.NotNil(t, chunk)
+	require.NoError(t, chunk.Close())
 }
 
 func extractID(m3u8Content string) (string, error) {

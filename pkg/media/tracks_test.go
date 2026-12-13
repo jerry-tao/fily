@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/jerry-tao/fily/pkg/util"
+	"github.com/jerry-tao/fily/pkg/executable"
 	"github.com/stretchr/testify/require"
 )
 
@@ -34,8 +34,8 @@ func TestTrackDataBoundaries(t *testing.T) {
 }
 
 func TestMediaPlaybackTracks(t *testing.T) {
-	ffmpeg := util.FindExecutable("ffmpeg")
-	if ffmpeg == "" || util.FindExecutable("ffprobe") == "" {
+	ffmpeg := executable.Find("ffmpeg")
+	if ffmpeg == "" || executable.Find("ffprobe") == "" {
 		t.Skip("FFmpeg tools unavailable")
 	}
 	root := t.TempDir()

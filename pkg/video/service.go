@@ -11,8 +11,8 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/jerry-tao/fily/pkg/executable"
 	"github.com/jerry-tao/fily/pkg/log"
-	"github.com/jerry-tao/fily/pkg/util"
 )
 
 var ErrFFMpegNotFound = errors.New("ffmpeg not found")
@@ -50,11 +50,8 @@ func NewService(config ContextConfig) (*Service, error) {
 	}
 
 	if config.TmpPath == "" {
-		config.TmpPath = filepath.Join(os.TempDir(), "fily-vod")
+		config.TmpPath = os.TempDir()
 	}
-	// We will clean the tmp path. So if have multiple services, should use different tmp path.
-	_ = os.RemoveAll(config.TmpPath)
-	_ = os.MkdirAll(config.TmpPath, os.ModePerm)
 	if config.Strategy == 0 {
 		config.Strategy = StrategyLazy
 	}
@@ -92,10 +89,10 @@ func setHLSDefaultValue(config *ContextConfig) {
 
 func resolveFFMpeg(config *ContextConfig) error {
 	if config.FFMpegPath == "" {
-		config.FFMpegPath = util.FindExecutable(ffmpeg)
+		config.FFMpegPath = executable.Find(ffmpeg)
 	}
 	if config.FFProbePath == "" {
-		config.FFProbePath = util.FindExecutable(ffprobe)
+		config.FFProbePath = executable.Find(ffprobe)
 	}
 	if config.FFMpegPath == "" || config.FFProbePath == "" {
 		return ErrFFMpegNotFound
@@ -150,16 +147,19 @@ func (s *Service) CreateContext(path string, config *ContextConfig) (*Context, e
 		return nil, err
 	}
 
-	// even if the same path, we still create a new context
-	id := s.genID()
-	config.TmpPath = filepath.Join(config.TmpPath, id)
-	_ = os.RemoveAll(config.TmpPath)
-	err = os.MkdirAll(config.TmpPath, os.ModePerm)
+	// Only the individual context owns its temporary directory. Other
+	// instances and user files may share the parent.
+	if err := os.MkdirAll(config.TmpPath, 0o700); err != nil {
+		return nil, err
+	}
+	config.TmpPath, err = os.MkdirTemp(config.TmpPath, "context-")
 	if err != nil {
 		return nil, err
 	}
+	id := filepath.Base(config.TmpPath)
 	context, err := newContext(id, path, config, info, s.stopContext)
 	if err != nil {
+		_ = os.RemoveAll(config.TmpPath)
 		return nil, err
 	}
 
@@ -168,10 +168,6 @@ func (s *Service) CreateContext(path string, config *ContextConfig) (*Context, e
 	s.m.Unlock()
 
 	return context, nil
-}
-
-func (s *Service) genID() string {
-	return "context-" + util.GenRandomKey(8)
 }
 
 func (s *Service) mergeConfig(config *ContextConfig) *ContextConfig {
@@ -263,8 +259,6 @@ func (s *Service) Stop() error {
 			return err
 		}
 	}
-
-	_ = os.RemoveAll(s.config.TmpPath)
 
 	return nil
 }

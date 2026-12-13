@@ -36,6 +36,27 @@ func testVideo(t *testing.T, service *Service) string {
 		"-c:v", "libx264", "-preset", "ultrafast", "-g", "10", "-c:a", "aac")
 }
 
+func TestServicePreservesSharedTempDirectory(t *testing.T) {
+	root := t.TempDir()
+	keep := filepath.Join(root, "unrelated.txt")
+	require.NoError(t, os.WriteFile(keep, []byte("keep"), 0o600))
+	service, err := NewService(ContextConfig{Format: FormatMP4, TmpPath: root})
+	require.NoError(t, err)
+	require.FileExists(t, keep)
+	video := testVideo(t, service)
+	first, err := service.CreateContext(video, nil)
+	require.NoError(t, err)
+	second, err := service.CreateContext(video, nil)
+	require.NoError(t, err)
+	require.NotEqual(t, first.contextConfig.TmpPath, second.contextConfig.TmpPath)
+	require.NoError(t, first.Close())
+	require.NoDirExists(t, first.contextConfig.TmpPath)
+	require.DirExists(t, second.contextConfig.TmpPath)
+	require.NoError(t, service.Stop())
+	require.NoDirExists(t, second.contextConfig.TmpPath)
+	require.FileExists(t, keep)
+}
+
 // This test requires ffmpeg and ffprobe to be installed on the system.
 func TestNewServiceReturnsServiceInstance(t *testing.T) {
 
@@ -110,9 +131,7 @@ func TestCreateContextMP4(t *testing.T) {
 		t.Error("expected content instance, got nil")
 	}
 	defer content.Close()
-	defer content.Close()
-	var c []byte
-	buf := bytes.NewBuffer(c)
+	buf := &bytes.Buffer{}
 	_, err = io.Copy(buf, content)
 	if err != nil {
 		t.Errorf("unexpected error: %v", err)
@@ -151,9 +170,7 @@ func TestCreateContextHLS(t *testing.T) {
 	}
 
 	defer content.Close()
-	defer content.Close()
-	var c []byte
-	buf := bytes.NewBuffer(c)
+	buf := &bytes.Buffer{}
 	_, err = io.Copy(buf, content)
 	if err != nil {
 		t.Errorf("unexpected error: %v", err)
@@ -170,6 +187,8 @@ func TestCreateContextHLS(t *testing.T) {
 	if err != nil {
 		t.Errorf("unexpected error: %v", err)
 	}
+	second, err := stream.Chunk(0, 0)
+	require.NoError(t, err)
 	chunkBuf := &bytes.Buffer{}
 	_, err = io.Copy(chunkBuf, ch)
 	if err != nil {
@@ -178,6 +197,11 @@ func TestCreateContextHLS(t *testing.T) {
 	if chunkBuf.Len() == 0 {
 		t.Error("expected chunk to be written, got empty")
 	}
+	same, err := io.ReadAll(second)
+	require.NoError(t, err)
+	require.NoError(t, second.Close())
+	require.NoError(t, ch.Close())
+	require.Equal(t, chunkBuf.Bytes(), same)
 	assert.NoError(t, context.Close())
 	assert.NoError(t, service.Stop())
 }

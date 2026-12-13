@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jerry-tao/fily/pkg/util"
+	"github.com/jerry-tao/fily/pkg/executable"
 )
 
 var audioExtensions = map[string]bool{".mp3": true, ".flac": true, ".ape": true, ".m4a": true, ".aac": true, ".wav": true, ".aif": true, ".aiff": true, ".ogg": true, ".oga": true, ".opus": true, ".wma": true, ".wv": true, ".mka": true, ".alac": true}
@@ -67,7 +67,7 @@ func mediaInput(path string) []string {
 	return []string{"-protocol_whitelist", "file,pipe", "-format_whitelist", demuxers, "-i", path}
 }
 func runMedia(ctx context.Context, tool string, args []string, out io.Writer) error {
-	binary := util.FindExecutable(tool)
+	binary := executable.Find(tool)
 	if binary == "" {
 		return fmt.Errorf("缺少媒体工具 %s", tool)
 	}

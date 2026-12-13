@@ -285,48 +285,14 @@ func TestAPIImplSearchReturnsFiles(t *testing.T) {
 }
 
 func TestAPIImplGetSettingsReturnsSettings(t *testing.T) {
-	os.MkdirAll("testdata", os.ModePerm)
-	defer os.RemoveAll("testdata")
-	settings.Initialize("testdata")
+	require.NoError(t, settings.Initialize(t.TempDir()))
+	t.Cleanup(func() { assert.NoError(t, settings.DeInit()) })
 	db := new(mockDB)
 	api := NewAPIImpl(db)
 	settings, err := api.GetSettings()
 	assert.NoError(t, err)
 	assert.NotNil(t, settings)
 }
-
-// TODO failed on windows
-//func TestAPIImplUpdateSettingUpdatesSetting(t *testing.T) {
-//	os.MkdirAll("testdata", os.ModePerm)
-//	defer os.RemoveAll("testdata")
-//	settings.Initialize("testdata")
-//	settings.Register(settings.Setting{
-//		Group: "test-group",
-//		Items: []*settings.SettingItem{
-//			{
-//				Name:  "test-name",
-//				Key:   "test-key",
-//				Type:  settings.SettingTypeString,
-//				Value: "test-value",
-//			},
-//		},
-//	})
-//	db := new(mockDB)
-//	api := NewAPIImpl(db)
-//	setting := &settings.Setting{
-//		Group: "test-group",
-//		Items: []*settings.SettingItem{
-//			{
-//				Name:  "test-name",
-//				Key:   "test-key",
-//				Type:  settings.SettingTypeString,
-//				Value: "new-value",
-//			},
-//		},
-//	}
-//	err := api.UpdateSetting(setting)
-//	assert.NoError(t, err)
-//}
 
 func TestAPIImplFileInfoReturnsFile(t *testing.T) {
 	db := &mockDB{
@@ -382,14 +348,11 @@ func TestAPIImplGetBucketReturnsBucket(t *testing.T) {
 }
 
 func TestAPIImplCreateBucketCreatesBucket(t *testing.T) {
-	os.MkdirAll("testdata", os.ModePerm)
-	defer os.RemoveAll("testdata")
-	realPath, err := filepath.Abs("testdata")
+	realPath := t.TempDir()
 	database := new(mockDB)
 	api := NewAPIImpl(database)
 	bucket := &db.Bucket{Location: filepath.Join(realPath, "test-bucket")}
-	err = api.CreateBucket(bucket)
-	assert.NoError(t, err)
+	require.NoError(t, api.CreateBucket(bucket))
 }
 
 func TestAPIImplUpdateBucketUpdatesBucket(t *testing.T) {

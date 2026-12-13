@@ -1,7 +1,7 @@
 import { type NextRequest } from "next/server";
+import { backend } from "@/lib/backend";
 import { sessionHeaders } from "@/lib/session-headers";
 
-const backend = process.env.FILY_API_URL || "http://127.0.0.1:8000";
 const endpoint = new URL("/api/system/schedules", backend);
 
 // Use the same allowlisted settings endpoint as the packaged application.

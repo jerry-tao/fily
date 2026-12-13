@@ -16,19 +16,12 @@ var syncCmd = &cobra.Command{
 	Use:   "sync",
 	Short: "Sync files",
 	Long:  `Sync files`,
-	RunE:  exectueSync,
+	RunE:  executeSync,
 }
 
 func init() {
 	syncCmd.PersistentFlags().StringP("config", "c", "", "sync configuration or recovery key file")
 	viper.BindPFlag("config", syncCmd.PersistentFlags().Lookup("config"))
-
-}
-
-type Config struct {
-	Key      string          `json:"key"`
-	Location string          `json:"location"`
-	Target   []synced.Target `json:"target"`
 }
 
 func Command() *cobra.Command {
@@ -42,7 +35,7 @@ func Command() *cobra.Command {
 	return syncCmd
 }
 
-func exectueSync(cmd *cobra.Command, args []string) error {
+func executeSync(cmd *cobra.Command, args []string) error {
 	configFile := viper.GetString("config")
 	if configFile == "" {
 		return errors.New(locale.Text(cmd, "config is required", "请使用 --config 指定配置或密钥文件"))

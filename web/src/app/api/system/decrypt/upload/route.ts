@@ -1,7 +1,6 @@
 import type { NextRequest } from "next/server";
+import { backend } from "@/lib/backend";
 import { sessionHeaders } from "@/lib/session-headers";
-
-const backend = process.env.FILY_API_URL || "http://127.0.0.1:8000";
 
 // The multipart stream may contain a large encrypted object. Never parse it
 // or buffer the multipart body in Next.js.

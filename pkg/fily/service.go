@@ -34,66 +34,46 @@ const (
 	maxLoggerAge     = 28
 )
 
-// Start create a new service and start it.
+// NewService starts the backend. A nil filesystem serves APIs without a workspace.
+// Callers that provide a filesystem should put the static export under dist/.
 func NewService(root, addr string, spa iofs.FS) (*Service, error) {
-	return newService(root, addr, spa, "")
+	return newService(root, addr, spa, false)
 }
 
 // NewDesktopService serves the packaged workspace and media tools on a free loopback port.
 func NewDesktopService(root, resources string) (*Service, error) {
-	return newService(root, "127.0.0.1:0", os.DirFS(resources), filepath.Join(resources, "media", "bin"))
+	return newService(root, "127.0.0.1:0", os.DirFS(resources), true)
 }
 
-func newService(root, addr string, spa iofs.FS, desktopBin string) (*Service, error) {
-	// Setup log, should be the first thing to do
-	// TODO enable os.Stderr only when it in dev
+func newService(root, addr string, spa iofs.FS, desktop bool) (*Service, error) {
+	rootPath, err := filepath.Abs(root)
+	if err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(rootPath, 0o700); err != nil {
+		return nil, err
+	}
+	var staticFS iofs.FS
+	if spa != nil {
+		staticFS, err = iofs.Sub(spa, "dist")
+		if err != nil {
+			return nil, err
+		}
+	}
 	output := &lumberjack.Logger{
-		Filename:   filepath.Join(root, "logs", "fily.log"),
+		Filename:   filepath.Join(rootPath, "logs", "fily.log"),
 		MaxSize:    maxLoggerSize, // megabytes
 		MaxBackups: maxLoggerBackups,
 		MaxAge:     maxLoggerAge, // days
 	}
 	log.SetOutput(io.MultiWriter(output, os.Stderr))
 
-	// Validate the params,
-	rootPath, err := filepath.Abs(root)
-	if err != nil {
-		log.Errorf("Failed to get absolute path of root %v : %v", root, err)
-		return nil, err
-	}
-
 	log.Debugf("root path: %s", rootPath)
-
-	// validate more about the root path
-	// rs, err := os.Stat(rootPath)
-	//if err != nil {
-	//	log.Errorf("Failed to get stat of root %v : %v", root)
-	//	return err
-	//}
-	//if !rs.IsDir() {
-	//	log.Errorf("Root %v is not a directory", root)
-	//	return err
-	//}
-	//rs.Sys()
-	//if rs.Mode()&os.ModePerm != os.ModePerm {
-	//	log.Errorf("Root %v is not a writable directory %v", root, rs.Mode())
-	//	m := rs.Mode()
-	//	_ = m
-	//	return errors.New("root is not a writable directory")
-	//}
-
-	// It's almost won't return error
-	staticFS, err := iofs.Sub(spa, "dist")
-	if err != nil {
-		log.Errorf("failed to create sub filesystem: %v", err)
-		return nil, err
-	}
-
 	service := &Service{
-		output:     output,
-		desktopBin: desktopBin,
-		root:       rootPath,
-		buckets:    make(map[int]*bucketWorker),
+		output:  output,
+		desktop: desktop,
+		root:    rootPath,
+		buckets: make(map[int]*bucketWorker),
 	}
 
 	if err = service.Start(addr, staticFS); err != nil {
@@ -105,7 +85,7 @@ func newService(root, addr string, spa iofs.FS, desktopBin string) (*Service, er
 
 // Service is a storage service.
 type Service struct {
-	desktopBin                         string
+	desktop                            bool
 	server                             *http2.Server
 	activeEncryptedSyncs               atomic.Int64
 	hashAllFiles                       atomic.Bool
@@ -160,25 +140,14 @@ func (s *Service) Start(addr string, staticFS iofs.FS) error {
 		log.Info("首次使用，请打开 Fily Web 工作空间创建管理员账户。")
 	}
 	s.auth = http.NewAuth(accounts)
-	// will cron fail?
+	if !s.desktop {
+		if err := executable.AddLocalTools(filepath.Join(s.root, "binary")); err != nil {
+			return err
+		}
+	}
 	cron.Init(filepath.Join(s.root, "logs", "cron"))
-	binary := s.desktopBin
-	if binary == "" {
-		binary = filepath.Join(s.root, "binary")
-	}
-	err = executable.Check(binary)
-	if err != nil {
+	if err := s.configureProfiling(); err != nil {
 		return err
-	}
-
-	advancedSetting, err := settings.Get("Advanced")
-	if err != nil {
-		return err
-	}
-	if s.desktopBin == "" && advancedSetting.Bool("pprof_enable") {
-		// TODO we don't check the addr is valid or not
-		paddr := advancedSetting.String("pprof_addr")
-		pprof.Start(paddr, s.auth.Protect)
 	}
 
 	s.media, err = media.New(s.root, s.db, func(id int) error { return s.queueBucketTask(id, true) })
@@ -237,10 +206,6 @@ func (s *Service) startHTTPServer(addr string, staticFS iofs.FS) error {
 	if err != nil {
 		return err
 	}
-	var spaHandler http2.Handler = http.NewSPAHandler(http2.FS(staticFS))
-	if s.desktopBin != "" {
-		spaHandler = http2.FileServerFS(staticFS)
-	}
 	s.people = people.Start(s.root, s.db, photoService.Sources)
 	api.RegisterNotifications(s.db)
 	api.RegisterDuplicates(s.db, s.detectDuplicates)
@@ -270,7 +235,9 @@ func (s *Service) startHTTPServer(addr string, staticFS iofs.FS) error {
 	file := http.NewFileService(s.fs)
 	httpService.Register("/file/", s.auth.Protect(http.MusicFiles(s.music, file)))
 	httpService.RegisterHandler("/webdav/", s.auth.Protect(http.NewWebDAVServer("/webdav", fs.ToWebDAVFileSystem(s.fs))))
-	httpService.Register("/", spaHandler)
+	if staticFS != nil {
+		httpService.Register("/", http2.FileServerFS(staticFS))
+	}
 
 	listener, err := net.Listen("tcp", addr)
 	if err != nil {
@@ -299,17 +266,31 @@ func (s *Service) onSettingUpdate() func(i ...interface{}) {
 		}
 		logLevel := setting.Int("log_level")
 		log.SetLevel(int32(logLevel))
-		as, err := settings.Get("Advanced")
-		if err != nil {
-			return
-		}
-		if s.desktopBin == "" && as.Bool("pprof_enable") {
-			paddr := as.String("pprof_addr")
-			pprof.Start(paddr, s.auth.Protect)
-		} else {
-			pprof.Stop()
+		if err := s.configureProfiling(); err != nil {
+			log.Error("configure profiling: ", err)
 		}
 	}
+}
+
+func (s *Service) configureProfiling() error {
+	if s.desktop {
+		return nil
+	}
+	advanced, err := settings.Get("Advanced")
+	if err != nil {
+		return err
+	}
+	if !advanced.Bool("pprof_enable") {
+		pprof.Stop()
+		return nil
+	}
+	addr := advanced.String("pprof_addr")
+	// Older data directories stored an address with no host by default.
+	if host, port, err := net.SplitHostPort(addr); err == nil && host == "" {
+		addr = net.JoinHostPort("127.0.0.1", port)
+	}
+	pprof.Start(addr, s.auth.Protect)
+	return nil
 }
 
 func (s *Service) Address() string { return s.server.Addr }

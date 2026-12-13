@@ -1,83 +1,94 @@
+// Package executable resolves the media tools shared by Fily's services.
 package executable
 
 import (
-	"fmt"
+	"errors"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"sync"
+	"runtime"
+	"strings"
 )
 
-var (
-	m          sync.Mutex
-	commandMap = map[string]string{}
-)
+func variable(name string) string { return strings.ToUpper(name) + "_PATH" }
 
-// Register must be called in init() to register the command.
-// Currently we rely on FFmpeg, FFprobe, vips and face.
-func Register(command string) {
-	commandMap[command] = command
+func configured(name string) string {
+	if path := os.Getenv(variable(name)); path != "" {
+		return path
+	}
+	return name
 }
 
-// Check checks if the binary is available in the system.
-// Must be called before any other functions, so it's safe to avoid mutex.
-func Check(binaryPath string) error {
-	binary, err := filepath.Abs(binaryPath)
+// Find returns an empty path when the configured tool is unavailable.
+func Find(name string) string {
+	path, err := exec.LookPath(configured(name))
 	if err != nil {
-		return err
+		return ""
 	}
-	// Set up the binary path.
-	_, err = os.Stat(binary)
-	if err != nil {
-		// binary not found, this should not happen.
-		return err
-	}
-
-	err = appendPath(binary)
-	if err != nil {
-		return err
-	}
-
-	var path string
-	for _, command := range commandMap {
-		path, err = Lookup(command)
-		if err != nil {
-			return err
-		}
-
-		commandMap[command] = path
-	}
-
-	return nil
+	return path
 }
 
-func Command(command string, args ...string) *exec.Cmd {
-	m.Lock()
-	commandPath, ok := commandMap[command]
-	m.Unlock()
+func Command(name string, args ...string) *exec.Cmd {
+	return exec.Command(configured(name), args...)
+}
 
-	if !ok {
+func mediaTools() []string {
+	names := []string{"ffmpeg", "ffprobe", "vips"}
+	if runtime.GOOS == "windows" {
+		names = append(names, "vipsheader", "vipsthumbnail")
+	}
+	return names
+}
+
+func filename(name string) string {
+	if runtime.GOOS == "windows" {
+		return name + ".exe"
+	}
+	return name
+}
+
+// AddLocalTools supports existing server data directories, including nested
+// tool bundles. Never add arbitrary data directories to the process PATH.
+// Set only missing overrides so the face worker inherits the same choices.
+func AddLocalTools(dir string) error {
+	if _, err := os.Stat(dir); errors.Is(err, fs.ErrNotExist) {
 		return nil
+	} else if err != nil {
+		return err
 	}
-
-	return exec.Command(commandPath, args...)
-}
-
-func appendPath(base string) error {
-	return filepath.Walk(base, func(path string, info os.FileInfo, err error) error {
-		if err != nil {
+	tools := mediaTools()
+	return filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() {
 			return err
 		}
-
-		if info.IsDir() {
-			currentPath := os.Getenv("PATH")
-			newPath := fmt.Sprintf("%s%s%s", path, string(os.PathListSeparator), currentPath)
-
-			if err = os.Setenv("PATH", newPath); err != nil {
-				return err
+		for _, name := range tools {
+			if !strings.EqualFold(entry.Name(), filename(name)) || os.Getenv(variable(name)) != "" {
+				continue
+			}
+			if resolved, err := exec.LookPath(path); err == nil {
+				return os.Setenv(variable(name), resolved)
 			}
 		}
-
 		return nil
 	})
+}
+
+// UseBundled pins desktop tools to the installation even when the parent
+// process has set its own FFmpeg or vips paths.
+func UseBundled(bin, appDir string) error {
+	for _, name := range mediaTools() {
+		dir := bin
+		if name == "vips" && runtime.GOOS == "darwin" {
+			dir = appDir
+		}
+		path, err := exec.LookPath(filepath.Join(dir, filename(name)))
+		if err != nil {
+			return err
+		}
+		if err := os.Setenv(variable(name), path); err != nil {
+			return err
+		}
+	}
+	return nil
 }

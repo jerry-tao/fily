@@ -17,6 +17,7 @@ import (
 
 	"fyne.io/systray"
 	"github.com/gofrs/flock"
+	"github.com/jerry-tao/fily/pkg/executable"
 	"github.com/jerry-tao/fily/pkg/face"
 	"github.com/jerry-tao/fily/pkg/fily"
 )
@@ -59,8 +60,12 @@ func prepareMedia(exe string) error {
 	if err := os.Setenv("VIPSHOME", media); err != nil {
 		return err
 	}
-	// macOS keeps the vips executable next to Fily so both resolve the same Frameworks.
-	paths := []string{filepath.Join(media, "bin"), filepath.Dir(exe), os.Getenv("PATH")}
+	bin, appDir := filepath.Join(media, "bin"), filepath.Dir(exe)
+	if err := executable.UseBundled(bin, appDir); err != nil {
+		return err
+	}
+	// Windows media processes need the MinGW runtime DLLs next to Fily.exe.
+	paths := []string{bin, appDir, os.Getenv("PATH")}
 	return os.Setenv("PATH", strings.Join(paths, string(os.PathListSeparator)))
 }
 

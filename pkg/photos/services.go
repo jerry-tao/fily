@@ -109,8 +109,6 @@ func NewService(db db.Database) *Service {
 		SupportVideoCodec: []string{"h264"},
 		SupportAudioCodec: []string{"aac"},
 		HWAccel:           video.HWAccelAuto,
-		// FFMpegPath:        "", // should get from global setting
-		// FFProbePath:       "",
 	})
 	if err != nil {
 		log.Error("video service fail:", err)
@@ -516,6 +514,9 @@ func (s *Service) M3U8(id int) ([]byte, error) {
 	if err := fs.CheckBucketMarker(photo.BucketLocation, photo.BucketMarkerID); err != nil {
 		return nil, err
 	}
+	if s.vs == nil {
+		return nil, video.ErrFFMpegNotFound
+	}
 	ctx, err := s.vs.CreateContext(filepath.Join(photo.BucketLocation, photo.FilePath), &video.ContextConfig{
 		StreamSpec:        []video.StreamSpec{video.Origin},
 		Format:            video.FormatHLS,
@@ -724,6 +725,9 @@ func (s *Service) videoTSGenerator(index int, _ *video.Stream, context *video.Co
 var ErrContextNotFound = errors.New("context not found")
 
 func (s *Service) TS(id string, index int) (io.ReadCloser, error) {
+	if s.vs == nil {
+		return nil, video.ErrFFMpegNotFound
+	}
 	context := s.vs.Context(id)
 	if context == nil {
 		return nil, ErrContextNotFound

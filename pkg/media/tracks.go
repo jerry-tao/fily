@@ -16,7 +16,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jerry-tao/fily/pkg/util"
+	"github.com/jerry-tao/fily/pkg/executable"
 )
 
 type Track struct {
@@ -64,7 +64,7 @@ func runTrackTool(ctx context.Context, file *os.File, tool string, before, after
 	case <-ctx.Done():
 		return nil, nil, ctx.Err()
 	}
-	binary := util.FindExecutable(tool)
+	binary := executable.Find(tool)
 	if binary == "" {
 		return nil, nil, ErrTrackRead
 	}

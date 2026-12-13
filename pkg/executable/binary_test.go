@@ -5,170 +5,56 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
+
+	"github.com/stretchr/testify/require"
 )
 
-func TestCheckPathNotFound(t *testing.T) {
-	err := Check(t.Name())
-	if err == nil {
-		t.Errorf("expected error when binary not found")
-	}
+func toolFile(t *testing.T, dir, name string) string {
+	t.Helper()
+	require.NoError(t, os.MkdirAll(dir, 0o700))
+	path := filepath.Join(dir, filename(name))
+	require.NoError(t, os.WriteFile(path, nil, 0o700))
+	return path
 }
 
-func TestCheckBinaryFound(t *testing.T) {
-	// Create a dummy binary file for testing
-	err := prepareCommand(t.Name(), "example")
-	if err != nil {
-		t.Errorf("unexpected error: %v", err)
+func TestServerLookup(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range mediaTools() {
+		t.Setenv(variable(name), "")
 	}
-	defer clean(t.Name())
-	Register("example")
-
-	err = Check(t.Name())
-	if err != nil {
-		t.Errorf("unexpected error: %v,path: %v", err, os.Getenv("PATH"))
-	}
+	t.Setenv("PATH", dir)
+	bin := filepath.Join(dir, "binary")
+	require.NoError(t, AddLocalTools(bin))
+	require.Empty(t, Find("ffmpeg"))
+	system := toolFile(t, dir, "ffmpeg")
+	require.Equal(t, system, Find("ffmpeg"))
+	local := toolFile(t, filepath.Join(bin, "tools"), "ffmpeg")
+	custom := toolFile(t, dir, "custom-probe")
+	t.Setenv("FFPROBE_PATH", custom)
+	toolFile(t, bin, "ffprobe")
+	require.NoError(t, AddLocalTools(bin))
+	require.Equal(t, local, Find("ffmpeg"))
+	require.Equal(t, custom, Command("ffprobe", "-version").Path)
+	require.Equal(t, dir, os.Getenv("PATH"))
 }
 
-func TestCheckBinaryNoRegister(t *testing.T) {
-	err := prepareCommand(t.Name(), "example")
-	if err != nil {
-		t.Errorf("unexpected error: %v", err)
-	}
-	defer clean(t.Name())
-	Register("example")
-
-	err = Check(t.Name())
-	if err != nil {
-		t.Errorf("unexpected error: %v,path: %v", err, os.Getenv("PATH"))
-	}
-
-	c := Command("notset", "arg1", "arg2")
-	if c != nil {
-		t.Errorf("expected error when command not found")
-	}
-}
-
-func TestCheckBinaryNotFound(t *testing.T) {
-	// Create a dummy binary file for testing
-	err := prepareCommand(t.Name(), "example")
-	if err != nil {
-		t.Errorf("unexpected error: %v", err)
-	}
-	defer clean(t.Name())
-	Register("example")
-	Register("noprepared")
-
-	err = Check(t.Name())
-	if err == nil {
-		t.Errorf("expected error when binary not found")
-	}
-}
-
-func TestCommandReturnsExecCmd(t *testing.T) {
-	commandMap = map[string]string{}
-	err := prepareCommand(t.Name(), "example")
-	defer clean(t.Name())
-	if err != nil {
-		t.Errorf("unexpected error: %v", err)
-	}
-	Register("example")
-	err = Check(t.Name())
-	if err != nil {
-		t.Errorf("unexpected error: %v", err)
-	}
-	cmd := Command("example", "arg1", "arg2")
-	err = cmd.Run()
-	if err != nil {
-		t.Errorf("unexpected error: %v", err)
-	}
-	cp, err := commandPath(t.Name(), "example")
-	if err != nil {
-		t.Errorf("unexpected error: %v", err)
-	}
-	if cmd.Path != cp {
-		t.Errorf("expected command path to be '%s', got %s", cp, cmd.Path)
-	}
-	if len(cmd.Args) != 3 || cmd.Args[1] != "arg1" || cmd.Args[2] != "arg2" {
-		t.Errorf("unexpected command arguments: %v", cmd.Args)
-	}
-}
-
-func TestAppendPathAddsSubdirectoriesToPath(t *testing.T) {
-	base := "./testdir"
-	err := os.Mkdir(base, 0o755)
-	if err != nil {
-		t.Errorf("unexpected error: %v", err)
-	}
-	defer os.RemoveAll(base)
-	err = os.Mkdir(filepath.Join(base, "subdir"), 0o755)
-	if err != nil {
-		t.Errorf("unexpected error: %v", err)
-	}
-
-	err = appendPath(base)
-	if err != nil {
-		t.Errorf("unexpected error: %v", err)
-	}
-
-	expectedPath := filepath.Join(base, "subdir")
-	if !containsPath(expectedPath) {
-		t.Errorf("expected PATH to contain %s", expectedPath)
-	}
-}
-
-func containsPath(subdir string) bool {
-	path := os.Getenv("PATH")
-	for _, p := range filepath.SplitList(path) {
-		if p == subdir {
-			return true
+func TestDesktopToolsIgnoreOverrides(t *testing.T) {
+	app := t.TempDir()
+	bin := filepath.Join(app, "media", "bin")
+	want := map[string]string{}
+	for _, name := range mediaTools() {
+		t.Setenv(variable(name), "unavailable")
+		dir := bin
+		if runtime.GOOS == "darwin" && name == "vips" {
+			dir = app
 		}
+		want[name] = toolFile(t, dir, name)
 	}
-	return false
-}
-
-func prepareCommand(name, command string) error {
-	err := os.Mkdir(name, 0o755)
-	if err != nil {
-		return err
+	require.NoError(t, UseBundled(bin, app))
+	for name, path := range want {
+		require.Equal(t, path, Find(name))
+		require.Equal(t, path, Command(name).Path)
 	}
-	if runtime.GOOS == "windows" {
-		command = command + ".bat"
-	}
-	f, err := os.OpenFile(filepath.Join(name, command), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o755)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-
-	if runtime.GOOS == "windows" {
-		_, err = f.Write([]byte("@echo off\n"))
-		if err != nil {
-			return err
-		}
-		_, err = f.Write([]byte("echo Hello, World!\n"))
-		if err != nil {
-			return err
-		}
-	} else {
-		_, err = f.Write([]byte("#!/bin/sh\n"))
-		if err != nil {
-			return err
-		}
-		_, err = f.Write([]byte("echo 'Hello, World!'\n"))
-		if err != nil {
-			return err
-		}
-	}
-
-	return err
-}
-func clean(path string) {
-	_ = os.RemoveAll(path)
-}
-
-func commandPath(name, command string) (string, error) {
-	if runtime.GOOS == "windows" {
-		command = command + ".bat"
-	}
-	return filepath.Abs(filepath.Join(name, command))
+	require.NoError(t, os.Remove(want["ffmpeg"]))
+	require.Error(t, UseBundled(bin, app))
 }
