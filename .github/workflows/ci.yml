@@ -23,7 +23,8 @@ jobs:
     - name: Install linux deps
       run: |
         sudo apt-get update
-        sudo apt-get -y install libvips-dev ffmpeg
+        # Ubuntu ships the HEVC decoder for the HEIC preview fixtures separately.
+        sudo apt-get -y install libvips-dev libheif-plugin-libde265 ffmpeg
     - name: Cache Go modules
       uses: actions/cache@v3
       with:
