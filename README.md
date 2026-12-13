@@ -32,7 +32,7 @@ Fily 直接使用已有的文件夹，无需移动原文件。原件和未加密
 
 ### 安装桌面版
 
-下表链接指向最新正式版。其他版本和 `SHA256SUMS` 校验文件见 [GitHub Releases](https://github.com/jerry-tao/fily/releases)。首个正式版发布前，可从 [GitHub Actions](https://github.com/jerry-tao/fily/actions/workflows/desktop.yml) 下载测试包，或[自行构建](#构建桌面安装包)。
+下表链接指向最新正式版。其他版本和 `SHA256SUMS` 校验文件见 [GitHub Releases](https://github.com/jerry-tao/fily/releases)。如需测试开发中的功能，可以[自行构建安装包](#构建桌面安装包)。
 
 | 平台 | 安装方法 |
 | --- | --- |

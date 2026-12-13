@@ -27,6 +27,7 @@ jobs:
         env:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           DRAFT: ${{ inputs.draft }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           version=$(sed -nE 's/^const Version = "([0-9]+\.[0-9]+\.[0-9]+)"$/\1/p' pkg/pkg.go)
           if [[ -z "$version" ]]; then
@@ -42,10 +43,18 @@ jobs:
             echo "::error::Create a release from the default branch or push a version tag"
             exit 1
           fi
+          # Publishing a draft can itself create the tag. Never rebuild that release.
+          if [[ "$GITHUB_EVENT_NAME" == push || "$DRAFT" == true ]]; then
+            if gh release view "v$version" --repo "$GITHUB_REPOSITORY" --json tagName >/dev/null 2>&1; then
+              echo "::notice::Release v$version already exists. Skipping the desktop build."
+              exit 0
+            fi
+          fi
           echo "tag=v$version" >> "$GITHUB_OUTPUT"
 
   package:
     needs: version
+    if: needs.version.outputs.tag != ''
     strategy:
       fail-fast: false
       matrix:
@@ -85,15 +94,31 @@ jobs:
         run: |
           Join-Path '${{ steps.msys2.outputs.msys2-location }}' 'ucrt64\bin' >> $env:GITHUB_PATH
           choco install nsis ninja -y --no-progress
-      - name: Cache compiled OpenCV SDK
-        uses: actions/cache@v5
+      - name: Restore compiled OpenCV SDK
+        id: opencv
+        uses: actions/cache/restore@v5
         with:
           path: build/desktop-cache/opencv-*-${{ matrix.target }}-*
           key: opencv-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packaging/desktop/opencv.cmake', 'packaging/desktop/opencv_sdk.py') }}
       - run: python packaging/desktop/build.py ${{ matrix.target }}
+      # build_sdk moves only completed installations into the cache directory.
+      - name: Save OpenCV even when a later packaging step failed
+        if: >-
+          !cancelled() && steps.opencv.outputs.cache-hit != 'true' &&
+          hashFiles('build/desktop-cache/opencv-*-*/OpenCV.LICENSE') != ''
+        uses: actions/cache/save@v5
+        with:
+          path: build/desktop-cache/opencv-*-${{ matrix.target }}-*
+          key: ${{ steps.opencv.outputs.cache-primary-key }}
       # The standalone Go tests use govips after the temporary packaging SDK is gone.
-      - if: runner.os == 'macOS'
-        run: brew install vips
+      - name: Set up libvips for standalone Go tests
+        if: runner.os == 'macOS'
+        run: |
+          brew install vips libarchive
+          # Homebrew's keg-only libarchive is required by vips.pc.
+          export PKG_CONFIG_PATH="$(brew --prefix libarchive)/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+          pkg-config --cflags vips
+          echo "PKG_CONFIG_PATH=$PKG_CONFIG_PATH" >> "$GITHUB_ENV"
       - run: go test ./cmd/...
       - name: Verify filesystem events and in-progress copies
         run: go test ./pkg/fily ./pkg/fs ./pkg/synced -run "TestWatchUpdatesOnlyChangedPaths|TestWatchRecoversAfterDisconnect|TestIndexDefersActiveCopy|TestBackupKeepsPreviousVersionDuringCopy|TestScheduledBackupRetriesBusyFile|TestIndexEventRevalidatesCachedChecksum|TestPausedWindowsWriter"
