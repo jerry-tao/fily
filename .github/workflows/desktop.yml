@@ -32,7 +32,7 @@ jobs:
         with:
           python-version: '3.12'
       - if: runner.os == 'macOS'
-        run: brew install vips dylibbundler pkg-config cmake ninja
+        run: brew install pkg-config cmake meson ninja dylibbundler glib jpeg-turbo libpng libtiff webp aom libexif little-cms2 highway librsvg
       - if: runner.os == 'Windows'
         uses: msys2/setup-msys2@v2
         id: msys2
@@ -45,7 +45,10 @@ jobs:
           Join-Path '${{ steps.msys2.outputs.msys2-location }}' 'ucrt64\bin' >> $env:GITHUB_PATH
           choco install nsis ninja -y --no-progress
       - run: python packaging/desktop/build.py ${{ matrix.target }}
-      - run: go test ./cmd/desktop
+      # The standalone Go tests use govips after the temporary packaging SDK is gone.
+      - if: runner.os == 'macOS'
+        run: brew install vips
+      - run: go test ./cmd/...
       - name: Verify filesystem events and in-progress copies
         run: go test ./pkg/fily ./pkg/fs ./pkg/synced -run "TestWatchUpdatesOnlyChangedPaths|TestWatchRecoversAfterDisconnect|TestIndexDefersActiveCopy|TestBackupKeepsPreviousVersionDuringCopy|TestScheduledBackupRetriesBusyFile|TestIndexEventRevalidatesCachedChecksum|TestPausedWindowsWriter"
       - if: runner.os == 'macOS'
@@ -56,6 +59,7 @@ jobs:
           trap 'hdiutil detach "$volume"' EXIT
           ditto "$volume/Fily.app" "$RUNNER_TEMP/Fily.app"
           codesign --verify --deep --strict "$RUNNER_TEMP/Fily.app"
+          python packaging/desktop/verify_media.py "$RUNNER_TEMP/Fily.app/Contents/MacOS/Fily"
           python packaging/desktop/verify_face.py "$RUNNER_TEMP/Fily.app/Contents/MacOS/Fily"
       - if: runner.os == 'Windows'
         shell: pwsh
@@ -74,6 +78,8 @@ jobs:
           New-Item -ItemType File "$dir\dist\stale.txt" | Out-Null
           $upgrade = Start-Process $installer -ArgumentList '/S' -Wait -PassThru
           if ($upgrade.ExitCode -ne 0 -or (Test-Path "$dir\dist\stale.txt")) { throw "Upgrade missed the custom folder" }
+          python packaging/desktop/verify_media.py "$dir/Fily.exe"
+          if ($LASTEXITCODE -ne 0) { throw "Installed media verification failed" }
           python packaging/desktop/verify_face.py "$dir/Fily.exe"
           if ($LASTEXITCODE -ne 0) { throw "Installed face recognition failed" }
           $process = Start-Process "$dir/Fily.exe" -ArgumentList '--login' -PassThru
@@ -96,5 +102,8 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: Fily-${{ matrix.target }}
-          path: build/*.${{ matrix.suffix }}
+          path: |
+            build/*.${{ matrix.suffix }}
+            build/*-media-sources.zip
+            build/*.sha256
           if-no-files-found: error

@@ -35,7 +35,7 @@ jobs:
             cache-${{ runner.os }}-go-
 
     - name: Run coverage
-      run: go test -race -coverprofile=coverage.txt -covermode=atomic ./pkg/... ./e2e/...
+      run: go test -race -coverprofile=coverage.txt -covermode=atomic ./cmd/... ./pkg/... ./e2e/...
     - name: Upload coverage to Codecov
       uses: codecov/codecov-action@v3
       env:

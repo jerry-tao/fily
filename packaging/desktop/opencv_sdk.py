@@ -10,6 +10,7 @@ from pathlib import Path
 from media import download
 
 VERSION = "4.10.0"
+WINDOWS_WORLD = "opencv_world" + VERSION.replace(".", "")
 ARCHIVE = f"opencv-{VERSION}.tar.gz"
 SOURCE_SHA = "b2171af5be6b26f7a06b1229948bbb2bdaa74fcf5cd097e0af6378fce50a6eb9"
 CONFIG = Path(__file__).with_name("opencv.cmake")
@@ -74,7 +75,7 @@ def link_sdk(env, sdk, target):
     # customenv selects these flags instead of GoCV's hardcoded C:/opencv paths.
     include = (sdk / "include/opencv4").as_posix()
     lib = (sdk / "lib").as_posix()
-    name = "opencv_world4100" if target == "windows" else "opencv_world"
+    name = WINDOWS_WORLD if target == "windows" else "opencv_world"
     return {**env, "CGO_CPPFLAGS": f'"-I{include}"', "CGO_CXXFLAGS": "-O2 -std=c++17",
             "CGO_LDFLAGS": f'"-L{lib}" -l{name}'}
 
@@ -87,7 +88,7 @@ def stage_licenses(sdk, media):
 
 def stage_windows_runtime(payload, sdk, env):
     """Put the OpenCV DLL and its MinGW runtime dependencies beside the GUI executable."""
-    world, = (sdk / "bin").glob("*opencv_world4100.dll")
+    world, = (sdk / "bin").glob(f"*{WINDOWS_WORLD}.dll")
     shutil.copy(world, payload)
     cxx = env["CXX"]
     objdump = subprocess.check_output([cxx, "-print-prog-name=objdump"], text=True).strip()
@@ -107,3 +108,4 @@ def stage_windows_runtime(payload, sdk, env):
                 raise FileNotFoundError(f"Missing MinGW runtime {name} for {cxx}")
             shutil.copyfile(dll, payload / name)
             pending.append(payload / name)
+    return world.name

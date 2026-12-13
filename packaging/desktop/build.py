@@ -10,11 +10,14 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from zipfile import ZipFile
 
-from heif import stage_heif
-from media import stage_media
+from heif import source_archives, stage_heif
+from media import SOURCE, VIPS_VERSION, VIPS_WINDOWS, digest, stage_ffmpeg, stage_windows_vips, vips_source
 from opencv_sdk import build_sdk, compiler_env, link_sdk, stage_licenses, stage_windows_runtime
 from verify_face import verify_worker
+from verify_media import verify_media
+from vips_sdk import build_macos_vips, check_image_libraries, check_macos_vips, link_macos_vips
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
@@ -44,6 +47,29 @@ def web_export(work, commit):
     return web / "out"
 
 
+def stage_notices(media, env):
+    for name in ("LICENSE", "NOTICE"):
+        shutil.copyfile(ROOT / name, media.parent / name)
+    notices = media / "licenses"
+    for name in ("LICENSE-yunet", "LICENSE-sface"):
+        shutil.copyfile(ROOT / "pkg/face/models" / name, notices / name)
+    # Collect licenses of Go modules actually used by this platform and build.
+    fmt = "{{with .Module}}{{if not .Main}}{{.Path}}@{{.Version}}\t{{.Dir}}{{end}}{{end}}"
+    modules = subprocess.check_output(["go", "list", "-deps", "-tags=faceopencv,customenv",
+                                       "-f", fmt, "./cmd/desktop"], cwd=ROOT, env=env, text=True)
+    goroot = subprocess.check_output(["go", "env", "GOROOT"], cwd=ROOT, env=env, text=True).strip()
+    with (notices / "Go.txt").open("wb") as out:
+        out.write((Path(goroot) / "LICENSE").read_bytes())
+        for entry in sorted(set(modules.splitlines())):
+            if not entry:
+                continue
+            module, directory = entry.split("\t")
+            for file in sorted(Path(directory).iterdir()):
+                if file.is_file() and file.name.lower().startswith(("license", "copying", "notice")):
+                    out.write(f"\n\n{module} — {file.name}\n\n".encode())
+                    out.write(file.read_bytes())
+
+
 def macos(work, dist, version, commit):
     arch = {"arm64": "arm64", "x86_64": "x64"}[platform.machine()]
     image = work / "image"
@@ -58,27 +84,30 @@ def macos(work, dist, version, commit):
             "CFBundleExecutable": "Fily", "CFBundleIconFile": "Fily.icns", "CFBundlePackageType": "APPL",
             "CFBundleVersion": version, "CFBundleShortVersionString": version, "LSUIElement": True}
     (contents / "Info.plist").write_bytes(plistlib.dumps(info))
-    stage_media(resources / "media", f"darwin-{arch}", CACHE)
+    media = resources / "media"
+    stage_ffmpeg(media, f"darwin-{arch}", CACHE)
     env = compiler_env("macos")
+    heif_lib = stage_heif(work / "heif", media, CACHE, env)
+    vips, env = build_macos_vips(work, media, CACHE, heif_lib, env)
     sdk = build_sdk(CACHE, "macos", env)
-    stage_licenses(sdk, resources / "media")
+    stage_licenses(sdk, media)
+    stage_notices(media, env)
     run("go", "build", "-tags=faceopencv,customenv", "-trimpath",
         f"-ldflags=-s -w -X github.com/jerry-tao/fily/pkg.Commit={commit} -extldflags=-Wl,-headerpad_max_install_names",
-        "-o", mac / "Fily", "./cmd/desktop", env=link_sdk(env, sdk, "macos"))
-    # libvips discovers optional codecs at runtime. Include the plugins as additional Mach-O roots.
-    libs = Path(subprocess.check_output(["pkg-config", "--variable=libdir", "vips"], text=True).strip())
+        "-o", mac / "Fily", "./cmd/desktop", env=link_macos_vips(link_sdk(env, sdk, "macos"), vips))
     # The face worker uses the vips CLI for formats outside OpenCV's codecs, including HEIC.
-    shutil.copyfile(libs.parent / "bin/vips", mac / "vips")
+    shutil.copyfile(vips / "bin/vips", mac / "vips")
     (mac / "vips").chmod(0o755)
     binaries = [mac / "Fily", mac / "vips"]
-    for directory in libs.glob("vips-modules-*"):
-        plugins = resources / "media" / "lib" / directory.name
-        shutil.copytree(directory, plugins)
-        binaries.extend(p for p in plugins.iterdir() if p.suffix in (".so", ".dylib"))
+    check_macos_vips(binaries, vips, heif_lib)
     fix = [arg for binary in binaries for arg in ("-x", binary)]
     frameworks = contents / "Frameworks"
     inner = "@executable_path/../Frameworks/"
     run("dylibbundler", "-b", "-ns", "-cd", "-d", frameworks, "-p", inner, "-s", sdk / "lib", *fix)
+    for name in ("libheif.1.dylib", "libde265.0.dylib"):
+        if not (frameworks / (heif_lib / name).resolve().name).is_file():
+            raise ValueError(f"libvips did not pick up the packaged {name}.")
+    check_image_libraries(media, frameworks)
     for binary in [*frameworks.glob("*.dylib"), *binaries]:
         # dylibbundler maps every original LC_RPATH to the same directory.
         # Recent dyld rejects Mach-O files containing multiple identical entries.
@@ -88,18 +117,16 @@ def macos(work, dist, version, commit):
             run("install_name_tool", "-delete_rpath", inner, binary)
         if binary != mac / "Fily":
             run("codesign", "--force", "--sign", "-", binary)
-    for binary in (resources / "media/bin").iterdir():
+    for binary in (media / "bin").iterdir():
         run("codesign", "--force", "--sign", "-", binary)
-    license_file = libs.parent / "LICENSE"
-    if license_file.is_file():
-        shutil.copy(license_file, resources / "media/libvips.LICENSE")
     run("codesign", "--force", "--sign", "-", app)
     run("codesign", "--verify", "--deep", "--strict", app)
+    verify_media(mac / "Fily")
     verify_worker(mac / "Fily")
     (image / "Applications").symlink_to("/Applications")
-    name = f"Fily-{version}-macOS-{arch}.dmg"
+    name = f"Fily-{version}-{commit[:8]}-macOS-{arch}.dmg"
     run("hdiutil", "create", "-quiet", "-volname", "Fily", "-format", "UDZO", "-srcfolder", image, work / name)
-    return work / name
+    return work / name, media
 
 
 def windows(work, dist, version, commit):
@@ -107,11 +134,15 @@ def windows(work, dist, version, commit):
     shutil.copytree(dist, payload / "dist")
     icon = ROOT / "cmd" / "desktop" / "icon.ico"
     shutil.copy(icon, payload / "Fily.ico")
-    vips_archive = stage_media(payload / "media", "win32-x64", CACHE)
+    media = payload / "media"
+    stage_ffmpeg(media, "win32-x64", CACHE)
+    vips_archive = stage_windows_vips(media, CACHE)
     env = compiler_env("windows")
-    stage_heif(work / "heif", payload / "media", CACHE, env, vips_archive)
+    stage_heif(work / "heif", media, CACHE, env, vips_archive)
+    check_image_libraries(media)
     sdk = build_sdk(CACHE, "windows", env)
-    stage_licenses(sdk, payload / "media")
+    stage_licenses(sdk, media)
+    stage_notices(media, env)
     # Put the PE icon in the staging tree so cross builds never write objects into cmd/desktop.
     source = work / "desktop"
     shutil.copytree(ROOT / "cmd/desktop", source)
@@ -121,15 +152,38 @@ def windows(work, dist, version, commit):
     run("go", "build", "-tags=faceopencv,customenv", "-trimpath",
         f"-ldflags=-s -w -X github.com/jerry-tao/fily/pkg.Commit={commit} -H=windowsgui",
         "-o", payload / "Fily.exe", ".", cwd=source, env=link_sdk(env, sdk, "windows"))
-    stage_windows_runtime(payload, sdk, env)
+    opencv_dll = stage_windows_runtime(payload, sdk, env)
     if os.name == "nt":
+        verify_media(payload / "Fily.exe")
         verify_worker(payload / "Fily.exe")
-    name = f"Fily-{version}-Windows-x64-Setup.exe"
+    name = f"Fily-{version}-{commit[:8]}-Windows-x64-Setup.exe"
     nsis = shutil.which("makensis") or Path(os.environ.get("ProgramFiles(x86)", "")) / "NSIS/makensis.exe"
     prefix = "/" if os.name == "nt" else "-"
     run(nsis, prefix + "V2", prefix + "DVERSION=" + version, prefix + "DICON=" + str(icon),
+        prefix + "DOPENCV_DLL=" + opencv_dll,
         prefix + "DPAYLOAD=" + str(payload), prefix + "DOUTPUT=" + str(work / name), HERE / "installer.nsi")
-    return work / name
+    return work / name, media
+
+
+def media_sources(installer, media, target):
+    path = installer.with_name(installer.stem.removesuffix("-Setup") + "-media-sources.zip")
+    with ZipFile(path, "w") as bundle:
+        for archive in [CACHE / SOURCE, vips_source(CACHE), *source_archives(CACHE, target)]:
+            bundle.write(archive, archive.name)
+        for name in ("LICENSE", "NOTICE"):
+            bundle.write(ROOT / name, name)
+        for script in [*HERE.glob("*.py"), HERE / "opencv.cmake"]:
+            bundle.write(script, f"packaging/desktop/{script.name}")
+        for notice in [*media.glob("FFmpeg.*"), *media.glob("versions.json")]:
+            bundle.write(notice, notice.name)
+        vips = VIPS_WINDOWS if target == "windows" else f"{VIPS_VERSION} (Meson, see vips_sdk.py)"
+        bundle.writestr("README.txt",
+            f"Media sources for {installer.name}\nlibvips: {vips}\n\n"
+            "Includes Jellyfin FFmpeg and its builder directory, libheif, libde265 and Fily build scripts.\n"
+            "See FFmpeg.README for release details and build configuration.\n"
+            "This archive is partial. External libraries linked by FFmpeg and libvips are not all included.\n"
+            "Review the corresponding sources and third-party license terms before redistribution.\n")
+    return path
 
 
 def main():
@@ -141,13 +195,18 @@ def main():
     BUILD.mkdir(exist_ok=True)
     commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
     version = re.search(r'^const Version = "([\d.]+)"', (ROOT / "pkg/pkg.go").read_text(), re.M)[1]
-    with tempfile.TemporaryDirectory(dir=BUILD, prefix="package-") as tmp:
+    # Keep Go files in unpacked third-party sources out of go test ./... during builds.
+    with tempfile.TemporaryDirectory(dir=BUILD, prefix="_package-") as tmp:
         work = Path(tmp)
         dist = web_export(work, commit)
-        installer = {"macos": macos, "windows": windows}[args.target](work, dist, version, commit)
-        output = BUILD / installer.name
-        installer.replace(output)
-    print(output)
+        installer, media = {"macos": macos, "windows": windows}[args.target](work, dist, version, commit)
+        sources = media_sources(installer, media, args.target)
+        for artifact in (installer, sources):
+            output = BUILD / artifact.name
+            checksum = f"{digest(artifact)}  {output.name}\n"
+            artifact.replace(output)
+            output.with_name(output.name + ".sha256").write_text(checksum, encoding="ascii")
+            print(output)
 
 
 if __name__ == "__main__":
