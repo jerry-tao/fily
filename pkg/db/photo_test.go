@@ -3,7 +3,6 @@ package db
 import (
 	"database/sql"
 	"fmt"
-	"os"
 	"testing"
 	"time"
 
@@ -13,10 +12,8 @@ import (
 )
 
 func TestSqliteDB_CreatePhoto(t *testing.T) {
-	os.MkdirAll("testdata", os.ModePerm)
-	defer os.RemoveAll("testdata")
 	db := initTestDatabase(t)
-	bucket := &Bucket{Name: "test_bucket", Location: "testdata"}
+	bucket := &Bucket{Name: "test_bucket", Location: t.TempDir()}
 	assert.NoError(t, db.CreateBucket(bucket))
 	file := &File{
 		BucketID:  bucket.ID,
@@ -61,10 +58,8 @@ func TestSqliteDB_CreatePhoto(t *testing.T) {
 }
 
 func TestGetPhotoGroupReturnsGroupedItems(t *testing.T) {
-	os.MkdirAll("testdata", os.ModePerm)
-	defer os.RemoveAll("testdata")
 	db := initTestDatabase(t)
-	bucket := &Bucket{Name: "test_bucket", Location: "testdata"}
+	bucket := &Bucket{Name: "test_bucket", Location: t.TempDir()}
 	assert.NoError(t, db.CreateBucket(bucket))
 	i := 10
 
@@ -132,10 +127,8 @@ func TestGetPhotoGroupReturnsGroupedItems(t *testing.T) {
 }
 
 func TestListPhotosReturnsPhotosWithBucketID(t *testing.T) {
-	os.MkdirAll("testdata", os.ModePerm)
-	defer os.RemoveAll("testdata")
 	db := initTestDatabase(t)
-	bucket := &Bucket{Name: "test_bucket", Location: "testdata"}
+	bucket := &Bucket{Name: "test_bucket", Location: t.TempDir()}
 	assert.NoError(t, db.CreateBucket(bucket))
 	for i := 0; i < 3; i++ {
 		file := &File{
@@ -164,10 +157,8 @@ func TestListPhotosReturnsPhotosWithBucketID(t *testing.T) {
 }
 
 func TestListPhotosReturnsPhotosWithAlbumID(t *testing.T) {
-	os.MkdirAll("testdata", os.ModePerm)
-	defer os.RemoveAll("testdata")
 	db := initTestDatabase(t)
-	bucket := &Bucket{Name: "test_bucket", Location: "testdata"}
+	bucket := &Bucket{Name: "test_bucket", Location: t.TempDir()}
 	assert.NoError(t, db.CreateBucket(bucket))
 	album := &Album{
 		Name: "Test Album",
@@ -210,10 +201,8 @@ func TestListPhotosReturnsPhotosWithAlbumID(t *testing.T) {
 }
 
 func TestListPhotosReturnsPhotosWithCity(t *testing.T) {
-	os.MkdirAll("testdata", os.ModePerm)
-	defer os.RemoveAll("testdata")
 	db := initTestDatabase(t)
-	bucket := &Bucket{Name: "test_bucket", Location: "testdata"}
+	bucket := &Bucket{Name: "test_bucket", Location: t.TempDir()}
 	assert.NoError(t, db.CreateBucket(bucket))
 	city := "test_city"
 	for i := 0; i < 2; i++ {
@@ -244,10 +233,8 @@ func TestListPhotosReturnsPhotosWithCity(t *testing.T) {
 }
 
 func TestListPhotosReturnsPhotosWithinTimeRange(t *testing.T) {
-	os.MkdirAll("testdata", os.ModePerm)
-	defer os.RemoveAll("testdata")
 	db := initTestDatabase(t)
-	bucket := &Bucket{Name: "test_bucket", Location: "testdata"}
+	bucket := &Bucket{Name: "test_bucket", Location: t.TempDir()}
 	assert.NoError(t, db.CreateBucket(bucket))
 	startTime := time.Now().Add(-24 * time.Hour).Unix()
 	endTime := time.Now().Unix()
@@ -279,10 +266,8 @@ func TestListPhotosReturnsPhotosWithinTimeRange(t *testing.T) {
 }
 
 func TestDeleteFileRemovesPhotoIndex(t *testing.T) {
-	os.MkdirAll("testdata", os.ModePerm)
-	defer os.RemoveAll("testdata")
 	db := initTestDatabase(t)
-	bucket := &Bucket{Name: "test_bucket", Location: "testdata"}
+	bucket := &Bucket{Name: "test_bucket", Location: t.TempDir()}
 	assert.NoError(t, db.CreateBucket(bucket))
 	for i := 0; i < 3; i++ {
 		file := &File{
@@ -316,10 +301,8 @@ func TestDeleteFileRemovesPhotoIndex(t *testing.T) {
 }
 
 func TestListPhotoFile(t *testing.T) {
-	os.MkdirAll("testdata", os.ModePerm)
-	defer os.RemoveAll("testdata")
 	db := initTestDatabase(t)
-	bucket := &Bucket{Name: "test_bucket", Location: "testdata"}
+	bucket := &Bucket{Name: "test_bucket", Location: t.TempDir()}
 	assert.NoError(t, db.CreateBucket(bucket))
 	for i := 0; i < 3; i++ {
 		file := &File{
@@ -343,10 +326,8 @@ func TestListPhotoFile(t *testing.T) {
 }
 
 func TestListPhotosHandlesLivePhotos(t *testing.T) {
-	os.MkdirAll("testdata", os.ModePerm)
-	defer os.RemoveAll("testdata")
 	db := initTestDatabase(t)
-	bucket := &Bucket{Name: "test_bucket", Location: "testdata"}
+	bucket := &Bucket{Name: "test_bucket", Location: t.TempDir()}
 	assert.NoError(t, db.CreateBucket(bucket))
 	live := true
 	for i := 0; i < 2; i++ {
@@ -376,8 +357,6 @@ func TestListPhotosHandlesLivePhotos(t *testing.T) {
 }
 
 func TestCreateAlbumSuccessfully(t *testing.T) {
-	os.MkdirAll("testdata", os.ModePerm)
-	defer os.RemoveAll("testdata")
 	db := initTestDatabase(t)
 	album := &Album{
 		Name: "Test Album",

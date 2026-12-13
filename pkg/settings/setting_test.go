@@ -6,32 +6,29 @@ import (
 	"testing"
 )
 
-func cleanTest(t *testing.T) {
-	err := DeInit()
-	if err != nil {
-		t.Errorf("unexpected error: %v", err)
+func initTestSettings(t *testing.T) string {
+	t.Helper()
+	root := t.TempDir()
+	if err := Initialize(root); err != nil {
+		t.Fatal(err)
 	}
-	err = os.RemoveAll(t.Name())
-	if err != nil {
-		t.Errorf("unexpected error: %v", err)
-	}
+	t.Cleanup(func() {
+		if err := DeInit(); err != nil {
+			t.Error(err)
+		}
+	})
+	return root
 }
 
 func TestInitializeCreatesDatabaseFile(t *testing.T) {
-	path := filepath.Join(t.Name(), "settings-test")
-	os.MkdirAll(path, 0o755)
-	defer cleanTest(t)
-	Initialize(path)
+	path := initTestSettings(t)
 	if _, err := os.Stat(filepath.Join(path, dbname)); os.IsNotExist(err) {
 		t.Errorf("expected database file %s to be created", filepath.Join(path, dbname))
 	}
 }
 
 func TestAllSettingsWithOrder(t *testing.T) {
-	path := filepath.Join(t.Name(), "settings-test")
-	os.MkdirAll(path, 0o755)
-	defer cleanTest(t)
-	Initialize(path)
+	initTestSettings(t)
 
 	settings := []Setting{
 		{
@@ -88,10 +85,7 @@ func TestAllSettingsWithOrder(t *testing.T) {
 }
 
 func TestRegisterAddsNewSetting(t *testing.T) {
-	path := filepath.Join(t.Name(), "settings-test")
-	os.MkdirAll(path, 0o755)
-	defer cleanTest(t)
-	Initialize(path)
+	initTestSettings(t)
 
 	setting := Setting{
 		Group: "test-group",
@@ -191,10 +185,7 @@ func TestRegisterAddsNewSetting(t *testing.T) {
 }
 
 func TestRegister(t *testing.T) {
-	path := filepath.Join(t.Name(), "settings-test")
-	os.MkdirAll(path, 0o755)
-	defer cleanTest(t)
-	Initialize(path)
+	initTestSettings(t)
 
 	setting := Setting{
 		Group: "test-group",
@@ -212,10 +203,7 @@ func TestRegister(t *testing.T) {
 }
 
 func TestGetReturnsErrorForNonExistentSetting(t *testing.T) {
-	path := filepath.Join(t.Name(), "settings-test")
-	os.MkdirAll(path, 0o755)
-	defer cleanTest(t)
-	Initialize(path)
+	initTestSettings(t)
 
 	_, err := Get("non-existent-group")
 	if err != ErrSettingNotFound {
@@ -224,10 +212,7 @@ func TestGetReturnsErrorForNonExistentSetting(t *testing.T) {
 }
 
 func TestUpdateModifiesExistingSetting(t *testing.T) {
-	path := filepath.Join(t.Name(), "settings-test")
-	os.MkdirAll(path, 0o755)
-	defer cleanTest(t)
-	Initialize(path)
+	initTestSettings(t)
 
 	setting := Setting{
 		Group: "test-group",
@@ -261,10 +246,7 @@ func TestUpdateModifiesExistingSetting(t *testing.T) {
 }
 
 func TestUpdateReturnsErrorForInvalidValueType(t *testing.T) {
-	path := filepath.Join(t.Name(), "settings-test")
-	os.MkdirAll(path, 0o755)
-	defer cleanTest(t)
-	Initialize(path)
+	initTestSettings(t)
 
 	setting := Setting{
 		Group: "test-group",
@@ -287,10 +269,7 @@ func TestUpdateReturnsErrorForInvalidValueType(t *testing.T) {
 }
 
 func TestValueTypeBool(t *testing.T) {
-	path := filepath.Join(t.Name(), "settings-test")
-	os.MkdirAll(path, 0o755)
-	defer cleanTest(t)
-	Initialize(path)
+	initTestSettings(t)
 
 	setting := Setting{
 		Group: "test-group",
@@ -324,10 +303,7 @@ func TestValueTypeBool(t *testing.T) {
 }
 
 func TestValueTypeInt(t *testing.T) {
-	path := filepath.Join(t.Name(), "settings-test")
-	os.MkdirAll(path, 0o755)
-	defer cleanTest(t)
-	Initialize(path)
+	initTestSettings(t)
 
 	setting := Setting{
 		Group: "test-group",
@@ -403,10 +379,7 @@ func TestValueTypeInt(t *testing.T) {
 }
 
 func TestValueTypeListInt(t *testing.T) {
-	path := filepath.Join(t.Name(), "settings-test")
-	os.MkdirAll(path, 0o755)
-	defer cleanTest(t)
-	Initialize(path)
+	initTestSettings(t)
 
 	setting := Setting{
 		Group: "test-group",
@@ -444,10 +417,7 @@ func TestValueTypeListInt(t *testing.T) {
 }
 
 func TestValueTypeString(t *testing.T) {
-	path := filepath.Join(t.Name(), "settings-test")
-	os.MkdirAll(path, 0o755)
-	defer cleanTest(t)
-	Initialize(path)
+	initTestSettings(t)
 
 	setting := Setting{
 		Group: "test-group",
@@ -471,10 +441,7 @@ func TestValueTypeString(t *testing.T) {
 }
 
 func TestValueTypeCron(t *testing.T) {
-	path := filepath.Join(t.Name(), "settings-test")
-	os.MkdirAll(path, 0o755)
-	defer cleanTest(t)
-	Initialize(path)
+	initTestSettings(t)
 
 	setting := Setting{
 		Group: "test-group",

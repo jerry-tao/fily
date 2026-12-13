@@ -9,13 +9,13 @@ import (
 )
 
 func TestInitializeReturnsDatabaseInstance(t *testing.T) {
-	os.MkdirAll("testdata", 0o755)
-	defer os.RemoveAll("testdata")
-	db, err := Initialize("testdata")
+	root := t.TempDir()
+	db, err := Initialize(root)
 	assert.NoError(t, err)
 	assert.NotNil(t, db)
+	t.Cleanup(func() { assert.NoError(t, db.Close()) })
 
-	_, err = os.Stat(filepath.Join("testdata", "fily.db"))
+	_, err = os.Stat(filepath.Join(root, "fily.db"))
 	assert.NoError(t, err)
 }
 

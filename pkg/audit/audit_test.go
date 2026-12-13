@@ -8,9 +8,7 @@ import (
 )
 
 func TestInitCreatesLogFile(t *testing.T) {
-	path := filepath.Join(os.TempDir(), "audit-test")
-	os.MkdirAll(path, 0o755)
-	defer os.RemoveAll(path)
+	path := t.TempDir()
 
 	Init(path)
 	Enable()
@@ -38,9 +36,7 @@ func TestDisableSetsAuditLogDisabled(t *testing.T) {
 }
 
 func TestAuditLogsEventWhenEnabled(t *testing.T) {
-	path := filepath.Join(os.TempDir(), "audit-test")
-	os.MkdirAll(path, 0o755)
-	defer os.RemoveAll(path)
+	path := t.TempDir()
 	Init(path)
 	Enable()
 
@@ -57,9 +53,7 @@ func TestAuditLogsEventWhenEnabled(t *testing.T) {
 }
 
 func TestAuditDoesNotLogEventWhenDisabled(t *testing.T) {
-	path := filepath.Join(os.TempDir(), "audit-test")
-	os.MkdirAll(path, 0o755)
-	defer os.RemoveAll(path)
+	path := t.TempDir()
 	Init(path)
 	Disable()
 

@@ -3,12 +3,9 @@
 package fs
 
 import (
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
-
-	"github.com/jerry-tao/fily/pkg/log"
 )
 
 func IsHidden(name string) bool {
@@ -70,37 +67,6 @@ func Dirs(path string) ([]Dir, error) {
 	}
 
 	return res, nil
-}
-
-func CopyFile(src, dst string) error {
-	srcFile, err := os.Open(src)
-	if err != nil {
-		log.Errorf("Failed to open source file: %v", err)
-		return err
-	}
-
-	defer srcFile.Close()
-
-	dstFile, err := os.Create(dst)
-	if err != nil {
-		log.Errorf("Failed to create destination file: %v", err)
-		return err
-	}
-
-	defer dstFile.Close()
-
-	if _, err = io.Copy(dstFile, srcFile); err != nil {
-		log.Errorf("Failed to copy file: %v", err)
-		return err
-	}
-
-	srcStat, err := srcFile.Stat()
-	if err != nil {
-		log.Errorf("Failed to get file stat: %v", err)
-		return err
-	}
-
-	return dstFile.Chmod(srcStat.Mode())
 }
 
 func MakeHidden(path string) error {

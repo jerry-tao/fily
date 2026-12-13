@@ -5,11 +5,9 @@ package fs
 import (
 	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"syscall"
 
-	"github.com/jerry-tao/fily/pkg/log"
 	"github.com/shirou/gopsutil/v4/disk"
 	"golang.org/x/sys/windows"
 )
@@ -79,19 +77,6 @@ func Dirs(p string) ([]Dir, error) {
 	}
 
 	return res, nil
-}
-
-func CopyFile(src, dst string) error {
-	var cmd *exec.Cmd
-	cmd = exec.Command("cmd", "/c", "copy", src, dst)
-
-	log.Println("copy", src, dst)
-
-	// 执行复制命令
-	if err := cmd.Run(); err != nil {
-		log.Errorf("Failed to copy file: %v", err)
-	}
-	return nil
 }
 
 func MakeHidden(path string) error {

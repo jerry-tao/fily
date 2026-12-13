@@ -10,8 +10,7 @@ import (
 )
 
 func TestInitCreatesDirectoryIfNotExists(t *testing.T) {
-	dir := filepath.Join(os.TempDir(), "fily-corn-test")
-	defer os.RemoveAll(dir)
+	dir := filepath.Join(t.TempDir(), "cron")
 
 	Init(dir)
 	if _, err := os.Stat(dir); os.IsNotExist(err) {
@@ -69,8 +68,7 @@ func TestUpdateTaskReplacesExistingTask(t *testing.T) {
 }
 
 func TestGenerateFuncCreatesLogFile(t *testing.T) {
-	dir := filepath.Join(os.TempDir(), "fily-corn-test")
-	defer os.RemoveAll(dir)
+	dir := filepath.Join(t.TempDir(), "cron")
 	Init(dir)
 
 	job := &Job{

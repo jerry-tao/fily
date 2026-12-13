@@ -151,17 +151,38 @@ func (fs *fsDB) Copy(source string, target string) error {
 		return err
 	}
 	targetFile, err := targetBucket.Stat(target)
+	if sourceFile.IsDir() {
+		if err != nil {
+			return err
+		}
+		return os.CopyFS(targetFile.AbsPath(), os.DirFS(sourceFile.AbsPath()))
+	}
+
+	// Publish the copy through the same staged write as an upload. A file
+	// absent from the index might already exist on disk, so create exclusively.
+	flags := os.O_CREATE | os.O_RDWR
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		flags |= os.O_EXCL
+	case err != nil:
+		return err
+	default:
+		flags |= os.O_TRUNC
+	}
+	in, err := sourceBucket.Open(source)
 	if err != nil {
 		return err
 	}
-
-	if sourceFile.IsDir() {
-		return os.CopyFS(targetFile.AbsPath(), os.DirFS(sourceFile.AbsPath()))
+	defer in.Close()
+	out, err := fs.OpenFile(target, flags, sourceFile.Mode().Perm())
+	if err != nil {
+		return err
 	}
-	// todo db operation
-	// fs.db.Copy(sf.(*dbf).file, tf.(*dbf).file)
-	// TODO does it support copy file to dir?
-	return CopyFile(sourceFile.AbsPath(), targetFile.AbsPath())
+	if _, err := out.ReadFrom(in); err != nil {
+		_ = out.Close()
+		return err
+	}
+	return out.Close()
 }
 
 // If move target MUST exists and must be a directory.
@@ -191,7 +212,6 @@ func (fs *fsDB) Move(source string, target string) error {
 			Err:  syscall.ENOTDIR,
 		}
 	}
-	// We al
 	dst := filepath.Join(targetFile.AbsPath(), sourceFile.Name())
 	if IsBucketMarker(targetBucket.bucket.Location, dst) {
 		return os.ErrPermission
@@ -279,10 +299,6 @@ func (fs *fsDB) RemoveAll(file string) error {
 	return b.RemoveAll(file, false)
 }
 
-// func (fs *fsDB) RemoveAllByID(id int) error {
-//
-//}
-
 func (fs *fsDB) Open(name string) (File, error) {
 	bucket, err := fs.bucket(name)
 	if err != nil {
@@ -341,13 +357,6 @@ func (fs *fsDB) Walk(root string, walkFn WalkFunc) error {
 	return nil
 }
 
-// func (fs *fsDB) StatByID(id int) (FileInfo, error) {
-//	//TODO implement me
-//	panic("implement me")
-//}
-
-// TODO it's should have a md5 meta
-// We don't handle the create of bucket here, it should create by the api.
 func (fs *fsDB) Create(name string) (File, error) {
 	d, err := fs.bucket(name)
 	if err != nil {
@@ -357,7 +366,6 @@ func (fs *fsDB) Create(name string) (File, error) {
 	return d.Create(name)
 }
 
-// so do we keep the bucket cache?
 func (fs *fsDB) bucket(name string) (*dbb, error) {
 	paths := strings.Split(strings.TrimPrefix(name, "/"), Sep)
 	if len(paths) == 0 {

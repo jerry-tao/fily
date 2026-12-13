@@ -175,9 +175,7 @@ func (s *Stream) serveChunk(index int) (io.ReadCloser, error) {
 	c, ok := s.chunks[index]
 	s.m.Unlock()
 	if ok {
-		<-c.done
-
-		return c, nil
+		return c.open()
 	}
 	// almost there, 3 should be configurable
 	for i := index - 3; i < index; i++ {
@@ -200,9 +198,7 @@ func (s *Stream) waitForChunk(index int) (io.ReadCloser, error) {
 		s.chunks[index] = chunk
 	}
 	s.m.Unlock()
-	<-chunk.done
-
-	return chunk, nil
+	return chunk.open()
 }
 
 func (s *Stream) restartAtChunk(index int) (io.ReadCloser, error) {

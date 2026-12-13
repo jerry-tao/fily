@@ -2,7 +2,6 @@ package fs
 
 import (
 	"errors"
-	"fmt"
 	"io"
 	"os"
 	"path"
@@ -13,14 +12,25 @@ import (
 
 	"github.com/jerry-tao/fily/pkg/db"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
-var (
-	tf FileSystem
-	d  db.Database
-)
+func newTestFS(t *testing.T) (FileSystem, string) {
+	t.Helper()
+	database, err := db.Initialize(":memory:")
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, database.Close()) })
+	root := t.TempDir()
+	for _, b := range []db.Bucket{{Name: "test", Location: root}, {Name: "test2", Location: t.TempDir()}} {
+		b.MarkerID, err = BindBucketMarker(b.Location, "")
+		require.NoError(t, err)
+		require.NoError(t, database.CreateBucket(&b))
+	}
+	return NewFSWithHashPolicy(database, func() bool { return true }), root
+}
 
 func TestIndex(t *testing.T) {
+	tf, _ := newTestFS(t)
 	err := tf.Index()
 	if err != nil {
 		t.Error(err)
@@ -37,6 +47,7 @@ func TestIndex(t *testing.T) {
 }
 
 func TestFsDB_Create(t *testing.T) {
+	tf, _ := newTestFS(t)
 	f, err := tf.Create("/test/test.txt")
 	if err != nil {
 		t.Error(err)
@@ -71,21 +82,23 @@ func TestFsDB_Create(t *testing.T) {
 }
 
 func TestFsDB_Walk(t *testing.T) {
-	var c int
-	tf.Walk("/", func(path string, info *db.File, err error) error {
-		c++
-		return nil
-	})
-	t.Log(c)
-	if c == 0 {
-		t.Error("No files found")
-	}
+	tf, root := newTestFS(t)
+	require.NoError(t, os.WriteFile(filepath.Join(root, "sample.txt"), []byte("sample"), 0o600))
+	require.NoError(t, tf.Index())
+	var found bool
+	require.NoError(t, tf.Walk("/", func(path string, info *db.File, err error) error {
+		if err == nil && info.Name == "sample.txt" {
+			found = true
+		}
+		return err
+	}))
+	require.True(t, found)
 }
 
 func TestFsDB_WalkFile(t *testing.T) {
-	os.MkdirAll("testdata/buckets/tb1/walk", os.ModePerm)
+	tf, root := newTestFS(t)
+	require.NoError(t, os.Mkdir(filepath.Join(root, "walk"), 0o700))
 	var fw, fwf bool
-	//w, err := filepath.Localize("/walk")
 
 	err := tf.WalkFile("/test", func(path string, info os.FileInfo, err error) error {
 		assert.NoError(t, err)
@@ -114,7 +127,8 @@ func TestFsDB_WalkFile(t *testing.T) {
 }
 
 func TestFsDB_WalkFileRoot(t *testing.T) {
-	os.MkdirAll("testdata/buckets/tb1/walk", os.ModePerm)
+	tf, root := newTestFS(t)
+	require.NoError(t, os.Mkdir(filepath.Join(root, "walk"), 0o700))
 	var fw, fwf bool
 	err := tf.WalkFile("/", func(path string, info os.FileInfo, err error) error {
 		t.Log(path)
@@ -142,13 +156,14 @@ func TestFsDB_WalkFileRoot(t *testing.T) {
 }
 
 func TestMkdirAllCreatesNestedDirectories(t *testing.T) {
+	tf, root := newTestFS(t)
 	path := "/test/nested/dir"
 
 	err := tf.MkdirAll(path, 0o755)
 	if err != nil {
 		t.Errorf("unexpected error: %v", err)
 	}
-	s, err := os.Stat(filepath.Join("testdata/buckets/tb1", "nested", "dir"))
+	s, err := os.Stat(filepath.Join(root, "nested", "dir"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -165,6 +180,7 @@ func TestMkdirAllCreatesNestedDirectories(t *testing.T) {
 }
 
 func TestMkdirAllReturnsErrorForInvalidPath(t *testing.T) {
+	tf, _ := newTestFS(t)
 	path := ""
 
 	err := tf.MkdirAll(path, 0o755)
@@ -175,6 +191,7 @@ func TestMkdirAllReturnsErrorForInvalidPath(t *testing.T) {
 }
 
 func TestMkdirAllHandlesExistingDirectory(t *testing.T) {
+	tf, _ := newTestFS(t)
 	path := "/test/existing/dir"
 
 	// Create the directory first
@@ -191,6 +208,7 @@ func TestMkdirAllHandlesExistingDirectory(t *testing.T) {
 }
 
 func TestMoveFileToFile(t *testing.T) {
+	tf, root := newTestFS(t)
 	source := "/test/source.txt"
 	target := "/test/newdir"
 
@@ -222,11 +240,11 @@ func TestMoveFileToFile(t *testing.T) {
 		t.Error("File not moved")
 	}
 
-	_, err = os.Stat(filepath.Join("testdata/buckets/tb1", "source.txt"))
+	_, err = os.Stat(filepath.Join(root, "source.txt"))
 	if err == nil {
 		t.Error("source file not removed")
 	}
-	ss, err := os.Stat(filepath.Join("testdata/buckets/tb1/newdir", "source.txt"))
+	ss, err := os.Stat(filepath.Join(root, "newdir", "source.txt"))
 	if err != nil {
 		t.Error(err)
 	}
@@ -238,6 +256,7 @@ func TestMoveFileToFile(t *testing.T) {
 }
 
 func TestMoveDirectoryToDirectory(t *testing.T) {
+	tf, root := newTestFS(t)
 	source := "/test/dir"
 	sourceFile := "/test/dir/file.txt"
 	target := "/test/newdir"
@@ -284,11 +303,11 @@ func TestMoveDirectoryToDirectory(t *testing.T) {
 		t.Error("Directory not moved")
 	}
 
-	_, err = os.Stat(path.Join("testdata/buckets/tb1", "dir"))
+	_, err = os.Stat(filepath.Join(root, "dir"))
 	if err == nil {
 		t.Error("source file not removed")
 	}
-	ss, err := os.Stat(path.Join("testdata/buckets/tb1/newdir", "dir", "file.txt"))
+	ss, err := os.Stat(filepath.Join(root, "newdir", "dir", "file.txt"))
 	if err != nil {
 		t.Error(err)
 	}
@@ -298,6 +317,7 @@ func TestMoveDirectoryToDirectory(t *testing.T) {
 }
 
 func TestMoveFileToNonExistentDirectory(t *testing.T) {
+	tf, _ := newTestFS(t)
 	source := "/source/file.txt"
 	target := "/nonexistent/dir/file.txt"
 
@@ -308,6 +328,7 @@ func TestMoveFileToNonExistentDirectory(t *testing.T) {
 }
 
 func TestMoveNonExistentFile(t *testing.T) {
+	tf, _ := newTestFS(t)
 	source := "/nonexistent/file.txt"
 	target := "/target/file.txt"
 
@@ -318,6 +339,7 @@ func TestMoveNonExistentFile(t *testing.T) {
 }
 
 func TestFsDB_Root(t *testing.T) {
+	tf, _ := newTestFS(t)
 	file, err := tf.OpenFile("/", 0, 0)
 	if err != nil {
 		t.Error(err)
@@ -349,11 +371,7 @@ func TestFsDB_Root(t *testing.T) {
 }
 
 func TestFsDB_Index(t *testing.T) {
-	base := filepath.Join("testdata", t.Name())
-	t.Log(base)
-	defer os.RemoveAll(base)
-	os.MkdirAll(base, os.ModePerm)
-	os.MkdirAll(filepath.Join(base, "buckets", "tb"), os.ModePerm)
+	base := t.TempDir()
 	os.MkdirAll(filepath.Join(base, "buckets", "tb", "dir"), os.ModePerm)
 	file, err := os.Create(filepath.Join(base, "buckets", "tb", "dir", "file.txt"))
 	file.Write([]byte("test"))
@@ -376,7 +394,8 @@ func TestFsDB_Index(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = database.CreateBucket(bucket)
+	defer database.Close()
+	require.NoError(t, database.CreateBucket(bucket))
 	fileSystem := NewFS(database)
 	err = fileSystem.Index()
 	if err != nil {
@@ -433,37 +452,8 @@ func TestFsDB_Index(t *testing.T) {
 	}
 }
 
-func TestMain(m *testing.M) {
-	var err error
-	// TODO does this run on Windows?
-	os.MkdirAll("testdata/buckets", os.ModePerm)
-	os.MkdirAll("testdata/buckets/tb1", os.ModePerm)
-	os.MkdirAll("testdata/buckets/tb2", os.ModePerm)
-	d, err = db.Initialize(":memory:")
-
-	path, err := filepath.Abs("testdata/buckets/tb1")
-	path2, err := filepath.Abs("testdata/buckets/tb2")
-	defer os.RemoveAll("testdata")
-	if err != nil {
-		os.RemoveAll("testdata")
-		fmt.Println("exit here", err)
-		os.Exit(1)
-	}
-	for _, b := range []db.Bucket{{Name: "test", Location: path}, {Name: "test2", Location: path2}} {
-		b.MarkerID, err = BindBucketMarker(b.Location, "")
-		if err == nil {
-			err = d.CreateBucket(&b)
-		}
-		if err != nil {
-			panic(err)
-		}
-	}
-	tf = NewFSWithHashPolicy(d, func() bool { return true })
-	time.Sleep(1 * time.Second)
-	m.Run()
-}
-
 func TestRenameHandlesValidSourceAndTarget(t *testing.T) {
+	tf, _ := newTestFS(t)
 	source := "/test/source.txt"
 	target := "/test/target.txt"
 	f, err := tf.Create(source)
@@ -478,6 +468,7 @@ func TestRenameHandlesValidSourceAndTarget(t *testing.T) {
 }
 
 func TestRenameHandlesNonExistentSource(t *testing.T) {
+	tf, _ := newTestFS(t)
 	source := "/test/nonexistent.txt"
 	target := "/test/target.txt"
 	err := tf.Rename(source, target)
@@ -485,6 +476,7 @@ func TestRenameHandlesNonExistentSource(t *testing.T) {
 }
 
 func TestRenameHandlesExistingTargetFile(t *testing.T) {
+	tf, _ := newTestFS(t)
 	source := "/test/source.txt"
 	target := "/test/target.txt"
 	f, err := tf.Create(source)
@@ -503,6 +495,7 @@ func TestRenameHandlesExistingTargetFile(t *testing.T) {
 }
 
 func TestRenameHandlesExistingTargetDirectory(t *testing.T) {
+	tf, _ := newTestFS(t)
 	source := "/test/source.txt"
 	target := "/test/target"
 	sourceFile, err := tf.Create(source)
@@ -519,6 +512,7 @@ func TestRenameHandlesExistingTargetDirectory(t *testing.T) {
 }
 
 func TestRenameHandlesInvalidSourcePath(t *testing.T) {
+	tf, _ := newTestFS(t)
 	source := ""
 	target := "/test/target.txt"
 	err := tf.Rename(source, target)
@@ -526,6 +520,7 @@ func TestRenameHandlesInvalidSourcePath(t *testing.T) {
 }
 
 func TestRenameHandlesInvalidTargetPath(t *testing.T) {
+	tf, _ := newTestFS(t)
 	source := "/test/source.txt"
 	target := ""
 	sourceFile, err := tf.Create(source)
@@ -536,6 +531,7 @@ func TestRenameHandlesInvalidTargetPath(t *testing.T) {
 }
 
 func TestMkdirCreatesDirectory(t *testing.T) {
+	tf, _ := newTestFS(t)
 	path := "/test/dir"
 	err := tf.Mkdir(path, 0o755)
 	assert.NoError(t, err)
@@ -545,6 +541,7 @@ func TestMkdirCreatesDirectory(t *testing.T) {
 }
 
 func TestMkdirHandlesExistingDirectory(t *testing.T) {
+	tf, _ := newTestFS(t)
 	path := "/test/existing/dir"
 	err := tf.Mkdir(path, 0o755)
 	assert.NoError(t, err)
@@ -553,73 +550,66 @@ func TestMkdirHandlesExistingDirectory(t *testing.T) {
 }
 
 func TestMkdirHandlesInvalidPath(t *testing.T) {
+	tf, _ := newTestFS(t)
 	path := ""
 	err := tf.Mkdir(path, 0o755)
 	assert.Error(t, err)
 }
 
 func TestIndexBucketIndexesBucket(t *testing.T) {
+	tf, _ := newTestFS(t)
 	bucket := "test"
 	err := tf.IndexBucket(bucket)
 	assert.NoError(t, err)
 }
 
 func TestIndexBucketHandlesNonExistentBucket(t *testing.T) {
+	tf, _ := newTestFS(t)
 	bucket := "nonexistent"
 	err := tf.IndexBucket(bucket)
 	assert.Error(t, err)
 }
 
 func TestCopyHandlesValidSourceAndTarget(t *testing.T) {
-	source := "/test/source.txt"
-	target := "/test/target.txt"
-	sourceFile, err := tf.Create(source)
-	assert.NoError(t, err)
-	sourceFile.Close()
-	err = tf.Copy(source, target)
-	assert.NoError(t, err)
-	_, err = tf.Stat(target)
-	assert.NoError(t, err)
+	for _, state := range []string{"new", "indexed", "unindexed"} {
+		t.Run(state, func(t *testing.T) {
+			tf, root := newTestFS(t)
+			src := filepath.Join(root, "source.txt")
+			dst := filepath.Join(root, "target.txt")
+			require.NoError(t, os.WriteFile(src, []byte("new contents"), 0o600))
+			if state == "indexed" {
+				require.NoError(t, os.WriteFile(dst, []byte("old"), 0o600))
+			}
+			require.NoError(t, tf.Index())
+			if state == "unindexed" {
+				require.NoError(t, os.WriteFile(dst, []byte("keep"), 0o600))
+				require.ErrorIs(t, tf.Copy("/test/source.txt", "/test/target.txt"), os.ErrExist)
+				data, err := os.ReadFile(dst)
+				require.NoError(t, err)
+				require.Equal(t, "keep", string(data))
+				return
+			}
+			require.NoError(t, tf.Copy("/test/source.txt", "/test/target.txt"))
+			info, err := tf.Stat("/test/target.txt")
+			require.NoError(t, err)
+			require.Equal(t, int64(len("new contents")), info.Size())
+			data, err := os.ReadFile(dst)
+			require.NoError(t, err)
+			require.Equal(t, "new contents", string(data))
+		})
+	}
 }
 
 func TestCopyHandlesNonExistentSource(t *testing.T) {
+	tf, _ := newTestFS(t)
 	source := "/test/nonexistent.txt"
 	target := "/test/target.txt"
 	err := tf.Copy(source, target)
 	assert.Error(t, err)
 }
 
-func TestCopyHandlesExistingTargetFile(t *testing.T) {
-	source := "/test/source.txt"
-	target := "/test/target.txt"
-	sourceFile, err := tf.Create(source)
-	assert.NoError(t, err)
-	sourceFile.Close()
-	targetFile, err := tf.Create(target)
-	assert.NoError(t, err)
-	targetFile.Close()
-	err = tf.Copy(source, target)
-	assert.NoError(t, err)
-	_, err = tf.Stat(target)
-	assert.NoError(t, err)
-}
-
-// TODO copy to dir
-//func TestCopyHandlesExistingTargetDirectory(t *testing.T) {
-//	source := "/test/source.txt"
-//	target := "/test/target"
-//	soureFile, err := tf.Create(source)
-//	assert.NoError(t, err)
-//	soureFile.Close()
-//	err = tf.MkdirAll(target, 0o755)
-//	assert.NoError(t, err)
-//	err = tf.Copy(source, target)
-//	assert.NoError(t, err)
-//	_, err = tf.Stat(filepath.Join(target, "source.txt"))
-//	assert.NoError(t, err)
-//}
-
 func TestCopyHandlesInvalidSourcePath(t *testing.T) {
+	tf, _ := newTestFS(t)
 	source := ""
 	target := "/test/target.txt"
 	err := tf.Copy(source, target)
@@ -627,6 +617,7 @@ func TestCopyHandlesInvalidSourcePath(t *testing.T) {
 }
 
 func TestCopyHandlesInvalidTargetPath(t *testing.T) {
+	tf, _ := newTestFS(t)
 	source := "/test/source.txt"
 	target := ""
 	sourceFile, err := tf.Create(source)

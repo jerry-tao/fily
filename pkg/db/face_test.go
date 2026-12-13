@@ -2,7 +2,6 @@ package db
 
 import (
 	"fmt"
-	"os"
 	"testing"
 	"time"
 
@@ -10,8 +9,6 @@ import (
 )
 
 func TestCreateFace(t *testing.T) {
-	os.MkdirAll("testdata", os.ModePerm)
-	defer os.RemoveAll("testdata")
 	db := initTestDatabase(t)
 	face := &Face{Name: "test_face"}
 	err := db.CreateFace(face)
@@ -32,10 +29,8 @@ func TestCreateFace(t *testing.T) {
 // - 可以针对某张照片重识别（预期在多次比较之后，整体识别准确率应该有所提升）
 // - 显示face的时候可以展示所有识别结果。
 func TestCreateFaceDetectMarksPhotoAsDetected(t *testing.T) {
-	os.MkdirAll("testdata", os.ModePerm)
-	defer os.RemoveAll("testdata")
 	db := initTestDatabase(t)
-	bucket := &Bucket{Name: "test_bucket", Location: "testdata"}
+	bucket := &Bucket{Name: "test_bucket", Location: t.TempDir()}
 	assert.NoError(t, db.CreateBucket(bucket))
 	for i := 0; i < 10; i++ {
 		file := &File{
@@ -82,10 +77,8 @@ func TestCreateFaceDetectMarksPhotoAsDetected(t *testing.T) {
 }
 
 func TestSqliteDB_CreateRecognition(t *testing.T) {
-	os.MkdirAll("testdata", os.ModePerm)
-	defer os.RemoveAll("testdata")
 	db := initTestDatabase(t)
-	bucket := &Bucket{Name: "test_bucket", Location: "testdata"}
+	bucket := &Bucket{Name: "test_bucket", Location: t.TempDir()}
 	assert.NoError(t, db.CreateBucket(bucket))
 	file := &File{
 		BucketID:  bucket.ID,
@@ -132,10 +125,8 @@ func TestSqliteDB_CreateRecognition(t *testing.T) {
 }
 
 func TestSqliteDB_ReRecognition(t *testing.T) {
-	os.MkdirAll("testdata", os.ModePerm)
-	defer os.RemoveAll("testdata")
 	db := initTestDatabase(t)
-	bucket := &Bucket{Name: "test_bucket", Location: "testdata"}
+	bucket := &Bucket{Name: "test_bucket", Location: t.TempDir()}
 	assert.NoError(t, db.CreateBucket(bucket))
 	file := &File{
 		BucketID:  bucket.ID,
@@ -178,10 +169,8 @@ func TestSqliteDB_ReRecognition(t *testing.T) {
 }
 
 func TestSqliteDB_DeleteRecognition(t *testing.T) {
-	os.MkdirAll("testdata", os.ModePerm)
-	defer os.RemoveAll("testdata")
 	db := initTestDatabase(t)
-	bucket := &Bucket{Name: "test_bucket", Location: "testdata"}
+	bucket := &Bucket{Name: "test_bucket", Location: t.TempDir()}
 	assert.NoError(t, db.CreateBucket(bucket))
 	file := &File{
 		BucketID:  bucket.ID,

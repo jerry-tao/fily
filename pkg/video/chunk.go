@@ -1,38 +1,20 @@
 package video
 
-import (
-	"os"
-)
+import "os"
 
 type tsChunk struct {
 	id       int
 	duration float64
 	done     chan bool
-	f        *os.File
 	path     string
 }
 
-func (c *tsChunk) Read(p []byte) (int, error) {
-	if c.f == nil {
-		var err error
-		c.f, err = os.Open(c.path)
-		if err != nil {
-			return 0, err
-		}
-	}
-
-	return c.f.Read(p)
-}
-
-// Close the chunk fd
-func (c *tsChunk) Close() error {
-	f := c.f
-	c.f = nil
-
-	return f.Close()
+// Each playback request owns its file offset and can close independently.
+func (c *tsChunk) open() (*os.File, error) {
+	<-c.done
+	return os.Open(c.path)
 }
 
 func (c *tsChunk) destroy() {
-	_ = c.Close()
 	_ = os.Remove(c.path)
 }

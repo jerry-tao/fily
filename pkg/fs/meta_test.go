@@ -68,6 +68,7 @@ func TestIndexRetriesFailedHash(t *testing.T) {
 }
 
 func TestDBF(t *testing.T) {
+	tf, _ := newTestFS(t)
 	file, err := tf.Create("/test/read.txt")
 	assert.NoError(t, err)
 	file.Write([]byte("hello world"))
@@ -95,6 +96,7 @@ func TestDBF(t *testing.T) {
 }
 
 func TestDBFDir(t *testing.T) {
+	tf, _ := newTestFS(t)
 	err := tf.MkdirAll("/test/dbfdir", os.ModePerm)
 	assert.NoError(t, err)
 	file, err := tf.Create("/test/dbfdir/read.txt")
