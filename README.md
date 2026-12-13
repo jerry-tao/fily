@@ -32,12 +32,14 @@ Fily 直接使用已有的文件夹，无需移动原文件。原件和未加密
 
 ### 安装桌面版
 
-桌面安装包由 [GitHub Actions](https://github.com/jerry-tao/fily/actions) 构建。如果 **Desktop installers** 有可用的构建记录，在 **Artifacts** 中下载对应平台的压缩包并解压。也可以[自行构建安装包](#构建桌面安装包)。
+下表链接指向最新正式版。其他版本和 `SHA256SUMS` 校验文件见 [GitHub Releases](https://github.com/jerry-tao/fily/releases)。首个正式版发布前，可从 [GitHub Actions](https://github.com/jerry-tao/fily/actions/workflows/desktop.yml) 下载测试包，或[自行构建](#构建桌面安装包)。
 
 | 平台 | 安装方法 |
 | --- | --- |
-| Windows x64 | 运行 `Fily-…-Windows-x64-Setup.exe`，安装后从开始菜单启动。 |
-| macOS | 打开与 Mac 芯片匹配的 `.dmg`，将 `Fily.app` 拖入「应用程序」后启动。 |
+| [下载 Windows x64（.exe）](https://github.com/jerry-tao/fily/releases/latest/download/Fily-Windows-x64-Setup.exe) | 运行安装程序，安装后从开始菜单启动。 |
+| [下载 macOS Apple 芯片版（.dmg）](https://github.com/jerry-tao/fily/releases/latest/download/Fily-macOS-arm64.dmg) | 打开磁盘映像，将 `Fily.app` 拖入「应用程序」后启动。 |
+
+Windows 安装包尚未签名，macOS 应用未经 Apple 公证，系统可能会提示无法验证开发者。安装只需下载对应平台的一个文件。
 
 首次启动时，Fily 会在默认浏览器中打开本机工作空间。按提示创建管理员账户即可。界面支持简体中文和英文。
 
@@ -169,7 +171,7 @@ go run ./cmd/server --path="$HOME/.fily"
 
 ### 构建桌面安装包
 
-在 GitHub Actions 中选择 [Desktop installers](.github/workflows/desktop.yml) → **Run workflow**，完成后在 **Artifacts** 中下载 `Fily-macos` 或 `Fily-windows`。也可以在本地构建。
+打开 GitHub Actions 的 [Desktop installers](https://github.com/jerry-tao/fily/actions/workflows/desktop.yml)，选择 **Run workflow**。默认只打包和测试，完成后在 **Artifacts** 下载并解压 `Fily-macos` 或 `Fily-windows`。维护者可以勾选 **Create a draft release** 生成[发布草稿](packaging/desktop/README.md#发布桌面版)。
 
 本地构建需要 Go 1.23+、Node.js 22.13+、Python 3.9+。从仓库根目录运行对应命令。
 

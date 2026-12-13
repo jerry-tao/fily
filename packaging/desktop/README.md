@@ -42,6 +42,15 @@ python3 packaging/desktop/verify_media.py /Applications/Fily.app/Contents/MacOS/
 python packaging/desktop/verify_media.py "$env:LOCALAPPDATA\Programs\Fily\Fily.exe"
 ```
 
+## 发布桌面版
+
+1. 在 [pkg/pkg.go](../../pkg/pkg.go) 的 `Version` 中填写版本号，例如 `0.0.1`。把需要发布的提交推送到 `main`。
+2. 打开 [Desktop installers](https://github.com/jerry-tao/fily/actions/workflows/desktop.yml) → **Run workflow**，选择 `main`，勾选 **Create a draft release from the default branch**。也可以直接推送对应的版本标签（如 `v0.0.1`）触发同一流程。两种方式选一种即可。
+3. Windows x64 和 macOS Apple 芯片版都通过测试后，工作流会核对安装包和媒体源码包的提交号、文件名及 SHA-256，生成带有四个附件和 `SHA256SUMS` 的 [Release 草稿](https://github.com/jerry-tao/fily/releases)。工作流只在创建草稿时需要 `contents: write`，使用 GitHub 自动提供的令牌。
+4. 完成[分发前检查](#分发前检查)，编辑草稿补充更新说明。确认版本、提交和附件无误后，选中 **Set as the latest release**，点击 **Publish release**。草稿不会改变 README 中的下载链接。私有仓库的下载需要登录并有读取权限。
+
+发布后请保留 `Fily-Windows-x64-Setup.exe` 和 `Fily-macOS-arm64.dmg` 两个固定文件名，方便 README 始终链接到最新版。旧版本保存在各自的 Release 下。如需重试构建，在 Actions 中重跑失败的任务。已发布的版本请使用新版本号更新。
+
 ## 分发前检查
 
 - `media/FFmpeg.README` 记录上游地址、归档校验值和编译参数。`FFmpeg.LICENSE` 和 `FFmpeg.LICENSE.md` 来自对应源码版本。libvips 的许可文件在 macOS 为 `media/libvips.LICENSE`，Windows 为 `media/LICENSE`。`media/licenses/` 包含 Go 模块、OpenCV、模型、libheif 和 libde265 的许可材料。

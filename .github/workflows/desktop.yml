@@ -1,12 +1,51 @@
 name: Desktop installers
 
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      draft:
+        description: Create a draft release from the default branch
+        type: boolean
+        default: false
+  push:
+    tags: ['v*']
 
 permissions:
   contents: read
 
 jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - id: version
+        name: Check release version
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          DRAFT: ${{ inputs.draft }}
+        run: |
+          version=$(sed -nE 's/^const Version = "([0-9]+\.[0-9]+\.[0-9]+)"$/\1/p' pkg/pkg.go)
+          if [[ -z "$version" ]]; then
+            echo "::error::Expected a numeric X.Y.Z version in pkg/pkg.go"
+            exit 1
+          fi
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            if [[ "$GITHUB_REF_NAME" != "v$version" ]]; then
+              echo "::error::Tag must match pkg.Version (v$version)"
+              exit 1
+            fi
+          elif [[ "$DRAFT" == true && "$GITHUB_REF" != "refs/heads/$DEFAULT_BRANCH" ]]; then
+            echo "::error::Create a release from the default branch or push a version tag"
+            exit 1
+          fi
+          echo "tag=v$version" >> "$GITHUB_OUTPUT"
+
   package:
+    needs: version
     strategy:
       fail-fast: false
       matrix:
@@ -19,16 +58,18 @@ jobs:
             suffix: exe
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: 22
           cache: npm
           cache-dependency-path: web/package-lock.json
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
       - if: runner.os == 'macOS'
@@ -44,6 +85,11 @@ jobs:
         run: |
           Join-Path '${{ steps.msys2.outputs.msys2-location }}' 'ucrt64\bin' >> $env:GITHUB_PATH
           choco install nsis ninja -y --no-progress
+      - name: Cache compiled OpenCV SDK
+        uses: actions/cache@v5
+        with:
+          path: build/desktop-cache/opencv-*-${{ matrix.target }}-*
+          key: opencv-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packaging/desktop/opencv.cmake', 'packaging/desktop/opencv_sdk.py') }}
       - run: python packaging/desktop/build.py ${{ matrix.target }}
       # The standalone Go tests use govips after the temporary packaging SDK is gone.
       - if: runner.os == 'macOS'
@@ -99,11 +145,78 @@ jobs:
           if ((Test-Path "$dir/Fily.exe") -or (Test-Path "$dir/*.dll")) { throw "Uninstall left executable files" }
           if (Test-Path $key) { throw "Uninstall left the installation location registered" }
           if (!(Test-Path "$env:LOCALAPPDATA/Fily/Data/fily.db")) { throw "Missing user data after uninstall" }
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: Fily-${{ matrix.target }}
+          compression-level: 0
           path: |
             build/*.${{ matrix.suffix }}
             build/*-media-sources.zip
             build/*.sha256
           if-no-files-found: error
+
+  release:
+    if: github.event_name == 'push' || inputs.draft
+    needs: [version, package]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency: desktop-release-${{ needs.version.outputs.tag }}
+    env:
+      TAG: ${{ needs.version.outputs.tag }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: Fily-*
+          path: artifacts
+      - name: Verify both builds and prepare stable download names
+        run: |
+          set -euo pipefail
+          mkdir release
+          prefix="Fily-${TAG#v}-${GITHUB_SHA:0:8}"
+          stage() {
+            local src="artifacts/Fily-$1/$prefix-$2"
+            if [[ ! -s "$src" || ! -f "$src.sha256" ]]; then
+              echo "::error::Missing $src or its checksum"
+              exit 1
+            fi
+            local sha
+            sha=$(sha256sum "$src" | cut -d' ' -f1)
+            if [[ "$(tr -d '\r' < "$src.sha256")" != "$sha  ${src##*/}" ]]; then
+              echo "::error::Checksum mismatch for $src"
+              exit 1
+            fi
+            mv "$src" "release/Fily-$2"
+            echo "$sha  Fily-$2" >> release/SHA256SUMS
+          }
+          stage windows Windows-x64-Setup.exe
+          stage windows Windows-x64-media-sources.zip
+          stage macos macOS-arm64.dmg
+          stage macos macOS-arm64-media-sources.zip
+          (cd release && sha256sum --check --strict SHA256SUMS)
+      - name: Create draft with verified installers
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          options=(--target "$GITHUB_SHA")
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            test "$(gh api "repos/$GH_REPO/commits/refs/tags/$TAG" --jq .sha)" = "$GITHUB_SHA"
+            options+=(--verify-tag)
+          else
+            refs=$(gh api "repos/$GH_REPO/git/matching-refs/tags/$TAG" --jq '.[].ref')
+            if grep -Fxq "refs/tags/$TAG" <<< "$refs"; then
+              echo "::error::Tag $TAG already exists. Use a new version for this release."
+              exit 1
+            fi
+          fi
+          cat > notes.md <<EOF
+          Windows x64 请下载 **Fily-Windows-x64-Setup.exe**。Apple 芯片的 Mac 请下载 **Fily-macOS-arm64.dmg**。
+
+          Windows 安装包未签名，macOS 应用使用本地签名，未经 Apple 公证。可用 SHA256SUMS 核对下载文件。
+
+          构建提交 [${GITHUB_SHA:0:8}]($GITHUB_SERVER_URL/$GH_REPO/commit/$GITHUB_SHA) · [媒体组件及源码范围]($GITHUB_SERVER_URL/$GH_REPO/blob/$GITHUB_SHA/packaging/desktop/README.md)
+          EOF
+          gh release create "$TAG" "${options[@]}" --draft --title "Fily $TAG" \
+            --notes-file notes.md release/* | tee -a "$GITHUB_STEP_SUMMARY"
