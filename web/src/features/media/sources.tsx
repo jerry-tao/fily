@@ -136,27 +136,26 @@ export function MediaSources() {
       if (source.bucketId) partial.add(source.bucketId);
     }
   }
-  const save = useMutation({
-    mutationFn: async ({ id, enabled }: { id: number; enabled: boolean }) => {
-      const source = selected.get(id);
-      if (enabled) {
-        await fetchResponse(base + "/sources", jsonBody("POST", {
-          bucketId: id,
-          kind: kinds[id] ?? "movie",
-        }));
-      } else if (source) {
-        await fetchResponse(base + "/sources/" + source.id, { method: "DELETE" });
-      }
-    },
-    onSettled: refresh,
-  });
+  async function setSource(id: number, enabled: boolean) {
+    const source = selected.get(id);
+    if (enabled) {
+      await fetchResponse(base + "/sources", jsonBody("POST", {
+        bucketId: id,
+        kind: kinds[id] ?? "movie",
+      }));
+    } else if (source) {
+      await fetchResponse(base + "/sources/" + source.id, { method: "DELETE" });
+    }
+  }
 
   return (
     <>
       <BucketSources
         kind="媒体"
         sources={sources}
-        save={save}
+        setSource={setSource}
+        refresh={refresh}
+        onCancel={() => setKinds({})}
         selected={(id) => selected.has(id)}
         row={({ id, name }) => {
           const source = selected.get(id);
@@ -172,7 +171,7 @@ export function MediaSources() {
                 aria-label={name + tr(" 的内容类型")}
                 value={source?.kind ?? kinds[id] ?? "movie"}
                 disabled={!!source}
-                title={source ? tr("取消勾选后可更改类型") : tr("内容类型")}
+                title={source ? tr("移除来源后可更改类型") : tr("内容类型")}
                 onChange={(e) => setKinds({ ...kinds, [id]: e.target.value })}
               >
                 <option value="movie">{tr("电影")}</option>

@@ -21,18 +21,10 @@ export function MusicSources() {
         : 10_000,
     select: (tasks) => tasks.find((task) => task.name === "indexMusic"),
   });
-  const refresh = () => {
-    void client.invalidateQueries({ queryKey: libraryQuery.queryKey });
-    void client.invalidateQueries({ queryKey: tasksQuery.queryKey });
-  };
-  const save = useMutation({
-    mutationFn: ({ id, enabled }: { id: number; enabled: boolean }) => setSource(id, enabled),
-    onSuccess: async (updated) => {
-      await client.cancelQueries({ queryKey: sourcesQuery.queryKey });
-      client.setQueryData(sourcesQuery.queryKey, updated);
-      refresh();
-    },
-  });
+  const refresh = () => Promise.all([
+    client.invalidateQueries({ queryKey: libraryQuery.queryKey }),
+    client.invalidateQueries({ queryKey: tasksQuery.queryKey }),
+  ]);
   const scan = useMutation({
     mutationFn: () => fetchResponse("/api/music/scan", { method: "POST" }),
     onSuccess: refresh,
@@ -48,7 +40,11 @@ export function MusicSources() {
     <BucketSources
       kind="音乐"
       sources={sources}
-      save={save}
+      setSource={setSource}
+      refresh={() => Promise.all([
+        client.invalidateQueries({ queryKey: sourcesQuery.queryKey }),
+        refresh(),
+      ])}
       selected={(id) => paths.has(id)}
       scope={(id) => {
         const dirs = paths.get(id);
@@ -60,7 +56,7 @@ export function MusicSources() {
         <button
           className="btn"
           aria-live="polite"
-          disabled={save.isPending || scan.isPending || active}
+          disabled={scan.isPending || active}
           onClick={() => scan.mutate()}
         >
           <RotateCw size={15} />

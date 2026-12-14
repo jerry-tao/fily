@@ -54,7 +54,7 @@ const titles: Record<string, Message> = {
   "/settings/faces": "人脸识别",
   "/settings/keys": "密钥管理",
   "/settings/listen": "监听地址",
-  "/settings/media": "媒体库来源",
+  "/settings/media": "媒体来源",
   "/settings/music": "音乐来源",
   "/settings/schedules": "任务调度",
   "/settings/sources": "照片来源",

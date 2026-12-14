@@ -1,7 +1,7 @@
 import { Clock3, FolderCog, KeyRound, Network, ScanFace } from "lucide-react";
 
 const entries = [
-  { href: "/settings/media", name: "媒体库", description: "管理电影、剧集来源和扫描结果。", icon: FolderCog },
+  { href: "/settings/media", name: "媒体来源", description: "管理电影、剧集来源和扫描结果。", icon: FolderCog },
   {
     href: "/settings/schedules",
     name: "任务调度",

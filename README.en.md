@@ -77,7 +77,7 @@ To manage movies without backing them up, create another bucket for your movies 
 
 We recommend [Pho](https://pho.tools/) or [Watermelon Backup](https://watermelonbackup.com/).
 
-Transfer photos to the source folder of your `Photos` bucket. Select `Photos` under **Settings → Photo sources** to browse them in Fily. If the bucket has backup destinations, Fily backs up new photos on schedule.
+Transfer photos to the source folder of your `Photos` bucket. Under **Settings → Photo sources**, select `Photos` and click **Confirm and scan** to browse them in Fily. If the bucket has backup destinations, Fily backs up new photos on schedule.
 
 ## Set up WebDAV
 
@@ -123,8 +123,8 @@ If you only have a single encrypted `.bin` file, choose **Upload file** and prov
 ## Everyday use
 
 - **Files** · Upload, download, and preview files. Review duplicates and similar images on the Dashboard.
-- **Photos** · Select buckets under **Settings → Photo sources** and browse by date or city. The desktop app includes models for optional [local face recognition](web/README.md#本地人物识别).
-- **Media and music** · Add folders to the media or music library to browse posters, play episodes, or listen by album or playlist. Choose media sources independently of backup destinations.
+- **Photos** · Under **Settings → Photo sources**, select buckets and click **Confirm and scan** to browse by date or city. The desktop app includes models for optional [local face recognition](web/README.md#本地人物识别).
+- **Media and music** · In Settings, open **Media sources** or **Music sources**, select buckets and click **Confirm and scan**. For media, choose movies or TV shows for each bucket. Choose media sources independently of backup destinations.
 - **System info** · Check available disk space, CPU, and memory in the sidebar. Hover over the desktop version next to **Fily service** to see the full commit ID.
 
 <details>
