@@ -297,10 +297,15 @@ func (s *Service) ScanPaths(bucket *db.Bucket, paths []string) {
 	if !slices.Contains(s.Sources(), bucket.ID) {
 		return
 	}
+	run := db.NewTaskRun("indexPhoto")
 	if err := fs.CheckBucketMarker(bucket.Location, bucket.MarkerID); err != nil {
 		log.Warnf("skip changed photos for %s: %v", bucket.Name, err)
+		run.Status = db.TaskFailed
+		run.Summary = fmt.Sprintf("「%s」：%s", bucket.Name, bucket.IndexIssue("", err.Error()).Reason)
+		s.db.FinishTask(run, "")
 		return
 	}
+	var checked, failed int
 	seen := map[string]bool{}
 	paths = slices.Clip(paths)
 	for _, name := range paths {
@@ -321,9 +326,18 @@ func (s *Service) ScanPaths(bucket *db.Bucket, paths []string) {
 		if err != nil || f.IsDir {
 			continue
 		}
+		checked++
 		if err := s.scanFile(bucket, f); err != nil && err != ErrAlreadyExist && err != ErrTmpFile {
+			failed++
 			log.Warnf("scan changed photo %s: %v", name, err)
 		}
+	}
+	if checked > 0 {
+		run.Summary = fmt.Sprintf("「%s」增量检查了 %d 个文件，失败 %d 个。", bucket.Name, checked, failed)
+		if failed > 0 {
+			run.Status = db.TaskWarning
+		}
+		s.db.FinishTask(run, "")
 	}
 }
 
@@ -354,6 +368,7 @@ func (s *Service) ScanAll() error {
 	if len(buckets) == 0 {
 		return nil
 	}
+	run := db.NewTaskRun("indexPhoto")
 	results := make([]bucketScanResult, len(buckets))
 	var wg sync.WaitGroup
 	for i, id := range buckets {
@@ -383,12 +398,16 @@ func (s *Service) ScanAll() error {
 		}
 	}
 	title := "照片索引完成"
-	content := fmt.Sprintf("共 %d 个来源，检查了 %d 个文件。", len(buckets), checked)
+	run.Summary = fmt.Sprintf("共 %d 个来源，检查了 %d 个文件。", len(buckets), checked)
 	if failed > 0 || unavailable > 0 {
 		title = "照片索引有错误"
-		content += fmt.Sprintf("文件失败 %d 个，来源读取失败 %d 个。", failed, unavailable)
+		run.Status = db.TaskWarning
+		if unavailable == len(buckets) {
+			run.Status = db.TaskFailed
+		}
+		run.Summary += fmt.Sprintf("文件失败 %d 个，来源读取失败 %d 个。", failed, unavailable)
 	}
-	s.db.Notify(title, content, issues...)
+	s.db.FinishTask(run, title, issues...)
 	return nil
 }
 

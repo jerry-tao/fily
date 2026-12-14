@@ -310,6 +310,7 @@ textarea { resize: vertical; }
 .dashboard-panels { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 18px; align-items: start; }
 .dashboard-panels .panel-bar small, .section-link { font-size: 12px; color: var(--muted); }
 .section-link { display: inline-flex; align-items: center; gap: 4px; color: var(--green); }
+button.section-link { border: 0; padding: 6px 0; background: transparent; }
 .section-link:hover, .topbar a:hover { text-decoration: underline; }
 .task-list, .usage-list { padding: 0; margin: 0; list-style: none; }
 .notifications-panel { grid-column: 1 / -1; }
@@ -320,7 +321,14 @@ textarea { resize: vertical; }
 .notification-open:hover strong { color: var(--green); text-decoration: underline; }
 .notification-summary { display: block; font-size: 13px; color: var(--muted); }
 .notification-stamp { color: var(--muted); font-size: 12px; }
-.notification-open .notification-stamp { display: inline-block; margin-left: 12px; }
+.task-row .notification-stamp { display: inline-block; margin-left: 12px; }
+.history-dialog { max-width: min(780px, 94vw); height: min(720px, 86dvh); max-height: 90dvh; }
+.history-dialog[open] { display: flex; flex-direction: column; }
+.history-dialog > .issue-toolbar { padding: 0 0 16px; }
+.history-dialog select { max-width: 70%; padding: 7px 10px; border: 1px solid var(--line); border-radius: 7px; background: white; color: var(--ink); }
+.history-dialog > .task-list { max-height: none; overflow-y: auto; overflow-wrap: anywhere; overscroll-behavior: contain; border-top: 1px solid var(--line); }
+.history-dialog .task-row { margin: 0 6px 0 0; }
+.run-row .notification-stamp span { white-space: nowrap; }
 .notification-dialog { max-width: min(680px,94vw); max-height: 90dvh; overflow-wrap: anywhere; }
 .notification-dialog[open] { display: flex; flex-direction: column; }
 .notification-dialog .dialog-heading { margin-bottom: 6px; }
@@ -338,8 +346,13 @@ textarea { resize: vertical; }
 .issue-pages { justify-content: center; }
 .issue-pages button:disabled { cursor: default; }
 @media (max-width: 600px) {
-  .notification-open .notification-stamp { display: block; margin-left: 0; }
-  .notification-dialog { padding: 16px; }
+  .task-row .notification-stamp { display: block; margin-left: 0; }
+  .notification-dialog, .history-dialog { padding: 16px; }
+  .history-dialog .file-icon { display: none; }
+  .history-dialog .run-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 8px; }
+  .run-row > div { display: contents; }
+  .run-row .task-state { grid-area: 1 / 2; }
+  .run-row .notification-stamp, .run-row p { grid-column: 1 / -1; }
 }
 .task-row { display: flex; gap: 12px; align-items: center; margin: 0 20px; padding: 15px 0; }
 .task-row + .task-row { border-top: 1px solid var(--line); }

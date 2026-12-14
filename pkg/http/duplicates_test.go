@@ -59,6 +59,7 @@ func TestDuplicateNotificationCleanup(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, items, 1)
 	require.Equal(t, "pending", items[0].DuplicateState)
+	require.NotNil(t, items[0].CreatedAt)
 	id := items[0].ID
 	url := fmt.Sprintf("/system/duplicates/%d", id)
 	read := func(method string) db.DuplicateReport {
@@ -110,8 +111,10 @@ func TestDuplicateNotificationCleanup(t *testing.T) {
 	write(later, "a.txt", "same")
 	require.Equal(t, "done", read("POST").State)
 	require.FileExists(t, a)
-	for range 20 {
+	for range 199 {
 		store.Notify("任务", "完成")
 	}
+	require.Equal(t, "done", read("GET").State)
+	store.Notify("任务", "完成")
 	call("POST", url, 404)
 }

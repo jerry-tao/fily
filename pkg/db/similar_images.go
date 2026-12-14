@@ -55,8 +55,8 @@ func (s *DuplicateStore) PublishSimilarImages(groups [][]SimilarImage, checked, 
 		return err
 	}
 	defer tx.Rollback()
-	var id int64
-	if err := tx.QueryRow("INSERT INTO notifications(title,content) VALUES (?,?) RETURNING id", "相似图片检测完成", message).Scan(&id); err != nil {
+	id, err := insertNotification(tx, "相似图片检测完成", message, 0, "[]")
+	if err != nil {
 		return err
 	}
 	if len(groups) > 0 {

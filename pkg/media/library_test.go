@@ -102,6 +102,14 @@ func TestMovieSourceRefreshAndDisconnect(t *testing.T) {
 	require.NoError(t, s.Refresh(id))
 	offline := waitScan(t, s, id, "", "offline")
 	require.Equal(t, 2, offline.Count)
+	require.Eventually(t, func() bool {
+		runs, err := database.RecentTaskRuns()
+		return err == nil && len(runs) >= 3 && runs[0].Name == "indexMedia" &&
+			runs[0].Status == db.TaskFailed && runs[1].Status == db.TaskWarning
+	}, time.Second, 10*time.Millisecond)
+	notices, err := database.RecentNotifications()
+	require.NoError(t, err)
+	require.Empty(t, notices, "media scans only update execution history")
 	_, err = s.Open(film.ID, "file")
 	require.ErrorIs(t, err, ErrOffline)
 	require.NoError(t, os.Remove(root))

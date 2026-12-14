@@ -19,9 +19,17 @@ type BackgroundTask struct {
 	NextRun *time.Time `json:"nextRun"`
 }
 
-func (s *APIService) RegisterBackgroundTasks(snapshot func() []BackgroundTask) {
+func (s *APIService) RegisterBackgroundTasks(database db.Database, snapshot func() []BackgroundTask) {
 	s.router.HandleFunc("/system/tasks", func(w http.ResponseWriter, r *http.Request) {
 		JSONResponse(snapshot(), w)
+	}).Methods("GET")
+	s.router.HandleFunc("/system/tasks/history", func(w http.ResponseWriter, r *http.Request) {
+		runs, err := database.RecentTaskRuns()
+		if err != nil {
+			ErrorResponse(err, w)
+			return
+		}
+		JSONResponse(runs, w)
 	}).Methods("GET")
 }
 
@@ -54,7 +62,11 @@ func (s *APIService) RegisterBucketTasks(enqueue func(id int, scan bool) error) 
 
 func (s *APIService) RegisterNotifications(database db.Database) {
 	s.router.HandleFunc("/system/notifications", func(w http.ResponseWriter, r *http.Request) {
-		items, err := database.RecentNotifications()
+		list := database.RecentNotifications
+		if r.URL.Query().Get("all") == "1" {
+			list = database.AllNotifications
+		}
+		items, err := list()
 		if err != nil {
 			ErrorResponse(err, w)
 			return

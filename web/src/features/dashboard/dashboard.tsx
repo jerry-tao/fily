@@ -8,34 +8,21 @@ import {
   Bell,
   ArrowUpRight,
   Database,
-  Files,
-  Film,
-  FolderSearch,
   HardDrive,
   Images,
   Layers3,
-  Music2,
   RotateCw,
-  ScanFace,
   type LucideIcon,
 } from "lucide-react";
 import Link from "next/link";
 import { Loading, PageHeading, QueryError } from "@/components/workspace";
 import { bucketsQuery, type Bucket } from "@/features/buckets/api";
+import { HistoryButton } from "./history";
 import { NotificationList } from "./notification-list";
-import { notificationsQuery, tasksQuery, type BackgroundTask } from "@/features/dashboard/tasks";
+import { notificationsQuery, tasksQuery, taskTypes, type BackgroundTask } from "./tasks";
 import { usePeopleStatus, type PeopleStatus } from "@/features/photos/people-api";
 import { request } from "@/lib/api-client";
 import { formatBytes, formatTime } from "@/lib/format";
-
-const taskTypes = {
-  indexBucket: { title: "存储桶索引", icon: FolderSearch },
-  syncBucket: { title: "备份同步", icon: ArchiveRestore },
-  detectDuplicates: { title: "重复文件检测", icon: Files },
-  indexPhoto: { title: "照片索引", icon: Images },
-  indexMedia: { title: "媒体索引", icon: Film },
-  indexMusic: { title: "音乐索引", icon: Music2 },
-} as const;
 
 function Metric({
   label,
@@ -127,7 +114,8 @@ function FaceTask({ data }: { data: PeopleStatus }) {
     tone = "waiting";
   }
   const progress = tr("待扫描 {0} · 已完成 {1} · 失败 {2}", data.pending, data.done, data.failed);
-  return <TaskRow title={tr("人脸识别")} icon={ScanFace} status={status} tone={tone} detail={progress} />;
+  const { title, icon } = taskTypes.recognizeFaces;
+  return <TaskRow title={tr(title)} icon={icon} status={status} tone={tone} detail={progress} />;
 }
 
 function StorageUsage({ buckets, total }: { buckets: Bucket[]; total: number }) {
@@ -215,7 +203,10 @@ export function Dashboard() {
               <Activity size={19} />
               {tr("后台任务")}
             </h2>
-            <small>{tr("每 10 秒刷新")}</small>
+            <div className="inline-actions">
+              <small>{tr("每 10 秒刷新")}</small>
+              <HistoryButton kind="tasks" />
+            </div>
           </div>
           {tasks.isPending && <Loading />}
           {tasks.isError && <QueryError error={tasks.error} retry={tasks.refetch} />}
@@ -255,7 +246,10 @@ export function Dashboard() {
         <section className="panel notifications-panel">
           <div className="panel-bar">
             <h2><Bell size={19} />{tr("任务通知")}</h2>
-            <small>{tr("最近 20 条")}</small>
+            <div className="inline-actions">
+              <small>{tr("最近 20 条")}</small>
+              <HistoryButton kind="notifications" />
+            </div>
           </div>
           {notifications.isPending ? (
             <Loading />

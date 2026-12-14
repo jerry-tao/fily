@@ -1,11 +1,31 @@
 import { queryOptions } from "@tanstack/react-query";
+import { ArchiveRestore, Files, Film, FolderSearch, Images, Music2, ScanFace } from "lucide-react";
 import { request } from "@/lib/api-client";
 
+export const taskTypes = {
+  indexBucket: { title: "存储桶索引", icon: FolderSearch },
+  syncBucket: { title: "备份同步", icon: ArchiveRestore },
+  indexPhoto: { title: "照片索引", icon: Images },
+  indexMedia: { title: "媒体索引", icon: Film },
+  indexMusic: { title: "音乐索引", icon: Music2 },
+  detectDuplicates: { title: "重复文件检测", icon: Files },
+  recognizeFaces: { title: "人脸识别", icon: ScanFace },
+} as const;
+
 export type BackgroundTask = {
-  name: "indexBucket" | "syncBucket" | "indexPhoto" | "indexMedia" | "indexMusic" | "detectDuplicates";
+  name: Exclude<keyof typeof taskTypes, "recognizeFaces">;
   running: number;
   pending: number;
   nextRun: string | null;
+};
+
+export type TaskRun = {
+  id: number;
+  name: keyof typeof taskTypes;
+  startedAt: string;
+  finishedAt: string;
+  status: "success" | "warning" | "failed" | "deferred" | "canceled";
+  summary: string;
 };
 
 export const tasksQuery = queryOptions({

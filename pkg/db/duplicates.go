@@ -100,8 +100,8 @@ func (s *DuplicateStore) PublishReport(skipped int) error {
 	if skipped > 0 {
 		message += fmt.Sprintf(" 有 %d 个候选文件无法核实，将在下次检测时重试。", skipped)
 	}
-	var id int64
-	if err := tx.QueryRow("INSERT INTO notifications(title,content) VALUES (?,?) RETURNING id", "重复文件检测完成", message).Scan(&id); err != nil {
+	id, err := insertNotification(tx, "重复文件检测完成", message, 0, "[]")
+	if err != nil {
 		return err
 	}
 	if copies > 0 {

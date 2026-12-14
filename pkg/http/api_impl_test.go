@@ -35,6 +35,11 @@ func (m *mockDB) NotificationDetails(int64) ([]db.NotificationDetail, error) {
 func (m *mockDB) RecentNotifications() ([]db.Notification, error) {
 	panic("unexpected RecentNotifications")
 }
+func (m *mockDB) AllNotifications() ([]db.Notification, error) { panic("unexpected AllNotifications") }
+func (m *mockDB) FinishTask(db.TaskRun, string, ...db.NotificationDetail) {
+	panic("unexpected FinishTask")
+}
+func (m *mockDB) RecentTaskRuns() ([]db.TaskRun, error) { panic("unexpected RecentTaskRuns") }
 
 func (m *mockDB) ListGroupPhotos(group, key string, offset, limit uint64) ([]*db.Photo, int64, error) {
 	return m.ListPhotos(0, 0, "", nil, db.PhotoTypeAll, nil, offset, limit)

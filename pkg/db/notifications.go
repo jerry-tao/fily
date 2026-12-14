@@ -1,12 +1,49 @@
 package db
 
 import (
+	"database/sql"
 	"encoding/json"
 	"strings"
 	"time"
 
 	"github.com/jerry-tao/fily/pkg/log"
 )
+
+const (
+	TaskSuccess  = "success"
+	TaskWarning  = "warning"
+	TaskFailed   = "failed"
+	TaskDeferred = "deferred"
+	TaskCanceled = "canceled"
+)
+
+type TaskRun struct {
+	ID         int64     `json:"id"`
+	Name       string    `json:"name"`
+	StartedAt  time.Time `json:"startedAt" db:"started_at"`
+	FinishedAt time.Time `json:"finishedAt" db:"finished_at"`
+	Status     string    `json:"status"`
+	Summary    string    `json:"summary"`
+}
+
+func NewTaskRun(name string) TaskRun {
+	return TaskRun{Name: name, StartedAt: time.Now().UTC(), Status: TaskSuccess}
+}
+
+// FinishTask saves one completed execution. A nonempty title also publishes
+// its summary and details as a notification in the same transaction.
+func (s *sqliteDB) FinishTask(run TaskRun, notificationTitle string, details ...NotificationDetail) {
+	run.FinishedAt = time.Now().UTC()
+	if err := s.saveActivity(&run, notificationTitle, run.Summary, details); err != nil {
+		log.Error("save task run: ", err)
+	}
+}
+
+func (s *sqliteDB) RecentTaskRuns() ([]TaskRun, error) {
+	items := []TaskRun{}
+	err := s.db.Select(&items, `SELECT id,name,started_at,finished_at,status,summary FROM task_runs ORDER BY id DESC`)
+	return items, err
+}
 
 type Notification struct {
 	HasSimilarImages bool       `json:"hasSimilarImages,omitempty" db:"has_similar_images"`
@@ -37,42 +74,64 @@ func (b *Bucket) IndexIssue(path, reason string) NotificationDetail {
 }
 
 func (s *sqliteDB) Notify(title, content string, details ...NotificationDetail) {
-	if err := s.saveNotification(title, content, details); err != nil {
+	if err := s.saveActivity(nil, title, content, details); err != nil {
 		log.Error("save task notification: ", err)
 	}
 }
 
-func (s *sqliteDB) saveNotification(title, content string, details []NotificationDetail) error {
-	if details == nil {
-		details = []NotificationDetail{}
-	}
-	raw, err := json.Marshal(details)
-	if err != nil {
-		return err
+func (s *sqliteDB) saveActivity(run *TaskRun, title, content string, details []NotificationDetail) error {
+	raw := "[]"
+	if len(details) > 0 {
+		data, err := json.Marshal(details)
+		if err != nil {
+			return err
+		}
+		raw = string(data)
 	}
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	var id int64
-	if err := tx.QueryRow("INSERT INTO notifications(title,content) VALUES (?,?) RETURNING id", title, content).Scan(&id); err != nil {
-		return err
+	if run != nil {
+		if _, err := tx.Exec(`INSERT INTO task_runs(name,started_at,finished_at,status,summary) VALUES (?,?,?,?,?)`,
+			run.Name, run.StartedAt, run.FinishedAt, run.Status, run.Summary); err != nil {
+			return err
+		}
 	}
-	if _, err := tx.Exec("INSERT INTO notification_reports(notification_id,detail_count,details_json) VALUES (?,?,?)", id, len(details), string(raw)); err != nil {
-		return err
+	if run == nil || title != "" {
+		if _, err := insertNotification(tx, title, content, len(details), raw); err != nil {
+			return err
+		}
 	}
 	return tx.Commit()
 }
 
+func insertNotification(tx *sql.Tx, title, content string, count int, raw string) (int64, error) {
+	var id int64
+	if err := tx.QueryRow("INSERT INTO notifications(title,content) VALUES (?,?) RETURNING id", title, content).Scan(&id); err != nil {
+		return 0, err
+	}
+	_, err := tx.Exec("INSERT INTO notification_reports(notification_id,detail_count,details_json) VALUES (?,?,?)", id, count, raw)
+	return id, err
+}
+
 func (s *sqliteDB) RecentNotifications() ([]Notification, error) {
+	return s.listNotifications(20)
+}
+
+func (s *sqliteDB) AllNotifications() ([]Notification, error) {
+	return s.listNotifications(-1)
+}
+
+func (s *sqliteDB) listNotifications(limit int) ([]Notification, error) {
 	items := []Notification{}
 	err := s.db.Select(&items, `SELECT n.id,n.title,n.content,coalesce(r.state,'') AS duplicate_state,
 		s.notification_id IS NOT NULL AS has_similar_images,
 		d.created_at, coalesce(d.detail_count,0) AS detail_count
 		FROM notifications n LEFT JOIN duplicate_reports r ON r.notification_id=n.id
 		LEFT JOIN notification_reports d ON d.notification_id=n.id
-		LEFT JOIN similar_image_reports s ON s.notification_id=n.id ORDER BY n.id DESC`)
+		LEFT JOIN similar_image_reports s ON s.notification_id=n.id ORDER BY n.id DESC LIMIT ?`, limit)
 	return items, err
 }
 

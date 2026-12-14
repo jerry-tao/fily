@@ -401,6 +401,7 @@ func (s *Service) scanPending(parent context.Context, id int) error {
 		s.mu.Unlock()
 	}()
 
+	run := db.NewTaskRun("indexMedia")
 	src, err := s.source(id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
@@ -409,7 +410,7 @@ func (s *Service) scanPending(parent context.Context, id int) error {
 		_, err = s.db.ExecContext(ctx, "UPDATE sources SET state='scanning',message='' WHERE id=?", id)
 	}
 	if err == nil {
-		err = s.scan(ctx, src, scopes)
+		err = s.scan(ctx, src, scopes, &run)
 	}
 	if err != nil && ctx.Err() == nil {
 		state := "error"
@@ -420,6 +421,20 @@ func (s *Service) scanPending(parent context.Context, id int) error {
 			log.Error(saveErr)
 		}
 	}
+	if err != nil {
+		run.Status = db.TaskFailed
+		reason := err.Error()
+		if ctx.Err() != nil {
+			run.Status, reason = db.TaskCanceled, "已取消"
+		} else if errors.Is(err, fs.ErrFileChanging) {
+			run.Status, reason = db.TaskDeferred, fs.ErrFileChanging.Error()
+		}
+		if filepath.IsAbs(src.Path) {
+			reason = strings.ReplaceAll(reason, src.Path, src.Name)
+		}
+		run.Summary = fmt.Sprintf("「%s」：%s", src.Name, reason)
+	}
+	s.buckets.FinishTask(run, "")
 	return err
 }
 

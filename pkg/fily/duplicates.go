@@ -2,6 +2,7 @@ package fily
 
 import (
 	"github.com/jerry-tao/fily/pkg/cron"
+	"github.com/jerry-tao/fily/pkg/db"
 	"github.com/jerry-tao/fily/pkg/fs"
 	"github.com/jerry-tao/fily/pkg/http"
 	"github.com/jerry-tao/fily/pkg/log"
@@ -45,6 +46,7 @@ func (s *Service) detectDuplicates() error {
 	s.duplicateRunning = true
 	s.workers.Add(1)
 	s.bucketMu.Unlock()
+	run := db.NewTaskRun(duplicateJobName)
 	defer func() {
 		s.bucketMu.Lock()
 		s.duplicateRunning = false
@@ -53,20 +55,27 @@ func (s *Service) detectDuplicates() error {
 	}()
 	if err := fs.ScanDuplicates(s.db); err != nil {
 		log.Error("duplicate scan: ", err)
-		s.db.Notify("重复文件检测失败", err.Error())
+		run.Status, run.Summary = db.TaskFailed, err.Error()
+		s.db.FinishTask(run, "重复文件检测失败")
 		return err
 	}
 	setting, err := settings.Get("Duplicates")
 	if err != nil {
+		run.Status, run.Summary = db.TaskFailed, err.Error()
+		s.db.FinishTask(run, "")
 		return err
 	}
+	run.Summary = "重复文件检测完成"
 	if setting.Bool("similar_images") {
 		if err := photos.ScanSimilarImages(s.db); err != nil {
 			log.Error("similar image scan: ", err)
-			s.db.Notify("相似图片检测失败", err.Error())
+			run.Status, run.Summary = db.TaskFailed, err.Error()
+			s.db.FinishTask(run, "相似图片检测失败")
 			return err
 		}
+		run.Summary = "重复文件和相似图片检测完成"
 	}
+	s.db.FinishTask(run, "")
 	return nil
 }
 

@@ -254,7 +254,18 @@ func (s *Service) runBucket(id int, w *bucketWorker) {
 		if index && !full {
 			var indexed []string
 			var err error
+			run := db.NewTaskRun(indexJobName)
 			indexed, retry, err = fs.IndexBucketPaths(s.db, &source, changes, s.hashAllFiles.Load())
+			run.Summary = fmt.Sprintf("「%s」增量索引了 %d 个文件。", name, len(indexed))
+			if err != nil {
+				run.Status = db.TaskFailed
+				run.Summary = fmt.Sprintf("「%s」：%s", name, source.IndexIssue("", err.Error()).Reason)
+				log.Warnf("index changed paths in %s: %v", name, err)
+			} else if len(retry) > 0 {
+				run.Status = db.TaskDeferred
+				run.Summary = fmt.Sprintf("「%s」：%v", name, fs.DeferredPaths(retry))
+			}
+			s.db.FinishTask(run, "")
 			if s.media != nil && err == nil {
 				s.media.BucketChanged(id, changes)
 			}
@@ -272,21 +283,27 @@ func (s *Service) runBucket(id int, w *bucketWorker) {
 					s.photos.ScanPaths(&source, indexed)
 				}
 			}
-			if err != nil {
-				log.Warnf("index changed paths in %s: %v", name, err)
-			}
 		} else if index {
 			<-watchReady
 			retry = s.indexFullBucket(id, name)
-		} else if err := syncer.SyncBucket(s.db, id); err != nil {
-			if errors.Is(err, fs.ErrFileChanging) {
-				s.retryBusyBackup(id, w, syncer)
-			} else {
-				log.Error("sync bucket ", name, ": ", err)
-				s.db.Notify("备份同步失败", fmt.Sprintf("「%s」：%v", name, err))
-			}
 		} else {
-			s.db.Notify("备份同步完成", fmt.Sprintf("「%s」已同步到 %d 个备份目标。", name, targets))
+			run := db.NewTaskRun(syncJobName)
+			err := syncer.SyncBucket(s.db, id)
+			switch {
+			case err == nil:
+				run.Summary = fmt.Sprintf("「%s」已同步到 %d 个备份目标。", name, targets)
+				s.db.FinishTask(run, "备份同步完成")
+			case errors.Is(err, fs.ErrFileChanging):
+				s.retryBusyBackup(id, w, syncer)
+				run.Status = db.TaskDeferred
+				run.Summary = fmt.Sprintf("「%s」：%v", name, fs.ErrFileChanging)
+				s.db.FinishTask(run, "")
+			default:
+				log.Error("sync bucket ", name, ": ", err)
+				run.Status = db.TaskFailed
+				run.Summary = fmt.Sprintf("「%s」：%v", name, err)
+				s.db.FinishTask(run, "备份同步失败")
+			}
 		}
 		if len(retry) > 0 {
 			s.bucketMu.Lock()
@@ -308,6 +325,7 @@ func (s *Service) runBucket(id int, w *bucketWorker) {
 }
 
 func (s *Service) indexFullBucket(id int, name string) []string {
+	run := db.NewTaskRun(indexJobName)
 	err := s.fs.IndexBucket(name)
 	var deferred fs.DeferredPaths
 	var partial fs.IndexFailures
@@ -324,14 +342,24 @@ func (s *Service) indexFullBucket(id int, name string) []string {
 	}
 	switch {
 	case err == nil:
-		s.db.Notify("存储桶索引完成", fmt.Sprintf("已更新「%s」的文件索引。", name))
-	case !busy || failedEntries:
+		run.Summary = fmt.Sprintf("已更新「%s」的文件索引。", name)
+		s.db.FinishTask(run, "存储桶索引完成")
+	case busy && !failedEntries:
+		run.Status = db.TaskDeferred
+		run.Summary = fmt.Sprintf("「%s」：%v", name, err)
+		s.db.FinishTask(run, "")
+	default:
 		log.Error("index bucket ", name, ": ", err)
 		var issues fs.IndexIssues
 		if !errors.As(err, &issues) {
 			issues = fs.IndexIssues{{BucketID: id, Bucket: name, Reason: err.Error()}}
 		}
-		s.db.Notify("存储桶索引有错误", fmt.Sprintf("「%s」：%v", name, err), issues...)
+		run.Status = db.TaskFailed
+		if failedEntries {
+			run.Status = db.TaskWarning
+		}
+		run.Summary = fmt.Sprintf("「%s」：%v", name, err)
+		s.db.FinishTask(run, "存储桶索引有错误", issues...)
 	}
 	return deferred
 }

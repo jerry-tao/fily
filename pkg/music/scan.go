@@ -221,6 +221,7 @@ func (s *Service) runScans(ctx context.Context) {
 		q.running, q.cancel = id, cancel
 		q.mu.Unlock()
 
+		run := db.NewTaskRun(ScanTask)
 		result := scanReport{name: fmt.Sprintf("存储桶 #%d", id)}
 		err := s.scanBucket(job, id, slices.Collect(maps.Keys(dirs)), &result)
 		if err != nil && job.Err() == nil {
@@ -237,12 +238,18 @@ func (s *Service) runScans(ctx context.Context) {
 		q.running, q.cancel = 0, nil
 		q.mu.Unlock()
 		cancel()
-		if completed && (dirs == nil || len(result.warnings) > 0) {
-			title := "音乐索引完成"
-			if len(result.warnings) > 0 {
-				title = "音乐索引有错误"
-			}
-			s.database.Notify(title, fmt.Sprintf("「%s」检查了 %d 个音频文件，%d 条提示。", result.name, result.checked, len(result.warnings)), result.warnings...)
+		run.Summary = fmt.Sprintf("「%s」检查了 %d 个音频文件，%d 条提示。", result.name, result.checked, len(result.warnings))
+		title := ""
+		switch {
+		case !completed:
+			run.Status = db.TaskCanceled
+		case err != nil || result.offline:
+			run.Status, title = db.TaskFailed, "音乐索引有错误"
+		case len(result.warnings) > 0:
+			run.Status, title = db.TaskWarning, "音乐索引有错误"
+		case dirs == nil:
+			title = "音乐索引完成"
 		}
+		s.database.FinishTask(run, title, result.warnings...)
 	}
 }

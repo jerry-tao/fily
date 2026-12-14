@@ -212,7 +212,7 @@ func (s *Service) startHTTPServer(addr string, staticFS iofs.FS, needsSetup bool
 	api.RegisterNotifications(s.db)
 	api.RegisterDuplicates(s.db, s.detectDuplicates)
 	api.RegisterBucketTasks(s.queueBucketTask)
-	api.RegisterBackgroundTasks(func() []http.BackgroundTask {
+	api.RegisterBackgroundTasks(s.db, func() []http.BackgroundTask {
 		index, syncTask := s.bucketActivity()
 		running, pending := photoService.ScanActivity()
 		mediaRunning, mediaPending := s.media.ScanActivity()

@@ -38,8 +38,17 @@ func (m *mockDB) NotificationDetails(int64) ([]db.NotificationDetail, error) {
 	panic("unexpected NotificationDetails")
 }
 func (m *mockDB) RecentNotifications() ([]db.Notification, error) { return m.notifications, nil }
+func (m *mockDB) AllNotifications() ([]db.Notification, error)    { return m.notifications, nil }
+func (m *mockDB) FinishTask(run db.TaskRun, title string, details ...db.NotificationDetail) {
+	m.runs = append(m.runs, run)
+	if title != "" {
+		m.Notify(title, run.Summary, details...)
+	}
+}
+func (m *mockDB) RecentTaskRuns() ([]db.TaskRun, error) { return m.runs, nil }
 
 type mockDB struct {
+	runs             []db.TaskRun
 	notifications    []db.Notification
 	buckets          []*db.Bucket
 	undetectedPhotos []*db.Photo

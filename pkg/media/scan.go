@@ -285,7 +285,7 @@ func (c *collection) episodes(dir string) {
 	}
 }
 
-func (s *Service) scan(ctx context.Context, src Source, scopes map[string]bool) error {
+func (s *Service) scan(ctx context.Context, src Source, scopes map[string]bool, run *db.TaskRun) error {
 	root, err := s.root(src)
 	if err != nil {
 		return err
@@ -414,6 +414,12 @@ func (s *Service) scan(ctx context.Context, src Source, scopes map[string]bool) 
 	}
 	err = tx.Commit()
 	committed = err == nil
+	if committed {
+		run.Summary = fmt.Sprintf("「%s」更新了 %d 个媒体条目，%d 条提示。", src.Name, len(c.items), len(c.issues))
+		if len(c.issues) > 0 {
+			run.Status = db.TaskWarning
+		}
+	}
 	return err
 }
 func (s *Service) collectIndex(ctx context.Context, c *collection, scopes map[string]bool) error {

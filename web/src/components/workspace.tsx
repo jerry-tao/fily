@@ -130,6 +130,8 @@ export function Dialog({
       className={className}
       aria-labelledby={titleId}
       onCancel={(e) => {
+        // Escape should dismiss only the innermost dialog.
+        e.stopPropagation();
         e.preventDefault();
         if (!busy) close();
       }}

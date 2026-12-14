@@ -124,6 +124,17 @@ func TestBucketReloadReplacesPendingBackup(t *testing.T) {
 				require.Equal(t, "备份同步完成", notifications[0].Title)
 			}
 			require.Equal(t, "存储桶索引完成", notifications[len(notifications)-1].Title)
+			runs, err := database.RecentTaskRuns()
+			require.NoError(t, err)
+			require.Len(t, runs, len(notifications))
+			require.Equal(t, indexJobName, runs[len(runs)-1].Name)
+			if !remove {
+				require.Equal(t, syncJobName, runs[0].Name)
+			}
+			for i, run := range runs {
+				require.Equal(t, db.TaskSuccess, run.Status)
+				require.Equal(t, notifications[i].Content, run.Summary)
+			}
 			require.NoDirExists(t, old)
 			if remove {
 				require.NoDirExists(t, target)

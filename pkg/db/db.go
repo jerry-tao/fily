@@ -45,7 +45,10 @@ type Database interface {
 	Duplicates() *DuplicateStore
 	Notify(title, content string, details ...NotificationDetail)
 	RecentNotifications() ([]Notification, error)
+	AllNotifications() ([]Notification, error)
 	NotificationDetails(id int64) ([]NotificationDetail, error)
+	FinishTask(run TaskRun, notificationTitle string, details ...NotificationDetail)
+	RecentTaskRuns() ([]TaskRun, error)
 	Accounts() *AccountStore
 	Music() *MusicStore
 	People() *PeopleStore

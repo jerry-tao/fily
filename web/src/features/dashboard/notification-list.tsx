@@ -133,6 +133,7 @@ export function NotificationList({ items }: { items: TaskNotification[] }) {
             {item.duplicateState || item.hasSimilarImages ? (
               <div>
                 <strong>{tr.message(item.title)}</strong>
+                <NotificationStamp item={item} />
                 <p>{tr.message(item.content)}</p>
                 {item.duplicateState && <DuplicateNotification id={item.id} state={item.duplicateState} />}
                 {item.hasSimilarImages && <SimilarImageNotification id={item.id} />}

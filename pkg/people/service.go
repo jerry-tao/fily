@@ -38,21 +38,21 @@ func Configured() (Config, error) {
 }
 
 type Service struct {
-	notify  func(title, content string, details ...db.NotificationDetail)
-	Store   *db.PeopleStore
-	Sources func() []int
-	dir     string
-	cancel  context.CancelFunc
-	done    chan struct{}
-	wake    chan struct{}
-	mu      sync.Mutex
-	issue   string
-	running bool
+	finishTask func(db.TaskRun, string, ...db.NotificationDetail)
+	Store      *db.PeopleStore
+	Sources    func() []int
+	dir        string
+	cancel     context.CancelFunc
+	done       chan struct{}
+	wake       chan struct{}
+	mu         sync.Mutex
+	issue      string
+	running    bool
 }
 
 func Start(root string, database db.Database, sources func() []int) *Service {
 	ctx, cancel := context.WithCancel(context.Background())
-	s := &Service{notify: database.Notify, Store: database.People(), Sources: sources, dir: filepath.Join(root, "models", "face"), cancel: cancel, done: make(chan struct{}), wake: make(chan struct{}, 1)}
+	s := &Service{finishTask: database.FinishTask, Store: database.People(), Sources: sources, dir: filepath.Join(root, "models", "face"), cancel: cancel, done: make(chan struct{}), wake: make(chan struct{}, 1)}
 	go s.loop(ctx)
 	return s
 }
@@ -180,6 +180,7 @@ func (s *Service) loop(ctx context.Context) {
 	var previousIssue string
 	for ctx.Err() == nil {
 		var result scanResult
+		run := db.NewTaskRun("recognizeFaces")
 		err := s.scan(ctx, &result)
 		if ctx.Err() != nil {
 			return
@@ -193,11 +194,14 @@ func (s *Service) loop(ctx context.Context) {
 			content := fmt.Sprintf("扫描成功 %d 张，失败 %d 张，处理了 %d 张人脸的分组。", result.done, len(result.failures), result.grouped)
 			if err != nil || len(result.failures) > 0 {
 				title = "人脸识别有错误"
+				run.Status = db.TaskWarning
 			}
 			if issue != "" {
+				run.Status = db.TaskFailed
 				content += issue
 			}
-			s.notify(title, content, result.failures...)
+			run.Summary = content
+			s.finishTask(run, title, result.failures...)
 		}
 		previousIssue = issue
 		s.state(false, err)
