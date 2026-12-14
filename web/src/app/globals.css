@@ -56,6 +56,16 @@ main.auth-screen { display: grid; place-items: center; flex: 1; width: 100%; pad
 .auth-card h1 { font-size: 26px; }
 .auth-card > p { margin-top: 8px; color: var(--muted); }
 .auth-card form { margin-top: 24px; }
+.listen-fields { display: grid; grid-template-columns: minmax(0, 1fr) 96px; gap: 12px; }
+.listen-fields input { min-width: 0; }
+.listen-settings { max-width: 540px; }
+.reconnect > svg { color: var(--green); margin-bottom: 12px; }
+.reconnect a { display: block; margin-top: 14px; color: var(--green); text-decoration: underline; overflow-wrap: anywhere; }
+.reconnect button { margin-top: 18px; }
+.listen-settings .listen-temporary { padding: 10px 12px; background: var(--pale); border-radius: 7px; color: var(--green); }
+@media (max-width: 370px) {
+  .listen-fields { grid-template-columns: minmax(0, 1fr); }
+}
 main { max-width: 1460px; margin: auto; padding: 40px clamp(20px, 3.6vw, 60px) 64px; }
 .page-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 28px; }
 .page-heading p { margin-top: 8px; color: var(--muted); }

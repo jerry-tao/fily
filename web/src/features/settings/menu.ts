@@ -1,6 +1,6 @@
-import { Clock3, FolderCog, KeyRound, ScanFace } from "lucide-react";
+import { Clock3, FolderCog, KeyRound, Network, ScanFace } from "lucide-react";
 
-export const settingsMenu = [
+const entries = [
   { href: "/settings/media", name: "媒体库", description: "管理电影、剧集来源和扫描结果。", icon: FolderCog },
   {
     href: "/settings/schedules",
@@ -32,4 +32,14 @@ export const settingsMenu = [
     description: "选择音乐库收录的存储桶，管理后台扫描。",
     icon: FolderCog,
   },
+  {
+    href: "/settings/listen",
+    name: "监听地址",
+    description: "设置工作空间和 WebDAV 共用的 IP 和端口。",
+    icon: Network,
+  },
 ] as const;
+
+export const settingsMenu = entries.filter(
+  ({ href }) => href !== "/settings/listen" || process.env.NEXT_PUBLIC_FILY_DESKTOP === "1",
+);

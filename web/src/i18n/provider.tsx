@@ -16,7 +16,7 @@ let sessionChoice: Locale | undefined;
 function readLocale() {
   let saved = null;
   try {
-    // The desktop server uses a new loopback port on every launch.
+    // Keep the desktop language choice when the user changes ports.
     saved = desktop
       ? document.cookie.match(/(?:^|;\s*)fily_desktop_locale=(zh-CN|en)(?:;|$)/)?.[1] ?? null
       : localStorage.getItem(storageKey);
@@ -53,6 +53,7 @@ const titles: Record<string, Message> = {
   "/settings": "设置",
   "/settings/faces": "人脸识别",
   "/settings/keys": "密钥管理",
+  "/settings/listen": "监听地址",
   "/settings/media": "媒体库来源",
   "/settings/music": "音乐来源",
   "/settings/schedules": "任务调度",

@@ -43,9 +43,20 @@ Once a stable release is available, the links below download the latest installe
 
 You only need the installer for your platform. Windows may warn that the installer is unsigned. Apple hasn't notarized the macOS app, so macOS may also warn that it cannot verify the developer.
 
-On first launch, Fily opens the local workspace in your default browser. Create an administrator account when prompted. The interface supports English and Simplified Chinese.
+On first launch, Fily picks a free port on `127.0.0.1` and opens the workspace in your default browser. If the browser fails to open, enter the address shown in the dialog. The interface supports English and Simplified Chinese.
+
+The administrator setup form shows the selected **IP address and port**. Keep the defaults for local access. Fily reuses this address on subsequent launches.
 
 Fily keeps running when you close the browser. Use the menu bar or system tray icon to choose **Open workspace** or enable **Start at login**.
+
+### Change the listen address
+
+You can edit the IP and port when creating the administrator account. Later, go to **Settings → Listen address**, make your changes and click **Save and restart**.
+
+In both cases, Fily restarts the listener automatically. The page shows the workspace address and opens it when the service is ready. If it doesn’t open, click the address or choose **Open workspace** from the tray. Changing the IP may require signing in again. The workspace and WebDAV share the new address. Update your bookmarks and clients accordingly.
+
+- **For local access**, keep `127.0.0.1`. If the port is busy or the IP is unavailable at startup, Fily shows a temporary local address and keeps your saved settings. Sign in at the temporary address to change them.
+- **To connect from a phone**, enter the computer’s LAN IP, such as `192.168.1.20`. Using `0.0.0.0` listens on all IPv4 interfaces. Other devices still connect using the computer’s actual IP. Use HTTP only on a trusted network.
 
 ### Back up photos to another drive
 
@@ -72,7 +83,7 @@ Transfer photos to the source folder of your `Photos` bucket. Select `Photos` un
 
 In your WebDAV client, select **Basic authentication** and enter your Fily username and password.
 
-The **address format** is `http://host:port/webdav/bucket-name/subfolder/`. For the desktop app, copy the workspace URL up to and including the port number, then append `/webdav/`. The examples use port `51342`. Check the address bar after a restart as the port may change.
+The **address format** is `http://host:port/webdav/bucket-name/subfolder/`. On the same computer, copy the workspace URL up to and including the port number, then append `/webdav/`. The examples use port `51342`.
 
 | Location | WebDAV address |
 | --- | --- |
@@ -82,7 +93,7 @@ The **address format** is `http://host:port/webdav/bucket-name/subfolder/`. For 
 
 If your client has separate fields, enter `http://127.0.0.1:51342` as the server and `/webdav/Photos/Phone/` as the path. Here, `Photos` is the bucket name for `D:\Family Photos` on the computer. Editing or deleting a file over WebDAV changes or deletes the original.
 
-**The desktop app accepts connections from the same computer only.** Connecting from a phone requires a standalone Fily server accessible on your local network, for example `http://192.168.1.20:8000/webdav/`. Use plain HTTP only on a trusted network.
+To use WebDAV from a phone, [change the listen address](#change-the-listen-address) and connect using the computer’s LAN IP, for example `http://192.168.1.20:51342/webdav/`.
 
 ## Encrypt a cloud backup
 

@@ -40,9 +40,9 @@ func NewService(root, addr string, spa iofs.FS) (*Service, error) {
 	return newService(root, addr, spa, false)
 }
 
-// NewDesktopService serves the packaged workspace and media tools on a free loopback port.
+// NewDesktopService serves the packaged workspace on its saved desktop address.
 func NewDesktopService(root, resources string) (*Service, error) {
-	return newService(root, "127.0.0.1:0", os.DirFS(resources), true)
+	return newService(root, "", os.DirFS(resources), true)
 }
 
 func newService(root, addr string, spa iofs.FS, desktop bool) (*Service, error) {
@@ -86,6 +86,8 @@ func newService(root, addr string, spa iofs.FS, desktop bool) (*Service, error) 
 // Service is a storage service.
 type Service struct {
 	desktop                            bool
+	desktopListener                    *http.DesktopListener
+	unavailableAddress                 string
 	server                             *http2.Server
 	activeEncryptedSyncs               atomic.Int64
 	hashAllFiles                       atomic.Bool
@@ -186,7 +188,7 @@ func (s *Service) Start(addr string, staticFS iofs.FS) error {
 	})
 	eventbus.Register("settings.update", s.onSettingUpdate())
 
-	if err := s.startHTTPServer(addr, staticFS); err != nil {
+	if err := s.startHTTPServer(addr, staticFS, needsSetup); err != nil {
 		s.stopBucketJobs()
 		s.music.Close()
 		s.media.Close()
@@ -195,7 +197,7 @@ func (s *Service) Start(addr string, staticFS iofs.FS) error {
 	return nil
 }
 
-func (s *Service) startHTTPServer(addr string, staticFS iofs.FS) error {
+func (s *Service) startHTTPServer(addr string, staticFS iofs.FS, needsSetup bool) error {
 	var err error
 	httpService := http.New()
 	api := http.NewAPIService(http.NewAPIImpl(s.db))
@@ -225,6 +227,16 @@ func (s *Service) startHTTPServer(addr string, staticFS iofs.FS) error {
 		}
 		return tasks
 	})
+	var listener net.Listener
+	if s.desktop {
+		s.desktopListener, s.unavailableAddress, err = httpService.ListenDesktop(s.auth, needsSetup)
+		listener = s.desktopListener
+	} else {
+		listener, err = net.Listen("tcp", addr)
+	}
+	if err != nil {
+		return err
+	}
 	httpService.Register("/api/music/", s.auth.Protect(http.NewMusicAPI(s.music, s.db.Music())))
 	httpService.Register("/api/auth/", s.auth.Routes())
 	httpService.Register("/api/media/", s.auth.Protect(http.NewMediaAPI(s.media, s.bucketIndexing)))
@@ -239,10 +251,6 @@ func (s *Service) startHTTPServer(addr string, staticFS iofs.FS) error {
 		httpService.Register("/", http2.FileServerFS(staticFS))
 	}
 
-	listener, err := net.Listen("tcp", addr)
-	if err != nil {
-		return err
-	}
 	s.server = httpService.HTTPServer(listener.Addr().String())
 	api.RegisterSystemStats(s.server)
 	go func() {
@@ -293,7 +301,23 @@ func (s *Service) configureProfiling() error {
 	return nil
 }
 
-func (s *Service) Address() string { return s.server.Addr }
+func (s *Service) Address() string {
+	if s.desktopListener != nil {
+		return s.desktopListener.Addr().String()
+	}
+	return s.server.Addr
+}
+
+// AddressChanged notifies the tray after a desktop listener restart.
+func (s *Service) AddressChanged() <-chan struct{} {
+	if s.desktopListener == nil {
+		return nil
+	}
+	return s.desktopListener.Changed()
+}
+
+// UnavailableAddress is set when the desktop app had to use a temporary local port.
+func (s *Service) UnavailableAddress() string { return s.unavailableAddress }
 
 func (s *Service) Stop() error {
 	if s.server != nil {

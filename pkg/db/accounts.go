@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"errors"
+	"net/netip"
 	"strings"
 	"time"
 	"unicode"
@@ -37,6 +38,12 @@ func (s *AccountStore) NeedsSetup() (bool, error) {
 }
 
 func (s *AccountStore) CreateFirstAdmin(username, password string) (*Account, error) {
+	return s.CreateFirstAdminWithAddress(username, password, netip.AddrPort{})
+}
+
+// CreateFirstAdminWithAddress commits the first administrator and the optional
+// desktop address together. A competing setup request cannot change either.
+func (s *AccountStore) CreateFirstAdminWithAddress(username, password string, addr netip.AddrPort) (*Account, error) {
 	empty, err := s.NeedsSetup()
 	if err != nil {
 		return nil, err
@@ -55,14 +62,48 @@ func (s *AccountStore) CreateFirstAdmin(username, password string) (*Account, er
 	if err != nil {
 		return nil, err
 	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
 	// The conditional insert decides the winner even across concurrent connections.
 	a := &Account{Username: username, IsAdmin: true}
-	err = s.db.QueryRow(`INSERT INTO accounts (username, password_hash, is_admin)
+	err = tx.QueryRow(`INSERT INTO accounts (username, password_hash, is_admin)
 		SELECT ?, ?, 1 WHERE NOT EXISTS (SELECT 1 FROM accounts) RETURNING id`, username, string(hash)).Scan(&a.ID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrSetupComplete
 	}
-	return a, err
+	if err != nil {
+		return nil, err
+	}
+	if addr.IsValid() {
+		if _, err = tx.Exec(saveDesktopAddress, addr.String()); err != nil {
+			return nil, err
+		}
+	}
+	return a, tx.Commit()
+}
+
+const saveDesktopAddress = `INSERT INTO desktop_listener (id, address) VALUES (1, ?)
+	ON CONFLICT(id) DO UPDATE SET address = excluded.address`
+
+func (s *AccountStore) SaveDesktopAddress(addr netip.AddrPort) error {
+	_, err := s.db.Exec(saveDesktopAddress, addr.String())
+	return err
+}
+
+// DesktopAddress returns the zero value on a new installation or upgrade.
+func (s *AccountStore) DesktopAddress() (netip.AddrPort, error) {
+	var addr string
+	err := s.db.QueryRow("SELECT address FROM desktop_listener WHERE id = 1").Scan(&addr)
+	if errors.Is(err, sql.ErrNoRows) {
+		return netip.AddrPort{}, nil
+	}
+	if err != nil {
+		return netip.AddrPort{}, err
+	}
+	return netip.ParseAddrPort(addr)
 }
 
 func (s *AccountStore) Authenticate(username, password string) (*Account, error) {

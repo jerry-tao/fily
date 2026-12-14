@@ -3,23 +3,30 @@
 import { LanguagePicker, useTranslation } from "@/i18n/provider";
 import { useQuery } from "@tanstack/react-query";
 import { Layers3 } from "lucide-react";
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useContext, useState, type FormEvent, type ReactNode } from "react";
 import { Shell } from "@/components/layout/shell";
 import { Loading, QueryError } from "@/components/workspace";
 import { BackupSession } from "@/features/backups/backup-session";
+import { ListenFields, readAddress, type ListenAddress } from "@/features/settings/listen-fields";
+import { Reconnect, RestartContext, type RestartTarget } from "@/features/settings/reconnect";
 import { jsonBody, request } from "@/lib/api-client";
 
 type AuthStatus = {
   needsSetup: boolean;
+  listen?: ListenAddress;
+  restart?: RestartTarget;
   account: { id: number; username: string; isAdmin: boolean } | null;
 };
 
 export function WorkspaceAccess({ children }: { children: ReactNode }) {
+  const [restart, setRestart] = useState<RestartTarget>();
   const status = useQuery({
+    enabled: !restart,
     queryKey: ["auth"],
     queryFn: ({ signal }) => request<AuthStatus>("/api/auth/status", { signal }),
     staleTime: 0,
   });
+  if (restart) return <Reconnect target={restart} />;
   if (status.isPending) return <main className="auth-screen"><Loading /></main>;
   if (status.isError) {
     return (
@@ -31,17 +38,23 @@ export function WorkspaceAccess({ children }: { children: ReactNode }) {
       </main>
     );
   }
-  if (!status.data.account) {
-    return <SignIn key={String(status.data.needsSetup)} setup={status.data.needsSetup} refresh={() => void status.refetch()} />;
-  }
   return (
-    <BackupSession>
-      <Shell username={status.data.account.username}>{children}</Shell>
-    </BackupSession>
+    <RestartContext.Provider value={setRestart}>
+      {status.data.account ? (
+        <BackupSession>
+          <Shell username={status.data.account.username}>{children}</Shell>
+        </BackupSession>
+      ) : (
+        <SignIn key={String(status.data.needsSetup)} status={status.data} refresh={() => void status.refetch()} />
+      )}
+    </RestartContext.Provider>
   );
 }
 
-function SignIn({ setup, refresh }: { setup: boolean; refresh: () => void }) {
+function SignIn({ status, refresh }: { status: AuthStatus; refresh: () => void }) {
+  const reconnect = useContext(RestartContext);
+  const setup = status.needsSetup;
+  const address = setup ? status.listen : undefined;
   const tr = useTranslation();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -56,9 +69,14 @@ function SignIn({ setup, refresh }: { setup: boolean; refresh: () => void }) {
     setBusy(true);
     setError("");
     try {
-      await request<AuthStatus>(setup ? "/api/auth/setup" : "/api/auth/login",
-        jsonBody("POST", { username: String(data.get("username")).trim(), password }));
-      window.location.reload();
+      const listen = address && readAddress(data);
+      const result = await request<AuthStatus>(setup ? "/api/auth/setup" : "/api/auth/login",
+        jsonBody("POST", { username: String(data.get("username")).trim(), password, listen }));
+      if (result.restart) {
+        reconnect(result.restart);
+      } else {
+        window.location.reload();
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "提交失败，请重试");
       setBusy(false);
@@ -76,6 +94,7 @@ function SignIn({ setup, refresh }: { setup: boolean; refresh: () => void }) {
             <label>{tr("账户名")}<input name="username" autoComplete="username" required maxLength={128} /></label>
             <label>{tr("密码")}<input name="password" type="password" autoComplete={setup ? "new-password" : "current-password"} required /></label>
             {setup && <label>{tr("确认密码")}<input name="confirmation" type="password" autoComplete="new-password" required /></label>}
+            {address && <ListenFields address={address} />}
             {error && <p className="error-text" role="alert">{tr.message(error)}</p>}
             <button className="btn primary" type="submit">{busy ? tr("正在提交…") : setup ? tr("创建并登录") : tr("登录")}</button>
           </fieldset>

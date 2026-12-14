@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"mime"
+	"net"
 	"net/http"
 	"strings"
 	"time"
@@ -16,20 +17,25 @@ import (
 
 const sessionCookie = "fily_session"
 
-type Auth struct{ accounts *db.AccountStore }
+type Auth struct {
+	accounts *db.AccountStore
+	desktop  *DesktopListener
+}
 
-func NewAuth(accounts *db.AccountStore) *Auth { return &Auth{accounts} }
+func NewAuth(accounts *db.AccountStore) *Auth { return &Auth{accounts: accounts} }
 
 type authStatus struct {
-	NeedsSetup bool        `json:"needsSetup"`
-	Account    *db.Account `json:"account"`
+	NeedsSetup bool           `json:"needsSetup"`
+	Account    *db.Account    `json:"account"`
+	Listen     *listenAddress `json:"listen,omitempty"`
+	Restart    *restartTarget `json:"restart,omitempty"`
 }
 
 func (a *Auth) Routes() http.Handler {
 	r := mux.NewRouter()
 	r.HandleFunc("/status", a.status).Methods(http.MethodGet)
-	r.HandleFunc("/setup", a.signIn(a.accounts.CreateFirstAdmin)).Methods(http.MethodPost)
-	r.HandleFunc("/login", a.signIn(a.accounts.Authenticate)).Methods(http.MethodPost)
+	r.HandleFunc("/setup", a.signIn(true)).Methods(http.MethodPost)
+	r.HandleFunc("/login", a.signIn(false)).Methods(http.MethodPost)
 	r.HandleFunc("/logout", a.logout).Methods(http.MethodPost)
 	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
@@ -63,6 +69,9 @@ func (a *Auth) status(w http.ResponseWriter, r *http.Request) {
 	state := authStatus{Account: user}
 	if err == nil && user == nil {
 		state.NeedsSetup, err = a.accounts.NeedsSetup()
+		if state.NeedsSetup && a.desktop != nil {
+			state.Listen = newListenAddress(a.desktop.Addr().(*net.TCPAddr).AddrPort())
+		}
 	}
 	if err != nil {
 		authError(w, err)
@@ -71,14 +80,26 @@ func (a *Auth) status(w http.ResponseWriter, r *http.Request) {
 	JSONResponse(state, w)
 }
 
-func (a *Auth) signIn(check func(string, string) (*db.Account, error)) http.HandlerFunc {
+func (a *Auth) signIn(setup bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		var input struct{ Username, Password string }
+		var input struct {
+			Username, Password string
+			Listen             *listenAddress
+		}
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&input); err != nil {
 			ErrorResponse(ErrInvalidParam, w)
 			return
 		}
-		user, err := check(input.Username, input.Password)
+		var user *db.Account
+		var restart *restartTarget
+		var err error
+		if setup && a.desktop != nil {
+			user, restart, err = a.setupDesktop(r, input.Username, input.Password, input.Listen)
+		} else if setup {
+			user, err = a.accounts.CreateFirstAdmin(input.Username, input.Password)
+		} else {
+			user, err = a.accounts.Authenticate(input.Username, input.Password)
+		}
 		if err != nil {
 			authError(w, err)
 			return
@@ -90,8 +111,36 @@ func (a *Auth) signIn(check func(string, string) (*db.Account, error)) http.Hand
 			return
 		}
 		setSessionCookie(w, r, token, int(lifetime.Seconds()))
-		JSONResponse(authStatus{Account: user}, w)
+		if restart != nil {
+			w.Header().Set("Connection", "close")
+		}
+		JSONResponse(authStatus{Account: user, Restart: restart}, w)
 	}
+}
+
+func (a *Auth) setupDesktop(r *http.Request, username, password string, listen *listenAddress) (*db.Account, *restartTarget, error) {
+	// Never let an unauthenticated request restart an initialized workspace.
+	empty, err := a.accounts.NeedsSetup()
+	if err != nil {
+		return nil, nil, err
+	}
+	if !empty {
+		return nil, nil, db.ErrSetupComplete
+	}
+	addr := a.desktop.Addr().(*net.TCPAddr).AddrPort()
+	if listen != nil {
+		addr, err = listen.parse()
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+	var user *db.Account
+	restart, err := a.desktop.restart(r, addr, func() error {
+		var createErr error
+		user, createErr = a.accounts.CreateFirstAdminWithAddress(username, password, addr)
+		return createErr
+	})
+	return user, restart, err
 }
 
 func setSessionCookie(w http.ResponseWriter, r *http.Request, token string, maxAge int) {
@@ -113,6 +162,10 @@ func (a *Auth) logout(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *Auth) Protect(next http.Handler) http.Handler {
+	return a.protect(next, false)
+}
+
+func (a *Auth) protect(next http.Handler, adminOnly bool) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "private, no-store")
 		if rejectCrossSite(w, r) {
@@ -136,6 +189,10 @@ func (a *Auth) Protect(next http.Handler) http.Handler {
 			authError(w, err)
 			return
 		}
+		if adminOnly && !user.IsAdmin {
+			jsonResponse(403, Error{Code: 403, Err: "仅管理员可以修改监听地址"}, w)
+			return
+		}
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), accountContextKey{}, user.ID)))
 	})
 }
@@ -151,7 +208,11 @@ func rejectCrossSite(w http.ResponseWriter, r *http.Request) bool {
 
 func authError(w http.ResponseWriter, err error) {
 	var code int
+	var inputErr *Error
 	switch {
+	case errors.As(err, &inputErr):
+		ErrorResponse(inputErr, w)
+		return
 	case errors.Is(err, db.ErrSetupComplete):
 		code = http.StatusConflict
 	case errors.Is(err, db.ErrCredentials):

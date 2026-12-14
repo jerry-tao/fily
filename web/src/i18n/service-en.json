@@ -1,5 +1,11 @@
 {
   "已有账户，请登录": "An account already exists. Sign in to continue.",
+  "仅管理员可以修改监听地址": "Only administrators can change the listen address.",
+  "请输入有效的监听 IP 地址": "Enter a valid IP address to listen on.",
+  "端口须为 1 至 65535 之间的整数": "Enter a port number between 1 and 65535.",
+  "无法监听该地址，请检查本机 IP 和端口是否可用": "Can’t listen on that address. Check that the IP belongs to this computer and the port is available.",
+  "原地址已不可用，请从托盘重新打开工作空间": "The original address is unavailable. Reopen the workspace from the tray.",
+  "无法读写监听设置": "Couldn’t read or save the listen address.",
   "账户名或密码错误": "Incorrect username or password",
   "账户名须为 1 至 128 字节，且不能含冒号或控制字符": "Use 1–128 bytes for the username, with no colons or control characters.",
   "密码须为 1 至 72 字节": "Password must be 1–72 bytes long.",

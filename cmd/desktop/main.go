@@ -7,10 +7,10 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"net/netip"
 	"os"
 	"os/signal"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -69,6 +69,33 @@ func prepareMedia(exe string) error {
 	return os.Setenv("PATH", strings.Join(paths, string(os.PathListSeparator)))
 }
 
+// desktop.port still contains just the port for the default loopback address.
+// Other bindings need the host too when a second launch opens the workspace.
+func workspaceURL(address string) (string, error) {
+	if !strings.Contains(address, ":") {
+		address = "127.0.0.1:" + address
+	}
+	addr, err := netip.ParseAddrPort(address)
+	if err != nil || addr.Port() == 0 || addr.Addr().Zone() != "" {
+		return "", errors.New("invalid desktop address")
+	}
+	if addr.Addr().IsUnspecified() {
+		host := netip.MustParseAddr("127.0.0.1")
+		if addr.Addr().Is6() {
+			host = netip.IPv6Loopback()
+		}
+		addr = netip.AddrPortFrom(host, addr.Port())
+	}
+	return "http://" + addr.String() + "/", nil
+}
+
+func launchBrowser(url string, labels trayLabels) error {
+	if err := openWorkspace(url); err != nil {
+		return fmt.Errorf(labels.openFailed+"\n%w", url, err)
+	}
+	return nil
+}
+
 func run(login bool) error {
 	exe, err := os.Executable()
 	if err != nil {
@@ -97,11 +124,11 @@ func run(login bool) error {
 		if err != nil {
 			return errors.New(labels.starting)
 		}
-		n, err := strconv.ParseUint(strings.TrimSpace(string(port)), 10, 16)
-		if err != nil || n == 0 {
+		url, err := workspaceURL(strings.TrimSpace(string(port)))
+		if err != nil {
 			return errors.New(labels.useTray)
 		}
-		return openWorkspace(fmt.Sprintf("http://127.0.0.1:%d/", n))
+		return launchBrowser(url, labels)
 	}
 	defer lock.Unlock()
 	_ = os.Remove(portFile)
@@ -121,11 +148,18 @@ func run(login bool) error {
 		report(svc.Stop())
 	})
 	defer stop()
-	addr := svc.Address()
-	if err := os.WriteFile(portFile, []byte(strings.TrimPrefix(addr, "127.0.0.1:")), 0600); err != nil {
+	updateAddress := func() (string, error) {
+		addr := svc.Address()
+		url, err := workspaceURL(addr)
+		if err != nil {
+			return "", err
+		}
+		return url, os.WriteFile(portFile, []byte(strings.TrimPrefix(addr, "127.0.0.1:")), 0600)
+	}
+	url, err := updateAddress()
+	if err != nil {
 		return err
 	}
-	url := "http://" + addr + "/"
 	signals := make(chan os.Signal, 1)
 	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
 	defer signal.Stop(signals)
@@ -142,13 +176,23 @@ func run(login bool) error {
 		systray.AddSeparator()
 		quit := systray.AddMenuItem(labels.quit, "")
 		go func() {
+			if unavailable := svc.UnavailableAddress(); unavailable != "" {
+				showError(fmt.Errorf(labels.unavailable, unavailable, url))
+			}
 			if !login {
-				report(openWorkspace(url))
+				report(launchBrowser(url, labels))
 			}
 			for {
 				select {
+				case <-svc.AddressChanged():
+					next, err := updateAddress()
+					if next != "" {
+						url = next
+						open.SetTooltip(url)
+					}
+					report(err)
 				case <-open.ClickedCh:
-					report(openWorkspace(url))
+					report(launchBrowser(url, labels))
 				case <-auto.ClickedCh:
 					if err := setLogin(exe, !auto.Checked()); err != nil {
 						showError(err)
