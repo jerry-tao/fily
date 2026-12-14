@@ -7,6 +7,7 @@ import (
 	"path"
 	"path/filepath"
 
+	"github.com/jerry-tao/fily/pkg/audit"
 	"github.com/jerry-tao/fily/pkg/db"
 	"golang.org/x/net/webdav"
 )
@@ -17,6 +18,20 @@ func ToWebDAVFileSystem(fs FileSystem) webdav.FileSystem {
 		return &bucketDAV{webDAVFileSystem: adapter, buckets: buckets}
 	}
 	return adapter
+}
+
+// DAVBuckets extends the standard adapter with staged transfers and a
+// request-local view of the same buckets.
+type DAVBuckets interface {
+	webdav.FileSystem
+	BeginTransfer(method, source, destination string) (*DAVTransfer, error)
+	WithActor(audit.Actor) DAVBuckets
+}
+
+func (w *bucketDAV) WithActor(actor audit.Actor) DAVBuckets {
+	scoped := *w.buckets
+	scoped.actor = actor
+	return &bucketDAV{webDAVFileSystem: &webDAVFileSystem{fs: &scoped}, buckets: &scoped}
 }
 
 var _ webdav.FileSystem = &webDAVFileSystem{}
@@ -30,7 +45,9 @@ func (w *webDAVFileSystem) Mkdir(ctx context.Context, name string, perm os.FileM
 }
 
 // MKCOL creates exactly one directory. Other Fily callers use recursive Mkdir.
-func (w *bucketDAV) Mkdir(ctx context.Context, name string, perm os.FileMode) error {
+func (w *bucketDAV) Mkdir(ctx context.Context, name string, perm os.FileMode) (err error) {
+	event := audit.File(w.buckets.actor, "mkdir", name)
+	defer func() { event.Record(err) }()
 	publishMu.Lock()
 	defer publishMu.Unlock()
 	if err := ctx.Err(); err != nil {
@@ -44,6 +61,7 @@ func (w *bucketDAV) Mkdir(ctx context.Context, name string, perm os.FileMode) er
 	if err != nil {
 		return err
 	}
+	event.BucketID = target.index.BucketID
 	if !parent.IsDir() {
 		return os.ErrNotExist
 	}

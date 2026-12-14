@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jerry-tao/fily/pkg/audit"
 	"github.com/jerry-tao/fily/pkg/cron"
 	"github.com/jerry-tao/fily/pkg/db"
 	"github.com/jerry-tao/fily/pkg/fs"
@@ -59,6 +60,7 @@ func (s *Service) reloadBuckets() error {
 		return err
 	}
 	s.hashAllFiles.Store(general.Bool("hash_all_files"))
+	audit.SetEnabled(general.Bool("audit_log"))
 	syncSettings, err := settings.Get("Sync")
 	if err != nil {
 		return err

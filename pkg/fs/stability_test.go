@@ -46,6 +46,7 @@ func TestIndexDefersActiveCopy(t *testing.T) {
 				}
 			}()
 			index := NewFS(store)
+			events := captureAudit(t)
 			if partial {
 				indexed, retry, err := IndexBucketPaths(store, &b, PathChanges{"copy.bin": false}, false)
 				close(stop)
@@ -59,6 +60,12 @@ func TestIndexDefersActiveCopy(t *testing.T) {
 				require.NoError(t, <-done)
 				require.ErrorIs(t, err, ErrFileChanging)
 			}
+			log := events()
+			require.Len(t, log, 3)
+			require.Equal(t, "/copy.bin", log[1].Path)
+			require.Equal(t, "deferred", log[1].Status)
+			require.Equal(t, "deferred", log[2].Status)
+			require.Equal(t, 1, log[2].Counts.Deferred)
 			previous, err := store.GetFile(b.ID, "/copy.bin")
 			if partial {
 				require.NoError(t, err)

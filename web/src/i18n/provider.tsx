@@ -51,6 +51,7 @@ const titles: Record<string, Message> = {
   "/music": "音乐库",
   "/music/player": "播放器",
   "/settings": "设置",
+  "/settings/audit": "文件审计日志",
   "/settings/faces": "人脸识别",
   "/settings/keys": "密钥管理",
   "/settings/listen": "监听地址",

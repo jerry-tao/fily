@@ -35,6 +35,7 @@ const config: NextConfig = desktop ? {
         destination: `${backend}/api/system/sync-key/export`,
       },
       { source: "/api/system/dirs", destination: `${backend}/api/system/dirs` },
+      { source: "/api/system/audit-logs", destination: `${backend}/api/system/audit-logs` },
       { source: "/api/system/notifications", destination: `${backend}/api/system/notifications` },
       {
         source: "/api/system/notifications/:id(\\d+)",

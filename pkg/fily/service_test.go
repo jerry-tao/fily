@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jerry-tao/fily/pkg/audit"
 	"github.com/jerry-tao/fily/pkg/cron"
 	"github.com/jerry-tao/fily/pkg/db"
 	"github.com/jerry-tao/fily/pkg/eventbus"
@@ -70,6 +71,15 @@ func TestNewService(t *testing.T) {
 		require.Equal(t, want, resp.StatusCode, path)
 	}
 	api := http.NewAPIImpl(s.db)
+	setAudit := func(enabled bool) {
+		t.Helper()
+		require.NoError(t, api.UpdateSetting(&settings.Setting{Group: "General",
+			Items: []*settings.SettingItem{{Key: "audit_log", Value: enabled}}}))
+		require.Equal(t, enabled, audit.Enabled())
+	}
+	auditPath := filepath.Join(root, "logs", "audit.log")
+	require.NoFileExists(t, auditPath)
+	setAudit(true)
 	bucket := &db.Bucket{
 		Name:     "test100",
 		Location: realPath2,
@@ -92,6 +102,8 @@ func TestNewService(t *testing.T) {
 		require.Equal(t, want, string(data))
 	}
 	checkMirror("backup after reload")
+	require.FileExists(t, auditPath)
+	setAudit(false)
 	oldRoot := bucket.Location
 	bucket.Location = t.TempDir()
 	require.NoError(t, os.Rename(filepath.Join(oldRoot, fs.BucketMarkerName), filepath.Join(bucket.Location, fs.BucketMarkerName)))
@@ -174,15 +186,18 @@ func TestHashPolicyUpgradeAndSettings(t *testing.T) {
 	}
 	values := get()
 	require.Equal(t, false, values["hashAllFiles"])
+	require.Equal(t, false, values["auditLog"])
 	require.Equal(t, true, values["duplicatesEnabled"])
 	require.Equal(t, "*/5 * * * *", values["indexBucket"])
-	update(`{"task":"indexBucket","schedule":"*/5 * * * *","hashAllFiles":true}`)
+	update(`{"task":"indexBucket","schedule":"*/5 * * * *","hashAllFiles":true,"auditLog":true}`)
 	require.NoError(t, settings.DeInit())
 	require.NoError(t, settings.Initialize(root))
 	require.NoError(t, settings.Register(*defaultSettings["General"]))
 	update(`{"task":"indexBucket","schedule":"0 * * * *"}`)
 	require.Equal(t, true, get()["hashAllFiles"])
-	update(`{"task":"indexBucket","schedule":"0 * * * *","hashAllFiles":false}`)
+	require.Equal(t, true, get()["auditLog"])
+	update(`{"task":"indexBucket","schedule":"0 * * * *","hashAllFiles":false,"auditLog":false}`)
 	require.Equal(t, false, get()["hashAllFiles"])
+	require.Equal(t, false, get()["auditLog"])
 	require.Equal(t, true, get()["duplicatesEnabled"])
 }

@@ -20,6 +20,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/jerry-tao/fily/pkg/audit"
 	"github.com/jerry-tao/fily/pkg/db"
 	"github.com/jerry-tao/fily/pkg/fs"
 )
@@ -429,7 +430,20 @@ func (s *Service) applyOne(ctx context.Context, account int, item EditItem, r *E
 		return errors.New("磁盘上的同一字段已更改")
 	}
 	if len(changes) > 0 {
-		if err = t.write(ctx, s, changes); err != nil {
+		previous := t.info
+		err = t.write(ctx, s, changes)
+		if audit.Enabled() {
+			event := audit.Event{Actor: audit.Actor{Source: "music", AccountID: account}, Action: "modify",
+				Bucket: t.audio.bucket.Name, BucketID: t.target.BucketID, Path: t.target.Path, Before: audit.Snapshot(previous)}
+			event.Before.FileID = t.target.ID
+			if err == nil {
+				event.After = audit.Snapshot(t.info)
+				event.After.FileID = t.target.ID
+				event.After.Checksum = hex.EncodeToString(t.checksum)
+			}
+			event.Record(err)
+		}
+		if err != nil {
 			return err
 		}
 	}

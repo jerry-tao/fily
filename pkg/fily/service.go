@@ -12,6 +12,7 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/jerry-tao/fily/pkg/audit"
 	"github.com/jerry-tao/fily/pkg/cron"
 	"github.com/jerry-tao/fily/pkg/db"
 	"github.com/jerry-tao/fily/pkg/eventbus"
@@ -170,9 +171,11 @@ func (s *Service) Start(addr string, staticFS iofs.FS) error {
 		s.media.Close()
 		return err
 	}
+	audit.Init(s.root)
 	s.fs = fs.NewFSWithHashPolicy(s.db, s.hashAllFiles.Load)
 	if err := s.reloadBuckets(); err != nil {
 		s.stopBucketJobs()
+		audit.Close()
 		s.music.Close()
 		s.media.Close()
 		return err
@@ -198,6 +201,7 @@ func (s *Service) Start(addr string, staticFS iofs.FS) error {
 
 	if err := s.startHTTPServer(addr, staticFS, needsSetup); err != nil {
 		s.stopBucketJobs()
+		audit.Close()
 		s.music.Close()
 		s.media.Close()
 		return err
@@ -250,6 +254,7 @@ func (s *Service) startHTTPServer(addr string, staticFS iofs.FS, needsSetup bool
 	httpService.Register("/api/media/", s.auth.Protect(http.NewMediaAPI(s.media, s.bucketIndexing)))
 	httpService.Register("/api/photos/people/", s.auth.Protect(http.NewPeopleAPI(s.people)))
 	httpService.Register("/api/photos/", s.auth.Protect(http.NewPhotosAPI(photoService)))
+	httpService.RegisterAuditLogs(s.auth, s.root)
 	httpService.Register("/api/", s.auth.Protect(api))
 
 	file := http.NewFileService(s.fs)
@@ -348,6 +353,7 @@ func (s *Service) Stop() error {
 	if err != nil {
 		log.Error("close db fail:", err)
 	}
+	audit.Close()
 	s.output.Close()
 
 	return err

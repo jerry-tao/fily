@@ -1,6 +1,7 @@
 {
   "已有账户，请登录": "An account already exists. Sign in to continue.",
-  "仅管理员可以修改监听地址": "Only administrators can change the listen address.",
+  "仅管理员可以执行此操作": "Only administrators can perform this action.",
+  "无法读取审计日志": "Unable to read the audit logs.",
   "请输入有效的监听 IP 地址": "Enter a valid IP address to listen on.",
   "端口须为 1 至 65535 之间的整数": "Enter a port number between 1 and 65535.",
   "无法监听该地址，请检查本机 IP 和端口是否可用": "Can’t listen on that address. Check that the IP belongs to this computer and the port is available.",

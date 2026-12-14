@@ -48,6 +48,8 @@ func (c *IndexChanges) record(name string, before, after *db.File) {
 // IndexBucketPaths reconciles the selected files and directory subtrees. Paths
 // use slash separators and are relative to the bucket, with no leading slash.
 func IndexBucketPaths(database db.Database, bucket *db.Bucket, paths PathChanges, hashAll bool) (indexed, retry []string, err error) {
+	scan := beginScan(bucket, "incremental")
+	defer func() { scan.finish(err) }()
 	if err := CheckBucketMarker(bucket.Location, bucket.MarkerID); err != nil {
 		return nil, nil, err
 	}
@@ -59,6 +61,7 @@ func IndexBucketPaths(database db.Database, bucket *db.Bucket, paths PathChanges
 	for _, rel := range slices.Sorted(maps.Keys(paths)) {
 		local, err := filepath.Localize(rel)
 		if err != nil || !filepath.IsLocal(local) || local == "." {
+			scan.entry("/"+rel, nil, nil, ErrInvalidPath)
 			return nil, nil, ErrInvalidPath
 		}
 		if coveredByParent(paths, rel) {
@@ -70,14 +73,17 @@ func IndexBucketPaths(database db.Database, bucket *db.Bucket, paths PathChanges
 		err = collectChangedPath(bucket, rel, local, paths[rel], tree, parents)
 		if err != nil {
 			if os.IsNotExist(err) {
+				scan.entry("/"+rel, nil, nil, ErrFileChanging)
 				retry = append(retry, "/"+rel)
 			} else {
+				scan.entry("/"+rel, nil, nil, err)
 				scanErr = errors.Join(scanErr, fmt.Errorf("read %s: %w", rel, err))
 			}
 			continue
 		}
 		rows, err := database.IndexedSubtree(bucket.ID, "/"+rel)
 		if err != nil {
+			scan.entry("/"+rel, nil, nil, err)
 			return nil, nil, err
 		}
 		files = append(files, rows...)
@@ -89,6 +95,7 @@ func IndexBucketPaths(database db.Database, bucket *db.Bucket, paths PathChanges
 		if err == nil {
 			files = append(files, row)
 		} else if !errors.Is(err, sql.ErrNoRows) {
+			scan.entry(key, nil, nil, err)
 			return nil, nil, err
 		}
 	}
@@ -96,7 +103,7 @@ func IndexBucketPaths(database db.Database, bucket *db.Bucket, paths PathChanges
 		return nil, nil, err
 	}
 	d := dbb{db: database, bucket: bucket, hashAll: hashAll, incremental: true}
-	indexed, changing, err := d.reconcile(indexes, files, revision)
+	indexed, changing, err := d.reconcile(indexes, files, revision, scan)
 	return indexed, append(retry, changing...), errors.Join(scanErr, err)
 }
 

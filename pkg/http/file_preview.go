@@ -134,9 +134,13 @@ func (s *FileService) servePreview(w http.ResponseWriter, r *http.Request, info 
 			content = bytes.NewReader(data)
 		}
 	}
-	w.Header().Set("Content-Type", format.mediaType)
+	setPreviewHeaders(w, name, format.mediaType)
+	http.ServeContent(w, r, name, info.ModTime(), content)
+}
+
+func setPreviewHeaders(w http.ResponseWriter, name, mediaType string) {
+	w.Header().Set("Content-Type", mediaType)
 	w.Header().Set("Content-Disposition", mime.FormatMediaType("inline", map[string]string{"filename": name}))
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Content-Security-Policy", "sandbox; default-src 'none'; style-src 'unsafe-inline'")
-	http.ServeContent(w, r, name, info.ModTime(), content)
 }

@@ -27,6 +27,7 @@ func (s *APIService) schedules(w http.ResponseWriter, r *http.Request) {
 		for _, setting := range groups {
 			if setting.Group == "General" {
 				result["hashAllFiles"] = setting.Bool("hash_all_files")
+				result["auditLog"] = setting.Bool("audit_log")
 			}
 			if setting.Group == "Duplicates" {
 				result["duplicatesEnabled"] = setting.Bool("enabled")
@@ -45,6 +46,7 @@ func (s *APIService) schedules(w http.ResponseWriter, r *http.Request) {
 		Task, Schedule string
 		Enabled        *bool
 		HashAllFiles   *bool
+		AuditLog       *bool
 		SimilarImages  *bool
 	}
 	if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
@@ -60,6 +62,9 @@ func (s *APIService) schedules(w http.ResponseWriter, r *http.Request) {
 	items := []*settings.SettingItem{{Key: field.key, Value: spec}}
 	if input.Task == "indexBucket" && input.HashAllFiles != nil {
 		items = append(items, &settings.SettingItem{Key: "hash_all_files", Value: *input.HashAllFiles})
+	}
+	if input.Task == "indexBucket" && input.AuditLog != nil {
+		items = append(items, &settings.SettingItem{Key: "audit_log", Value: *input.AuditLog})
 	}
 	if input.Task == "detectDuplicates" && input.Enabled != nil {
 		items = append(items, &settings.SettingItem{Key: "enabled", Value: *input.Enabled})

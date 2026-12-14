@@ -190,7 +190,7 @@ func (a *Auth) protect(next http.Handler, adminOnly bool) http.Handler {
 			return
 		}
 		if adminOnly && !user.IsAdmin {
-			jsonResponse(403, Error{Code: 403, Err: "仅管理员可以修改监听地址"}, w)
+			jsonResponse(403, Error{Code: 403, Err: "仅管理员可以执行此操作"}, w)
 			return
 		}
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), accountContextKey{}, user.ID)))

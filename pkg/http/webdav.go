@@ -26,15 +26,16 @@ func NewWebDAVServer(prefix string, files webdav.FileSystem) http.Handler {
 		},
 		LockSystem: webdav.NewMemLS(),
 	}
-	buckets, ok := files.(interface {
-		BeginTransfer(method, source, destination string) (*fs.DAVTransfer, error)
-	})
+	buckets, ok := files.(fs.DAVBuckets)
 	if !ok {
 		return &handler
 	}
 	handler.Prefix = strings.TrimSuffix(prefix, "/")
 	var mkdirMu sync.Mutex
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		local := handler
+		files := buckets.WithActor(fileActor(r, "webdav"))
+		local.FileSystem = files
 		if r.Method == "MKCOL" {
 			// Let concurrent creates observe the prior result before x/net takes
 			// its temporary DAV lock. Explicit LOCK tokens are still checked.
@@ -42,7 +43,6 @@ func NewWebDAVServer(prefix string, files webdav.FileSystem) http.Handler {
 			defer mkdirMu.Unlock()
 		}
 		if r.Method == http.MethodPut {
-			local := handler
 			put := &davPut{FileSystem: files, ResponseWriter: w}
 			local.FileSystem = put
 			// Always stream through the staged file's ReadFrom so an interrupted
@@ -53,7 +53,7 @@ func NewWebDAVServer(prefix string, files webdav.FileSystem) http.Handler {
 			return
 		}
 		if r.Method != "COPY" && r.Method != "MOVE" {
-			handler.ServeHTTP(w, r)
+			local.ServeHTTP(w, r)
 			return
 		}
 		dst, err := url.Parse(r.Header.Get("Destination"))
@@ -76,13 +76,12 @@ func NewWebDAVServer(prefix string, files webdav.FileSystem) http.Handler {
 			http.Error(w, "Invalid resource path", http.StatusForbidden)
 			return
 		}
-		transfer, err := buckets.BeginTransfer(r.Method, source, destination)
+		transfer, err := files.BeginTransfer(r.Method, source, destination)
 		if err != nil {
 			writeTransferError(w, err)
 			return
 		}
 		defer transfer.Close()
-		local := handler
 		local.FileSystem = transfer
 		if r.Method == "MOVE" {
 			local.ServeHTTP(w, r)

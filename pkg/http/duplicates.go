@@ -46,7 +46,8 @@ func (s *APIService) RegisterDuplicates(database db.Database, scan func() error)
 		}
 		var report db.DuplicateReport
 		if r.Method == http.MethodPost {
-			report, err = cleaner.Clean(id)
+			account, _ := r.Context().Value(accountContextKey{}).(int)
+			report, err = cleaner.CleanAs(id, account)
 		} else {
 			report, err = database.Duplicates().Report(id)
 		}

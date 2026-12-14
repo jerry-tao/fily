@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jerry-tao/fily/pkg/audit"
 	"github.com/jerry-tao/fily/pkg/db"
 	"github.com/jerry-tao/fily/pkg/log"
 	"github.com/jerry-tao/fily/pkg/util"
@@ -92,6 +93,7 @@ type dbb struct {
 }
 
 type dbf struct {
+	event         *audit.Event
 	db            db.Database
 	f             *os.File
 	file          *db.File
@@ -169,9 +171,17 @@ func (d *dbf) Read(bytes []byte) (int, error) {
 	return d.f.Read(bytes)
 }
 
-func (d *dbf) Close() error {
+func (d *dbf) Close() (err error) {
 	if d.callback == nil {
 		return d.f.Close()
+	}
+	if d.event != nil {
+		defer func() {
+			if err != nil {
+				d.event.Record(err)
+			}
+			d.event = nil
+		}()
 	}
 	defer os.Remove(d.f.Name())
 	if err := d.f.Close(); err != nil {
@@ -281,8 +291,14 @@ func (d *dbb) storeFile(file *dbf, target string, overwrite bool) error {
 	file.file.Size = info.Size()
 	file.file.ModTime = info.ModTime()
 	file.file.Mod = info.Mode()
-	return d.install(staged, target, overwrite, false, func(publish func() error) error {
-		return d.db.StoreUploadedFile(file.file, publish)
+	return d.install(staged, target, overwrite, false, file.event, func(publish func() error) error {
+		if err := d.db.StoreUploadedFile(file.file, publish); err != nil {
+			return err
+		}
+		if file.event != nil {
+			file.event.After = indexedState(file.file)
+		}
+		return nil
 	})
 }
 
@@ -355,17 +371,38 @@ func (d *dbb) MkdirAll(name string, perm fs.FileMode) error {
 	return nil
 }
 
-// TODO final used for implements trash, not implemented yet.
-func (d *dbb) RemoveAll(file string, final bool) error {
+func (d *dbb) removeAll(file string, event audit.Event) (err error) {
 	publishMu.Lock()
 	defer publishMu.Unlock()
 	defer treeRevision.Add(1)
+	event.BucketID = d.bucket.ID
+	event.Path = path.Clean("/" + d.cleanName(file))
+	defer func() { event.Record(err) }()
 	target, err := resolveDAVPath(d, file, false)
 	if err != nil {
 		return err
 	}
-	if _, err := d.Stat(file); err != nil {
+	info, err := d.Stat(file)
+	if err != nil {
 		return err
+	}
+	var children []*db.File
+	if audit.Enabled() {
+		current := info.(*dbs)
+		event.Before = indexedState(current.file)
+		if current.stat.Size() != current.file.Size || !current.stat.ModTime().Equal(current.file.ModTime) {
+			// An external edit may still be waiting for the next scan.
+			event.Before = audit.Snapshot(current.stat)
+			event.Before.FileID = current.file.ID
+		}
+		if info.IsDir() {
+			// The index is gone after deletion. Snapshot descendants only for
+			// audited recursive deletes, without making an audit failure fatal.
+			children, err = d.db.IndexedSubtree(d.bucket.ID, event.Path)
+			if err != nil {
+				log.Error("audit deleted subtree: ", err)
+			}
+		}
 	}
 	if err := CheckBucketMarker(d.bucket.Location, d.bucket.MarkerID); err != nil {
 		return err
@@ -373,7 +410,18 @@ func (d *dbb) RemoveAll(file string, final bool) error {
 	if err := os.RemoveAll(target); err != nil {
 		return err
 	}
-	return d.db.DeleteFileTree(d.bucket.ID, path.Clean("/"+d.cleanName(file)))
+	if err := d.db.DeleteFileTree(d.bucket.ID, event.Path); err != nil {
+		event.Status = "index_failed"
+		return err
+	}
+	for _, file := range children {
+		if file.Path != event.Path {
+			child := event
+			child.Path, child.Before = file.Path, indexedState(file)
+			child.Record(nil)
+		}
+	}
+	return nil
 }
 
 func (d *dbb) cleanName(name string) string {
@@ -450,7 +498,9 @@ type IndexIssues []db.NotificationDetail
 func (issues IndexIssues) Error() string { return issues.Unwrap().Error() }
 func (issues IndexIssues) Unwrap() error { return IndexFailures(len(issues)) }
 
-func (d *dbb) Index() error {
+func (d *dbb) Index() (err error) {
+	scan := beginScan(d.bucket, "full")
+	defer func() { scan.finish(err) }()
 	if err := CheckBucketMarker(d.bucket.Location, d.bucket.MarkerID); err != nil {
 		return err
 	}
@@ -468,7 +518,7 @@ func (d *dbb) Index() error {
 		log.Println(err)
 		return err
 	}
-	_, retry, err := d.reconcile(indexes, files, revision)
+	_, retry, err := d.reconcile(indexes, files, revision, scan)
 	if len(retry) > 0 {
 		return errors.Join(err, DeferredPaths(retry))
 	}
@@ -477,11 +527,12 @@ func (d *dbb) Index() error {
 
 // Reconcile a complete snapshot of the selected paths. Only changed regular
 // files need a second observation; all of them share one quiet interval.
-func (d *dbb) reconcile(indexes map[string]os.FileInfo, files []*db.File, revision uint64) (indexed, retry []string, err error) {
+func (d *dbb) reconcile(indexes map[string]os.FileInfo, files []*db.File, revision uint64, scan *scanAudit) (indexed, retry []string, err error) {
 	dbfiles := make(map[string]*db.File, len(files))
 	for _, file := range files {
 		if _, ok := indexes[file.Path]; !ok {
-			if err := d.removeMissingIndexEntry(file, revision); err != nil {
+			if err := d.removeMissingIndexEntry(file, revision, scan); err != nil {
+				scan.entry(file.Path, file, nil, err)
 				return nil, nil, err
 			}
 		} else {
@@ -508,7 +559,8 @@ func (d *dbb) reconcile(indexes map[string]os.FileInfo, files []*db.File, revisi
 			if info.IsDir() != dirs {
 				continue
 			}
-			if err := d.indexEntry(file, info, dbfiles[file]); err != nil {
+			if err := d.indexEntry(file, info, dbfiles[file], scan); err != nil {
+				scan.entry(file, dbfiles[file], nil, err)
 				if errors.Is(err, ErrFileChanging) {
 					retry = append(retry, file)
 				} else {
@@ -527,7 +579,7 @@ func (d *dbb) reconcile(indexes map[string]os.FileInfo, files []*db.File, revisi
 }
 
 // A transfer may have published or moved this row since the directory walk.
-func (d *dbb) removeMissingIndexEntry(file *db.File, revision uint64) error {
+func (d *dbb) removeMissingIndexEntry(file *db.File, revision uint64, scan *scanAudit) error {
 	publishMu.Lock()
 	defer publishMu.Unlock()
 	if err := CheckBucketMarker(d.bucket.Location, d.bucket.MarkerID); err != nil {
@@ -548,6 +600,7 @@ func (d *dbb) removeMissingIndexEntry(file *db.File, revision uint64) error {
 	if err := d.db.DeleteFile(file.ID); err != nil {
 		return err
 	}
+	scan.entry(file.Path, file, nil, nil)
 	d.changes.record(file.Path, file, nil)
 	return nil
 }
@@ -592,8 +645,9 @@ func (d *dbb) indexCurrent(info os.FileInfo, existing *db.File) bool {
 		(info.IsDir() || (existing.Size == info.Size() && (!d.hashAll || len(existing.Checksum) == 8)))
 }
 
-func (d *dbb) indexEntry(file string, info os.FileInfo, existing *db.File) error {
+func (d *dbb) indexEntry(file string, info os.FileInfo, existing *db.File, scan *scanAudit) error {
 	if d.indexCurrent(info, existing) {
+		scan.entry(file, existing, existing, nil)
 		return nil
 	}
 
@@ -656,6 +710,7 @@ func (d *dbb) indexEntry(file string, info os.FileInfo, existing *db.File) error
 		err = d.db.UpdateFile(entry)
 	}
 	if err == nil {
+		scan.entry(file, existing, entry, nil)
 		d.changes.record(file, existing, entry)
 	}
 	return err

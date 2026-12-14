@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/jerry-tao/fily/pkg/audit"
 	"github.com/jerry-tao/fily/pkg/db"
 	"github.com/jerry-tao/fily/pkg/log"
 	"github.com/zeebo/xxh3"
@@ -172,6 +173,10 @@ func (c *DuplicateCleaner) remove(keep, copy *verifiedDuplicate, group db.Duplic
 }
 
 func (c *DuplicateCleaner) Clean(id int64) (db.DuplicateReport, error) {
+	return c.CleanAs(id, 0)
+}
+
+func (c *DuplicateCleaner) CleanAs(id int64, accountID int) (db.DuplicateReport, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	store := c.DB.Duplicates()
@@ -195,25 +200,38 @@ func (c *DuplicateCleaner) Clean(id int64) (db.DuplicateReport, error) {
 			if file.Result == "已删除" || file.Result == "已移出索引" {
 				continue
 			}
+			event := audit.Event{Actor: audit.Actor{Source: "duplicates", AccountID: accountID},
+				Action: "delete", BucketID: file.BucketID, Bucket: file.Bucket, Path: file.Path}
 			err := keepErr
 			if err != nil {
 				file.Result = "已跳过，保留文件无法核实"
+				event.Status = "skipped"
 			} else {
 				var copy *verifiedDuplicate
 				copy, err = c.verify(*file, group, buckets)
 				if errors.Is(err, sql.ErrNoRows) {
 					file.Result = "已移出索引"
+					event.Status = "skipped"
+					event.Record(err)
 					continue
 				}
 				if err == nil {
+					if audit.Enabled() {
+						event.Before = audit.Snapshot(copy.info)
+						event.Before.FileID = file.ID
+					}
 					err = c.remove(keep, copy, group)
+				} else {
+					event.Status = "skipped"
 				}
 				if err == nil {
 					file.Result = "已删除"
+					event.Record(nil)
 					continue
 				}
 				file.Result = "已跳过，" + err.Error()
 			}
+			event.Record(err)
 			log.Warnf("duplicate cleanup %s%s: %v", file.Bucket, file.Path, err)
 			report.State = "partial"
 		}

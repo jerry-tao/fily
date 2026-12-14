@@ -10,6 +10,7 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/jerry-tao/fily/pkg/audit"
 	"github.com/jerry-tao/fily/pkg/db"
 	"golang.org/x/net/webdav"
 )
@@ -79,13 +80,21 @@ var treeRevision atomic.Uint64
 
 // Keep the old tree on the same volume until both the disk rename and SQLite
 // commit succeed. If recovery itself fails, retain the backup for recovery.
-func (dst davTarget) publish(incoming string, movedFrom *db.FileTreePath, files []*db.File, overwrite, replaceTree bool) error {
-	return dst.bucket.install(incoming, dst.disk, overwrite, replaceTree, func(publish func() error) error {
-		return dst.bucket.db.PublishFileTree(dst.index, movedFrom, files, publish)
+func (dst davTarget) publish(incoming string, movedFrom *db.FileTreePath, files []*db.File, overwrite, replaceTree bool, event *audit.Event) error {
+	return dst.bucket.install(incoming, dst.disk, overwrite, replaceTree, event, func(publish func() error) error {
+		if err := dst.bucket.db.PublishFileTree(dst.index, movedFrom, files, publish); err != nil {
+			return err
+		}
+		if audit.Enabled() {
+			if current, err := dst.bucket.db.GetFile(dst.index.BucketID, dst.index.Path); err == nil {
+				event.After = indexedState(current)
+			}
+		}
+		return nil
 	})
 }
 
-func (b *dbb) install(incoming, target string, overwrite, replaceTree bool, store func(func() error) error) error {
+func (b *dbb) install(incoming, target string, overwrite, replaceTree bool, event *audit.Event, store func(func() error) error) error {
 	if err := b.makeSureTmpDirExist(); err != nil {
 		return err
 	}
@@ -103,6 +112,12 @@ func (b *dbb) install(incoming, target string, overwrite, replaceTree bool, stor
 			return err
 		}
 		if info, err := os.Lstat(target); err == nil {
+			if event != nil && audit.Enabled() {
+				event.Before = audit.Snapshot(info)
+				if overwrite && event.Action == "upload" {
+					event.Action = "modify"
+				}
+			}
 			if !replaceTree && info.IsDir() {
 				return os.ErrInvalid
 			}
@@ -122,6 +137,11 @@ func (b *dbb) install(incoming, target string, overwrite, replaceTree bool, stor
 		installed = true
 		return nil
 	})
+	if err == nil && event != nil {
+		// Record only committed writes, before a concurrent replacement or
+		// deletion can publish another version of this path.
+		event.Record(nil)
+	}
 	if err != nil {
 		if installed {
 			if undo := os.Rename(target, incoming); undo != nil {
@@ -138,7 +158,14 @@ func (b *dbb) install(incoming, target string, overwrite, replaceTree bool, stor
 	return err
 }
 
-func (fs *fsDB) renameTree(source, target string, overwrite, replaceTree bool) error {
+func (fs *fsDB) renameTree(source, target string, overwrite, replaceTree bool) (err error) {
+	event := audit.File(fs.actor, "move", target)
+	event.From = source
+	defer func() {
+		if err != nil {
+			event.Record(err)
+		}
+	}()
 	src, err := fs.transferTarget(source, false)
 	if err != nil {
 		return err
@@ -150,7 +177,8 @@ func (fs *fsDB) renameTree(source, target string, overwrite, replaceTree bool) e
 	if treeContains(src.disk, dst.disk) || treeContains(dst.disk, src.disk) {
 		return os.ErrInvalid
 	}
-	return dst.publish(src.disk, &src.index, nil, overwrite, replaceTree)
+	event.BucketID = dst.index.BucketID
+	return dst.publish(src.disk, &src.index, nil, overwrite, replaceTree, &event)
 }
 
 // DAVTransfer keeps x/net/webdav's protocol and lock checks, while isolating
@@ -159,6 +187,7 @@ type DAVTransfer struct {
 	webdav.FileSystem
 	fs          *fsDB
 	dst         davTarget
+	source      string
 	destination string
 	stage       string
 	overwrite   bool
@@ -182,7 +211,7 @@ func (w *bucketDAV) BeginTransfer(method, source, destination string) (*DAVTrans
 	if treeContains(src.disk, dst.disk) || treeContains(dst.disk, src.disk) {
 		return nil, os.ErrInvalid
 	}
-	t := &DAVTransfer{FileSystem: w, fs: fs, dst: dst, destination: path.Clean(destination)}
+	t := &DAVTransfer{FileSystem: w, fs: fs, dst: dst, source: source, destination: path.Clean(destination)}
 	if method == "COPY" {
 		if err := dst.bucket.makeSureTmpDirExist(); err != nil {
 			return nil, err
@@ -270,10 +299,17 @@ func (t *DAVTransfer) Rename(_ context.Context, source, destination string) erro
 	return t.fs.renameTree(source, destination, t.overwrite, true)
 }
 
-func (t *DAVTransfer) CommitCopy(ctx context.Context) error {
+func (t *DAVTransfer) CommitCopy(ctx context.Context) (err error) {
+	event := audit.File(t.fs.actor, "copy", t.destination)
+	event.BucketID, event.From = t.dst.index.BucketID, t.source
+	defer func() {
+		if err != nil {
+			event.Record(err)
+		}
+	}()
 	content := filepath.Join(t.stage, "content")
 	var files []*db.File
-	err := filepath.Walk(content, func(name string, info os.FileInfo, err error) error {
+	err = filepath.Walk(content, func(name string, info os.FileInfo, err error) error {
 		if err != nil {
 			return err
 		}
@@ -303,5 +339,5 @@ func (t *DAVTransfer) CommitCopy(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	return t.dst.publish(content, nil, files, t.overwrite, true)
+	return t.dst.publish(content, nil, files, t.overwrite, true, &event)
 }

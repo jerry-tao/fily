@@ -10,6 +10,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/jerry-tao/fily/pkg/audit"
 	"github.com/jerry-tao/fily/pkg/db"
 	"github.com/jerry-tao/fily/pkg/log"
 )
@@ -27,12 +28,23 @@ func NewFS(db db.Database) IndexedFileSystem {
 
 // NewFSWithHashPolicy snapshots the current policy at the start of each bucket operation.
 func NewFSWithHashPolicy(db db.Database, hashAll func() bool) IndexedFileSystem {
-	return &fsDB{db: db, hashAll: hashAll}
+	return &fsDB{db: db, hashAll: hashAll, actor: audit.Actor{Source: "filesystem"}}
 }
 
 type fsDB struct {
+	actor   audit.Actor
 	hashAll func() bool
 	db      db.Database
+}
+
+// WithActor keeps request identity off the shared filesystem.
+func WithActor(files FileSystem, actor audit.Actor) FileSystem {
+	if f, ok := files.(*fsDB); ok {
+		scoped := *f
+		scoped.actor = actor
+		return &scoped
+	}
+	return files
 }
 
 var ErrInvalidPath = errors.New("invalid path")
@@ -46,6 +58,14 @@ func (fs *fsDB) Rename(source, target string) error {
 }
 
 func (fs *fsDB) OpenFile(name string, flag int, perm os.FileMode) (File, error) {
+	f, err := fs.openFile(name, flag, perm)
+	if flag&(os.O_CREATE|os.O_TRUNC) != 0 {
+		fs.trackUpload(name, f, err)
+	}
+	return f, err
+}
+
+func (fs *fsDB) openFile(name string, flag int, perm os.FileMode) (File, error) {
 	name = strings.TrimPrefix(name, "/")
 	if name == "" {
 		if flag&(os.O_CREATE|os.O_TRUNC) != 0 {
@@ -136,6 +156,7 @@ func (fs *fsDB) IndexBucket(bucket string) error {
 func (fs *fsDB) IndexBucketChanges(bucket string) (IndexChanges, error) {
 	b, err := fs.db.GetBucketByName(bucket)
 	if err != nil {
+		audit.Event{Actor: audit.Actor{Source: "full"}, Action: "scan", Bucket: bucket}.Record(err)
 		return IndexChanges{}, err
 	}
 	var changes IndexChanges
@@ -145,7 +166,15 @@ func (fs *fsDB) IndexBucketChanges(bucket string) (IndexChanges, error) {
 	return changes, err
 }
 
-func (fs *fsDB) Copy(source string, target string) error {
+func (fs *fsDB) Copy(source string, target string) (err error) {
+	event := audit.File(fs.actor, "copy", target)
+	event.From = source
+	var staged bool
+	defer func() {
+		if !staged {
+			event.Record(err)
+		}
+	}()
 	sourceBucket, err := fs.bucket(source)
 	if err != nil {
 		return err
@@ -158,6 +187,7 @@ func (fs *fsDB) Copy(source string, target string) error {
 	if err != nil {
 		return err
 	}
+	event.BucketID = targetBucket.bucket.ID
 	targetFile, err := targetBucket.Stat(target)
 	if sourceFile.IsDir() {
 		if err != nil {
@@ -182,9 +212,13 @@ func (fs *fsDB) Copy(source string, target string) error {
 		return err
 	}
 	defer in.Close()
-	out, err := fs.OpenFile(target, flags, sourceFile.Mode().Perm())
+	out, err := fs.openFile(target, flags, sourceFile.Mode().Perm())
 	if err != nil {
 		return err
+	}
+	staged = true
+	if audit.Enabled() {
+		out.(*dbf).event = &event
 	}
 	if _, err := out.ReadFrom(in); err != nil {
 		_ = out.Close()
@@ -195,7 +229,10 @@ func (fs *fsDB) Copy(source string, target string) error {
 
 // If move target MUST exists and must be a directory.
 // It's not rename.
-func (fs *fsDB) Move(source string, target string) error {
+func (fs *fsDB) Move(source string, target string) (err error) {
+	event := audit.File(fs.actor, "move", path.Join(target, path.Base(source)))
+	event.From = source
+	defer func() { event.Record(err) }()
 	sourceBucket, err := fs.bucket(source)
 	if err != nil {
 		return err
@@ -221,6 +258,7 @@ func (fs *fsDB) Move(source string, target string) error {
 		}
 	}
 	dst := filepath.Join(targetFile.AbsPath(), sourceFile.Name())
+	event.BucketID = targetBucket.bucket.ID
 	if IsBucketMarker(targetBucket.bucket.Location, dst) {
 		return os.ErrPermission
 	}
@@ -228,6 +266,10 @@ func (fs *fsDB) Move(source string, target string) error {
 	if err != nil {
 		return err
 	}
+	if audit.Enabled() {
+		event.After = indexedState(sourceFile.(*dbs).file)
+	}
+	event.Status = "index_failed"
 
 	files, _, err := fs.db.ListFile(targetBucket.bucket.ID, "", sourceBucket.cleanName(source), 0, 0)
 	if err != nil {
@@ -247,6 +289,7 @@ func (fs *fsDB) Move(source string, target string) error {
 		}
 	}
 
+	event.Status = "success"
 	return nil
 }
 
@@ -280,7 +323,9 @@ func (fs *fsDB) WalkFile(root string, walkFn filepath.WalkFunc) error {
 	return nil
 }
 
-func (fs *fsDB) MkdirAll(name string, perm fs.FileMode) error {
+func (fs *fsDB) MkdirAll(name string, perm fs.FileMode) (err error) {
+	event := audit.File(fs.actor, "mkdir", name)
+	defer func() { event.Record(err) }()
 	paths := strings.Split(strings.TrimPrefix(name, "/"), Sep)
 	if len(paths) <= 1 {
 		return &os.PathError{
@@ -295,16 +340,19 @@ func (fs *fsDB) MkdirAll(name string, perm fs.FileMode) error {
 		return err
 	}
 
+	event.BucketID = b.bucket.ID
 	return b.MkdirAll(name, perm)
 }
 
 func (fs *fsDB) RemoveAll(file string) error {
+	event := audit.File(fs.actor, "delete", file)
 	b, err := fs.bucket(file)
 	if err != nil {
+		event.Record(err)
 		return err
 	}
 
-	return b.RemoveAll(file, false)
+	return b.removeAll(file, event)
 }
 
 func (fs *fsDB) Open(name string) (File, error) {
@@ -366,12 +414,28 @@ func (fs *fsDB) Walk(root string, walkFn WalkFunc) error {
 }
 
 func (fs *fsDB) Create(name string) (File, error) {
-	d, err := fs.bucket(name)
-	if err != nil {
-		return nil, err
+	b, err := fs.bucket(name)
+	var f File
+	if err == nil {
+		f, err = b.Create(name)
 	}
+	fs.trackUpload(name, f, err)
+	return f, err
+}
 
-	return d.Create(name)
+// Only Close knows whether the staged write reached both disk and index.
+func (fs *fsDB) trackUpload(name string, f File, err error) {
+	if !audit.Enabled() {
+		return
+	}
+	event := audit.File(fs.actor, "upload", name)
+	if err != nil {
+		event.Record(err)
+		return
+	}
+	stage := f.(*dbf)
+	event.BucketID = stage.file.BucketID
+	stage.event = &event
 }
 
 func (fs *fsDB) bucket(name string) (*dbb, error) {

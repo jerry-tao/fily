@@ -224,6 +224,14 @@ textarea { resize: vertical; }
   white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4;
 }
 .file-preview-text pre:focus-visible { outline: 2px solid #78ae8a; outline-offset: -2px; }
+.audit-logs .panel-bar { flex-wrap: wrap; justify-content: flex-start; }
+.audit-logs .bucket-picker { max-width: 100%; }
+.audit-logs select { min-width: 0; max-width: 100%; }
+.audit-logs .file-preview-stage { border-radius: 0; }
+.audit-logs .file-preview-text pre { font-size: 13px; padding: 16px 20px; }
+.audit-controls, .audit-logs .panel-bar small { color: var(--muted); font-size: 13px; }
+.audit-controls { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 20px; border-top: 1px solid var(--line); }
+.audit-controls button:disabled { cursor: default; }
 .notice { display: block; padding-top: 0; color: var(--green); }
 .upload-progress { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 12px; align-items: baseline; overflow-wrap: anywhere; }
 .upload-progress strong { font-variant-numeric: tabular-nums; }

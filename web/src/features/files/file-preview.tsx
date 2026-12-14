@@ -18,10 +18,9 @@ function PreviewError({ retry }: { retry?: () => void }) {
   );
 }
 
-function TextPreview({ src, name }: { src: string; name: string }) {
-  const tr = useTranslation();
-  const query = useQuery({
-    queryKey: ["text-preview", src],
+export function useTextPreview(src: string, version?: number) {
+  return useQuery({
+    queryKey: ["text-preview", src, version],
     queryFn: async ({ signal }) => {
       const response = await fetchResponse(src, { signal });
       if (response.headers.get("content-type")?.split(";")[0] !== "text/plain") {
@@ -30,12 +29,21 @@ function TextPreview({ src, name }: { src: string; name: string }) {
       return {
         text: await response.text(),
         truncated: response.headers.get("x-preview-truncated") === "1",
+        before: response.headers.get("x-preview-before"),
       };
     },
     retry: false,
     staleTime: Infinity,
     gcTime: 0,
   });
+}
+
+export function TextPreview({ query, name, newestFirst }: {
+  query: ReturnType<typeof useTextPreview>;
+  name: string;
+  newestFirst?: boolean;
+}) {
+  const tr = useTranslation();
   if (query.isPending) return <Loading />;
   if (query.isError) {
     const unsupported = query.error instanceof RequestError && query.error.status === 415;
@@ -52,9 +60,16 @@ function TextPreview({ src, name }: { src: string; name: string }) {
   return (
     <div className="file-preview-text">
       {query.data.truncated && <p role="status">{tr("仅显示文件开头的部分内容，下载原文件可查看全文。")}</p>}
-      <pre tabIndex={0} aria-label={name}>{query.data.text}</pre>
+      <pre tabIndex={0} aria-label={name}>
+        {newestFirst ? query.data.text.trimEnd().split("\n").reverse().join("\n\n") : query.data.text}
+      </pre>
     </div>
   );
+}
+
+function FileTextPreview({ src, name }: { src: string; name: string }) {
+  const query = useTextPreview(src);
+  return <TextPreview query={query} name={name} />;
 }
 
 export function FilePreview({ file, bucket, close }: { file: FileEntry; bucket: string; close: () => void }) {
@@ -67,7 +82,7 @@ export function FilePreview({ file, bucket, close }: { file: FileEntry; bucket: 
     <Dialog title={file.name} className="file-preview-dialog" busy={false} close={close}>
       <div className="file-preview-stage">
         {!file.previewType ? (
-          <TextPreview src={src} name={file.name} />
+          <FileTextPreview src={src} name={file.name} />
         ) : status === "error" ? (
           <PreviewError retry={() => setStatus("loading")} />
         ) : (

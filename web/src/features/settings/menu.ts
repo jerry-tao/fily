@@ -1,4 +1,4 @@
-import { Clock3, FolderCog, KeyRound, Network, ScanFace } from "lucide-react";
+import { Clock3, FileClock, FolderCog, KeyRound, Network, ScanFace } from "lucide-react";
 
 const entries = [
   { href: "/settings/media", name: "媒体来源", description: "管理电影、剧集来源和扫描结果。", icon: FolderCog },
@@ -7,6 +7,12 @@ const entries = [
     name: "任务调度",
     description: "设置文件索引、自动备份和重复文件检测的运行时间。",
     icon: Clock3,
+  },
+  {
+    href: "/settings/audit",
+    name: "文件审计日志",
+    description: "查看上传、修改、删除和扫描记录，下载当前日志或归档。",
+    icon: FileClock,
   },
   {
     href: "/settings/keys",

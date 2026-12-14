@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/fsnotify/fsnotify"
+	"github.com/jerry-tao/fily/pkg/audit"
 	"github.com/jerry-tao/fily/pkg/fs"
 	"github.com/jerry-tao/fily/pkg/log"
 )
@@ -246,7 +247,7 @@ func watchDirectory(ctx context.Context, location, marker string, check <-chan s
 			}
 			for name, op := range events {
 				rel, err := filepath.Rel(root, name)
-				if err != nil || !filepath.IsLocal(rel) || fs.IsBucketStagingPath(rel) || rel == "." {
+				if err != nil || !filepath.IsLocal(rel) || fs.IsBucketStagingPath(rel) || rel == "." || audit.IsOutput(name) {
 					continue
 				}
 				removed := op&(fsnotify.Remove|fsnotify.Rename) != 0

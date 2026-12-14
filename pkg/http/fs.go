@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 
+	"github.com/jerry-tao/fily/pkg/audit"
 	"github.com/jerry-tao/fily/pkg/fs"
 	"github.com/jerry-tao/fily/pkg/log"
 )
@@ -17,6 +18,11 @@ func NewFileService(fs fs.FileSystem) *FileService {
 
 type FileService struct {
 	fs fs.FileSystem
+}
+
+func fileActor(r *http.Request, source string) audit.Actor {
+	account, _ := r.Context().Value(accountContextKey{}).(int)
+	return audit.Actor{Source: source, AccountID: account}
 }
 
 func (s *FileService) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
@@ -67,6 +73,7 @@ func (s *FileService) GetFile(writer http.ResponseWriter, request *http.Request)
 }
 
 func (s *FileService) PostFile(writer http.ResponseWriter, request *http.Request) {
+	s = NewFileService(fs.WithActor(s.fs, fileActor(request, "web")))
 	// If it's dir, we used query param to create dir.
 	q := request.URL.Query()
 	isCopy := q.Has("copy")
@@ -114,7 +121,7 @@ func (s *FileService) DeleteFile(writer http.ResponseWriter, request *http.Reque
 		writer.WriteHeader(http.StatusBadRequest)
 		return
 	}
-	err := s.fs.RemoveAll(file)
+	err := fs.WithActor(s.fs, fileActor(request, "web")).RemoveAll(file)
 	if err != nil {
 		writer.WriteHeader(http.StatusInternalServerError)
 		return
@@ -140,6 +147,7 @@ func (s *FileService) handleUpload(request *http.Request, writer http.ResponseWr
 	file, handler, err := request.FormFile("file")
 
 	if err != nil {
+		audit.File(fileActor(request, "web"), "upload", fileName).Record(errors.New("invalid multipart file"))
 		http.Error(writer, "Unable to retrieve file", http.StatusBadRequest)
 		return
 	}

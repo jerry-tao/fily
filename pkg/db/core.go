@@ -192,13 +192,18 @@ func (s *sqliteDB) StoreUploadedFile(file *File, publish func() error) error {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err = tx.Exec(query, args...); err != nil {
+	var id int
+	if err = tx.QueryRow(query+" RETURNING id", args...).Scan(&id); err != nil {
 		return err
 	}
 	if err = publish(); err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err = tx.Commit(); err != nil {
+		return err
+	}
+	file.ID = id
+	return nil
 }
 
 func (s *sqliteDB) GetFile(bucketID int, path string) (*File, error) {

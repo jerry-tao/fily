@@ -1,6 +1,7 @@
 "use client";
 
 import { useTranslation } from "@/i18n/provider";
+import Link from "next/link";
 import { useState } from "react";
 import { queryOptions, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArchiveRestore, Files, FolderSearch } from "lucide-react";
@@ -15,7 +16,12 @@ const tasks = {
   syncBucket: { title: "备份同步", icon: ArchiveRestore },
 } as const;
 type TaskName = keyof typeof tasks;
-type Schedules = Record<TaskName, string> & { duplicatesEnabled: boolean; hashAllFiles: boolean; similarImages: boolean };
+type Schedules = Record<TaskName, string> & {
+  duplicatesEnabled: boolean;
+  hashAllFiles: boolean;
+  auditLog: boolean;
+  similarImages: boolean;
+};
 const endpoint = "/api/system/schedules";
 const schedulesQuery = queryOptions({
   queryKey: ["task-schedules"],
@@ -51,12 +57,14 @@ function ScheduleForm({
   current,
   nextRun,
   enabled,
+  auditLog,
   similarImages,
 }: {
   name: TaskName;
   current: string;
   nextRun?: string | null;
   enabled?: boolean;
+  auditLog?: boolean;
   similarImages?: boolean;
 }) {
   const tr = useTranslation();
@@ -69,14 +77,18 @@ function ScheduleForm({
   const checked = enabledDraft ?? enabled;
   const [similarDraft, setSimilarDraft] = useState<boolean | null>(null);
   const includeSimilar = similarDraft ?? similarImages;
-  const hasChanges = current !== schedule || checked !== enabled || includeSimilar !== similarImages;
+  const [auditDraft, setAuditDraft] = useState<boolean | null>(null);
+  const hasChanges = current !== schedule || checked !== enabled || includeSimilar !== similarImages ||
+    (auditDraft !== null && auditDraft !== auditLog);
   const scan = useMutation({
     mutationFn: () => fetchResponse("/api/system/duplicates/scan", { method: "POST" }),
     onSuccess: () => client.invalidateQueries({ queryKey: notificationsQuery.queryKey }),
   });
   const save = useMutation({
     mutationFn: () => {
-      const option = name === "indexBucket" ? { hashAllFiles: checked } : { enabled: checked };
+      const option = name === "indexBucket"
+        ? { hashAllFiles: checked, auditLog: auditDraft ?? undefined }
+        : { enabled: checked };
       return request(endpoint, jsonBody("PUT", { task: name, schedule, ...option, similarImages: includeSimilar }));
     },
     onSuccess: async () => {
@@ -86,6 +98,7 @@ function ScheduleForm({
       ]);
       setDraft(null);
       setEnabledDraft(null);
+      setAuditDraft(null);
       setSimilarDraft(null);
     },
   });
@@ -118,7 +131,18 @@ function ScheduleForm({
               {name === "indexBucket" ? tr("计算所有文件的完整哈希") : tr("启用重复文件检测")}
             </label>
           )}
-          {name === "indexBucket" && <small>{tr("默认按需计算。开启后，下次索引会为所有缺少完整哈希的文件补算。")}</small>}
+          {name === "indexBucket" && <>
+            <small>{tr("默认按需计算。开启后，下次索引会为所有缺少完整哈希的文件补算。")}</small>
+            <label className="duplicate-switch">
+              <input type="checkbox" checked={auditDraft ?? auditLog ?? false} onChange={(e) => {
+                save.reset();
+                setAuditDraft(e.target.checked);
+              }} />
+              {tr("启用文件审计日志")}
+            </label>
+            <small>{tr("将文件路径、操作和扫描结果写入数据目录下的 logs/audit.log。每份 10 MB，含当前日志最多保留 10 份。")}</small>
+            <Link className="section-link" href="/settings/audit">{tr("查看审计日志")}</Link>
+          </>}
           {name === "detectDuplicates" && <>
             <label className="duplicate-switch">
               <input type="checkbox" checked={includeSimilar ?? false} disabled={!checked} onChange={(e) => {
@@ -223,6 +247,7 @@ export function ScheduleSettings() {
               key={name}
               name={name}
               current={schedules.data[name]}
+              auditLog={name === "indexBucket" ? schedules.data.auditLog : undefined}
               similarImages={name === "detectDuplicates" ? schedules.data.similarImages : undefined}
               enabled={name === "detectDuplicates" ? schedules.data.duplicatesEnabled : name === "indexBucket" ? schedules.data.hashAllFiles : undefined}
               nextRun={activity.data?.find((task) => task.name === name)?.nextRun}
