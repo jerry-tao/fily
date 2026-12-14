@@ -1,6 +1,6 @@
 # 桌面版第三方组件与分发说明
 
-按[仓库根目录的构建说明](../../README.md#构建桌面安装包)生成离线安装包。首次构建会下载依赖并校验固定归档的 SHA-256，缓存目录为 `build/desktop-cache/`。最终用户无需安装 Homebrew、FFmpeg 或 libvips。
+按[贡献指南中的构建说明](../../CONTRIBUTING.md#构建桌面安装包)生成离线安装包。首次构建会下载依赖并校验固定归档的 SHA-256，缓存目录为 `build/desktop-cache/`。最终用户无需安装 Homebrew、FFmpeg 或 libvips。
 
 Fily 自有代码采用 [Apache-2.0](../../LICENSE)。桌面版将 [LICENSE](../../LICENSE) 和 [NOTICE](../../NOTICE) 放在 macOS 的 `Fily.app/Contents/Resources/` 或 Windows 安装目录下。下文的 `media/` 路径均相对于这个目录。各第三方组件保留自己的许可。
 

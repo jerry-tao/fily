@@ -5,16 +5,18 @@
 
 <p align="center"><strong>文件留在原处，重要的多存几份。</strong></p>
 
+<p align="center"><strong>简体中文</strong> · <a href="README.en.md">English</a></p>
+
 <p align="center">
   <a href="#快速开始">快速开始</a> ·
+  <a href="#同步手机照片">同步手机照片</a> ·
+  <a href="#配置-webdav">WebDAV</a> ·
   <a href="#加密备份到网盘">加密备份到网盘</a> ·
   <a href="#恢复文件">恢复文件</a> ·
-  <a href="#命令行">命令行</a> ·
-  <a href="#开发与构建">开发与构建</a> ·
   <a href="#许可证">Apache 2.0</a>
 </p>
 
-Fily 是一款面向个人和家庭的文件管理与备份工具。家里有一台 Windows 电脑或 Mac 就能用，无需安装专用的 NAS 系统、格式化硬盘或配置 RAID。
+Fily 是一款面向个人和家庭的文件管理与备份工具。用家里的 Windows 电脑或 Mac 就能收集手机照片、整理文件、播放影音，并为重要的文件夹单独设置备份。无需安装专用的 NAS 系统、格式化硬盘或配置 RAID。
 
 同一块硬盘上，可能有 2 TB 可以重新下载的电影，也有 20 GB 记录孩子成长的照片。用 Fily，你可以把照片备份到另一块硬盘，再加密一份交给网盘客户端同步。电影照样能在 Fily 里看，不必额外占用 2 TB 备份空间。
 
@@ -32,7 +34,7 @@ Fily 直接使用已有的文件夹，无需移动原文件。原件和未加密
 
 ### 安装桌面版
 
-下表链接指向最新正式版。其他版本和 `SHA256SUMS` 校验文件见 [GitHub Releases](https://github.com/jerry-tao/fily/releases)。如需测试开发中的功能，可以[自行构建安装包](#构建桌面安装包)。
+正式版发布后，可通过下表下载最新安装包。其他版本和 `SHA256SUMS` 校验文件见 [GitHub Releases](https://github.com/jerry-tao/fily/releases)。
 
 | 平台 | 安装方法 |
 | --- | --- |
@@ -49,7 +51,7 @@ Windows 安装包尚未签名，macOS 应用未经 Apple 公证，系统可能�
 
 Fily 把你选来管理的文件夹称为**存储桶**。桌面版里的「服务器目录」就是这台电脑上的文件夹。
 
-1. 在「存储桶」里点击「新建存储桶」，名称填「家庭照片」，在「服务器目录」选择已有的 `D:\家庭照片`。
+1. 在「存储桶」里点击「新建存储桶」，名称填 `Photos`，在「服务器目录」选择已有的 `D:\家庭照片`。存储桶名称可以和磁盘上的文件夹名不同。
 2. 点击「添加备份地址」，在另一块硬盘上新建并选择空文件夹 `E:\备份\家庭照片`。先不勾选「加密」。
 3. 点击「保存存储桶」。Fily 会自动开始首次同步。在「仪表盘」看到「备份同步完成」后，去 E 盘打开一张照片，确认副本可用。
 
@@ -60,12 +62,34 @@ Fily 把你选来管理的文件夹称为**存储桶**。桌面版里的「服�
 > [!IMPORTANT]
 > **默认同步只保留最新状态。** 删除原照片后，下次同步也会从备份中移除它。批量整理前，建议先[设置密钥](#加密备份到网盘)，再到存储桶列表点击「创建手动快照」。快照会单独保留整理前的文件，后续自动同步不会改动它。
 
+## 同步手机照片
+
+推荐使用 [Pho](https://pho.tools/zh/) 或 [西瓜备份](https://watermelonbackup.com/zh-Hans/)。
+
+把手机照片传到 `Photos` 存储桶对应的原文件夹，在 Fily 的「设置 → 照片来源」勾选 `Photos`，就能在「照片」中浏览。已设置备份地址的存储桶会按计划备份新照片。
+
+## 配置 WebDAV
+
+在 WebDAV 客户端中选择 **Basic（基本认证）**，使用 Fily 的登录名和密码。
+
+**地址格式**为 `http://主机:端口/webdav/存储桶名称/子目录/`。桌面版只需复制浏览器地址栏中从 `http://` 到端口号的部分，再加上 `/webdav/`。以端口 `51342` 为例，重启后请以实际端口为准。
+
+| 要访问的位置 | WebDAV 地址 |
+| --- | --- |
+| 所有存储桶 | `http://127.0.0.1:51342/webdav/` |
+| `Photos` 存储桶 | `http://127.0.0.1:51342/webdav/Photos/` |
+| `Photos` 下的 `Phone` 文件夹 | `http://127.0.0.1:51342/webdav/Photos/Phone/` |
+
+如果客户端分开填写服务器和路径，服务器填 `http://127.0.0.1:51342`，路径填 `/webdav/Photos/Phone/`。其中 `Photos` 是存储桶名称，对应电脑上的 `D:\家庭照片`。通过 WebDAV 修改或删除文件也会影响原件。
+
+**桌面版仅限本机连接。** 手机需要连接已开放局域网访问的 Fily 独立服务，例如 `http://192.168.1.20:8000/webdav/`。请只在可信局域网内使用 HTTP。
+
 ## 加密备份到网盘
 
 要给同一批照片再留一份异地备份，只需在原存储桶里添加第二个地址。Fily 在本机加密文件和目录索引，网盘客户端负责上传。
 
 1. 打开「设置 → 密钥管理」，点击「新建密钥」，下载并保存后确认启用。已有密钥时，点击「导出当前密钥」留存。
-2. 编辑「家庭照片」存储桶，点击「添加备份地址」。在网盘客户端的本地同步目录里新建空文件夹，例如 `C:\网盘\Fily\家庭照片`，选中它并勾选「加密」，再保存。
+2. 编辑 `Photos` 存储桶，点击「添加备份地址」。在网盘客户端的本地同步目录里新建空文件夹，例如 `C:\网盘\Fily\家庭照片`，选中它并勾选「加密」，再保存。
 3. 等待 Fily 备份完成和网盘客户端上传完成。确认网盘同步了整个备份目录，包括隐藏的 `.sync/` 和存放密文的 `fily-v2-objects/`。如果客户端跳过隐藏目录，请先调整同步规则。
 
 > [!WARNING]
@@ -110,92 +134,9 @@ Windows 默认安装到 `%LOCALAPPDATA%\Programs\Fily`，首次安装也可选�
 
 </details>
 
-## 命令行
+## 反馈与贡献
 
-命令行工具可独立执行备份和恢复。安装 Go 1.23 或更高版本后，在仓库根目录运行以下命令。
-
-```sh
-go run ./cmd --lang zh-CN sync --help
-go run ./cmd sync key
-```
-
-在仓库外创建 `backup.json`，用 `location` 指定源目录，在 `target` 数组中为每个备份目录填写一个带 `location` 字段的对象。
-
-- 需要加密时，在对应目标设置 `"encrypted": true`。将上一步输出中 `Key:` 后的 Base64 字符串填入 `encrypt.key`，并将这串字符单独保存为 `recovery.txt`。
-- 只做明文备份时，可以跳过密钥生成，省略 `encrypt` 配置和加密目标。
-
-请将密钥和含密钥的配置文件保存在源目录、备份目录和代码仓库之外。把下方路径替换为实际路径。
-
-```sh
-go run ./cmd sync -c /path/to/backup.json
-go run ./cmd sync index -c /path/to/recovery.txt /path/to/backup
-go run ./cmd sync restore -c /path/to/recovery.txt /path/to/backup /path/to/restored
-```
-
-后两条命令分别列出和恢复加密备份的内容。也可以用工作空间导出的密钥文件或含 `encrypt.key` 的 JSON 配置替代 `recovery.txt`。
-
-<details>
-<summary>历史版本、校验和恢复选项</summary>
-
-每个目标可以单独配置以下字段。
-
-| 字段 | 含义 |
-| --- | --- |
-| `version` | `0` 只保留最新状态，正整数表示额外保留的历史版本数，`-1` 保留全部历史。 |
-| `verify` | 设为 `true` 会逐一读取并校验将要复用的备份文件，增加磁盘读取量。默认检查目标大小和修改时间，发现异常时校验或重建。 |
-
-旧清单首次同步时会校验已有副本。源文件的校验值缓存仍按文件大小和修改时间复用。
-
-Fily 的 v2 备份格式使用 Tink 的 AES-GCM-HKDF 流式认证加密保护文件和索引，当前恢复工具不支持读取 v1 备份。命令行恢复会在目标盘暂存整份明文，校验完成后才替换同名文件。建议恢复到空间充足的新目录。若文件名仅大小写不同，请选择区分大小写的文件系统。
-
-已安装命令行工具时，可用 `fily` 代替 `go run ./cmd`。默认语言为英文，支持 `--lang zh-CN` 和 `--lang en`。运行 `fily --version` 或 `fily version` 可查看版本和完整提交号。
-
-</details>
-
-## 开发与构建
-
-```sh
-git clone https://github.com/jerry-tao/fily.git
-cd fily
-```
-
-### 运行独立服务
-
-在 macOS 或 Linux 上先安装 libvips 开发库，然后在仓库根目录启动 Go 服务。
-
-```sh
-go run ./cmd/server --path="$HOME/.fily"
-```
-
-独立服务默认在 `127.0.0.1:8000` 提供 API 和 WebDAV。可以用 `--listen` 修改地址。服务会自动创建数据目录，省略 `--path` 时使用当前工作目录。请按 [Web 工作空间指南](web/README.md#本地启动)另行启动 Next.js 前端。桌面安装包已包含前端和后端。
-
-### 构建桌面安装包
-
-打开 GitHub Actions 的 [Desktop installers](https://github.com/jerry-tao/fily/actions/workflows/desktop.yml)，选择 **Run workflow**。默认只打包和测试，完成后在 **Artifacts** 下载并解压 `Fily-macos` 或 `Fily-windows`。维护者可以勾选 **Create a draft release** 生成[发布草稿](packaging/desktop/README.md#发布桌面版)。
-
-本地构建需要 Go 1.23+、Node.js 22.13+、Python 3.9+。从仓库根目录运行对应命令。
-
-| 构建目标 | 额外依赖 | 命令 |
-| --- | --- | --- |
-| macOS，当前 CPU 架构 | Xcode 命令行工具和下方 Homebrew 依赖 | `python3 packaging/desktop/build.py macos` |
-| Windows x64 | curl、CMake、Ninja、NSIS 3、64 位 MinGW-w64，确保 `gcc`、`g++`、`windres` 在 PATH 中 | `python packaging/desktop/build.py windows` |
-| 在 macOS 上交叉构建 Windows x64 | `brew install mingw-w64 nsis cmake ninja` | `python3 packaging/desktop/build.py windows` |
-
-在 Mac 上构建 DMG 前，先安装构建工具和图片格式依赖。打包脚本会从固定版本的源码编译 libvips，无需安装 Homebrew 的 `vips`。
-
-```sh
-brew install pkg-config cmake meson ninja dylibbundler glib jpeg-turbo libpng libtiff webp aom libexif little-cms2 highway librsvg
-```
-
-首次构建需要联网。脚本会构建 OpenCV 4.10.0，打包 Web 工作空间、人脸模型和媒体工具，后续构建可复用 `build/desktop-cache/`。安装包输出到 `build/`。macOS 应用默认使用本地 ad-hoc 签名，Windows 安装包默认未签名。
-
-桌面版自带 Jellyfin FFmpeg、FFprobe 和 libvips，可离线生成 HEIC 缩略图和转码 HEVC 视频。安装时只需对应平台的安装包。构建还会生成媒体组件源码包和 SHA-256 校验文件。发布前请阅读[媒体组件与分发说明](packaging/desktop/README.md)。
-
-## 参与贡献
-
-欢迎在 [Issues](https://github.com/jerry-tao/fily/issues) 反馈问题或提出建议，也欢迎提交 Pull Request。报告问题时请附上操作系统、Fily 版本、复现步骤和预期结果。请隐去私人路径、文件名和密钥。
-
-修改同步或恢复逻辑后，可运行 `go test ./pkg/synced ./e2e/...`。前端检查见 [Web 测试说明](web/README.md#检查)。
+欢迎在 [Issues](https://github.com/jerry-tao/fily/issues) 提出建议或反馈问题。请附上操作系统、Fily 版本、复现步骤和预期结果，并隐去私人路径、文件名和密钥。参与开发请参阅[贡献指南](CONTRIBUTING.md#开发与构建)。
 
 ## 许可证
 
