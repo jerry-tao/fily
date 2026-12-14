@@ -49,7 +49,7 @@ func (s *Service) Start() error {
 		return err
 	}
 	if err := cron.UpdateTask(&cron.Job{
-		Name: ScanTask, Spec: "0 0 * * *", LogLevel: -1,
+		Name: ScanTask, Spec: cron.Midnight, LogLevel: -1,
 		Task: func(log.Logger) {
 			if err := s.QueueScan(); err != nil {
 				log.Error("queue music index: ", err)

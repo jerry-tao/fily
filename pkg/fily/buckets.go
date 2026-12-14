@@ -4,14 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/jerry-tao/fily/pkg/cron"
 	"github.com/jerry-tao/fily/pkg/db"
-	"github.com/jerry-tao/fily/pkg/eventbus"
 	"github.com/jerry-tao/fily/pkg/fs"
 	"github.com/jerry-tao/fily/pkg/http"
 	"github.com/jerry-tao/fily/pkg/log"
@@ -31,11 +29,13 @@ type bucketWorker struct {
 	retrySync                 *time.Timer
 	cancelWatch               context.CancelFunc
 	watchReady                <-chan struct{}
+	checkWatch                chan<- struct{}
 	paths                     fs.PathChanges
 	name                      string
 	config                    synced.Config
 	syncer                    *synced.Service
 	indexPending, syncPending bool
+	offline, sourceMoved      bool
 	running                   bool
 	activeTask                string
 }
@@ -121,6 +121,7 @@ func (s *Service) configureBucket(b *db.Bucket, key string) error {
 		w = &bucketWorker{}
 	}
 	sourceChanged := w.config.Location != cfg.Location || w.config.MarkerID == nil || *w.config.MarkerID != id
+	moved := sourceChanged && w.config.MarkerID != nil
 	indexChanged := w.name != b.Name || sourceChanged
 	backupChanged := sourceChanged || w.config.Encrypt != cfg.Encrypt || !slices.Equal(w.config.Target, cfg.Target)
 	if !indexChanged && !backupChanged {
@@ -137,6 +138,7 @@ func (s *Service) configureBucket(b *db.Bucket, key string) error {
 	w.syncPending = w.syncPending || w.retrySync != nil
 	w.stopSyncRetry()
 	w.name, w.config, w.syncer = b.Name, cfg, syncer
+	w.sourceMoved = w.sourceMoved || moved
 	w.indexPending = w.indexPending || indexChanged
 	w.syncPending = syncer != nil && (w.syncPending || backupChanged)
 	s.buckets[b.ID] = w
@@ -228,6 +230,7 @@ func (s *Service) runBucket(id int, w *bucketWorker) {
 		name, syncer, targets := w.name, w.syncer, len(w.config.Target)
 		full := w.indexPending
 		watchReady := w.watchReady
+		checkWatch := w.checkWatch
 		source := db.Bucket{ID: id, Name: name, Location: w.config.Location, MarkerID: *w.config.MarkerID}
 		var changes fs.PathChanges
 		index := (full || len(w.paths) > 0) && (!w.syncPending || !lastWasIndex)
@@ -241,7 +244,11 @@ func (s *Service) runBucket(id int, w *bucketWorker) {
 				w.activeTask = indexJobName
 			}
 			w.indexPending = false
-			changes, w.paths = w.paths, nil
+			// A real write can preserve size and mtime, or already have been
+			// published by a transfer. A full walk cannot replace those events.
+			if !full {
+				changes, w.paths = w.paths, nil
+			}
 		} else {
 			w.activeTask = syncJobName
 			w.syncPending = false
@@ -269,23 +276,16 @@ func (s *Service) runBucket(id int, w *bucketWorker) {
 			if s.media != nil && err == nil {
 				s.media.BucketChanged(id, changes)
 			}
-			if s.music != nil && (err == nil || len(indexed) > 0) {
-				s.music.BucketChanged(id, indexed, changes)
-			}
-			if s.photos != nil {
-				// A removed companion has no file row in indexed.
-				for rel, removed := range changes {
-					if removed {
-						indexed = append(indexed, "/"+strings.TrimPrefix(filepath.ToSlash(rel), "/"))
-					}
-				}
-				if len(indexed) > 0 {
-					s.photos.ScanPaths(&source, indexed)
-				}
+			if err == nil || len(indexed) > 0 {
+				s.publishPaths(&source, indexed, changes)
 			}
 		} else if index {
 			<-watchReady
-			retry = s.indexFullBucket(id, name)
+			select {
+			case checkWatch <- struct{}{}:
+			default:
+			}
+			retry = s.indexFullBucket(&source, w, watchReady)
 		} else {
 			run := db.NewTaskRun(syncJobName)
 			err := syncer.SyncBucket(s.db, id)
@@ -324,21 +324,66 @@ func (s *Service) runBucket(id int, w *bucketWorker) {
 	}
 }
 
-func (s *Service) indexFullBucket(id int, name string) []string {
+// File events and differences found during a scheduled walk share the same
+// scoped refresh. Removed companions have no row in indexed.
+func (s *Service) publishPaths(source *db.Bucket, indexed []string, changes fs.PathChanges) {
+	if len(changes) == 0 {
+		return
+	}
+	if s.music != nil {
+		s.music.BucketChanged(source.ID, indexed, changes)
+	}
+	if s.photos != nil {
+		for rel, removed := range changes {
+			if removed {
+				indexed = append(indexed, "/"+rel)
+			}
+		}
+		if len(indexed) > 0 {
+			s.photos.ScanPaths(source, indexed)
+		}
+	}
+}
+
+func (s *Service) indexFullBucket(source *db.Bucket, w *bucketWorker, watchReady <-chan struct{}) []string {
+	id, name := source.ID, source.Name
 	run := db.NewTaskRun(indexJobName)
-	err := s.fs.IndexBucket(name)
+	changes, err := s.fs.IndexBucketChanges(name)
 	var deferred fs.DeferredPaths
 	var partial fs.IndexFailures
 	busy := errors.As(err, &deferred)
 	failedEntries := errors.As(err, &partial)
-	if s.media != nil && (err == nil || busy || failedEntries || errors.Is(err, fs.ErrBucketOffline)) {
-		s.media.BucketChanged(id, nil)
+	// Availability is part of the library state. Refresh on a transition,
+	// including a remount with identical files, but not on each offline retry.
+	offline := errors.Is(err, fs.ErrBucketOffline)
+	s.bucketMu.Lock()
+	current := s.buckets[id] == w && w.watchReady == watchReady
+	if current && (err == nil || busy || failedEntries || offline) {
+		changes.Full = changes.Full || w.offline != offline || w.sourceMoved
+		w.offline, w.sourceMoved = offline, false
 	}
-	if err == nil || busy || failedEntries {
-		eventbus.Emit("bucket.indexed", id)
-	}
-	if s.music != nil && (err == nil || busy || failedEntries || errors.Is(err, fs.ErrBucketOffline)) {
-		s.music.BucketChanged(id, nil, nil)
+	s.bucketMu.Unlock()
+	if current && changes.Full {
+		if s.media != nil {
+			s.media.BucketChanged(id, nil)
+		}
+		if s.music != nil {
+			s.music.BucketChanged(id, nil, nil)
+		}
+		if s.photos != nil && !offline {
+			s.photos.QueueBucket(id)
+		}
+	} else if current && len(changes.Paths) > 0 {
+		if s.media != nil {
+			s.media.BucketFilesChanged(id, changes.Paths)
+		}
+		var indexed []string
+		for rel, removed := range changes.Paths {
+			if !removed {
+				indexed = append(indexed, "/"+rel)
+			}
+		}
+		s.publishPaths(source, indexed, changes.Paths)
 	}
 	switch {
 	case err == nil:
@@ -400,6 +445,8 @@ func (s *Service) stopBucketJobs() {
 	}
 	s.buckets = nil
 	cron.RemoveTask(indexJobName)
+	cron.RemoveTask("indexMedia")
+	cron.RemoveTask("indexPhoto")
 	cron.RemoveTask(syncJobName)
 	cron.RemoveTask(duplicateJobName)
 	s.bucketMu.Unlock()

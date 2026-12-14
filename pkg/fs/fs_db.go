@@ -21,12 +21,12 @@ const (
 
 var _ FileSystem = &fsDB{}
 
-func NewFS(db db.Database) FileSystem {
+func NewFS(db db.Database) IndexedFileSystem {
 	return NewFSWithHashPolicy(db, nil)
 }
 
 // NewFSWithHashPolicy snapshots the current policy at the start of each bucket operation.
-func NewFSWithHashPolicy(db db.Database, hashAll func() bool) FileSystem {
+func NewFSWithHashPolicy(db db.Database, hashAll func() bool) IndexedFileSystem {
 	return &fsDB{db: db, hashAll: hashAll}
 }
 
@@ -129,12 +129,20 @@ func (fs *fsDB) Mkdir(name string, perm os.FileMode) error {
 }
 
 func (fs *fsDB) IndexBucket(bucket string) error {
+	_, err := fs.IndexBucketChanges(bucket)
+	return err
+}
+
+func (fs *fsDB) IndexBucketChanges(bucket string) (IndexChanges, error) {
 	b, err := fs.db.GetBucketByName(bucket)
 	if err != nil {
-		return err
+		return IndexChanges{}, err
 	}
-
-	return fs.indexBucket(b)
+	var changes IndexChanges
+	d := fs.bucketFS(b)
+	d.changes = &changes
+	err = d.Index()
+	return changes, err
 }
 
 func (fs *fsDB) Copy(source string, target string) error {

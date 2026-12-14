@@ -45,12 +45,13 @@ const (
 )
 
 type Setting struct {
-	Version     int            `json:"-"`
-	Group       string         `json:"group"`
-	Order       int            `json:"order"` // Order is the order of the setting group
-	Description string         `json:"description"`
-	Items       []*SettingItem `json:"items"`
-	Hidden      bool           `json:"hidden"` // Hidden will
+	Version     int                `json:"version,omitempty"`
+	Upgrade     func(old *Setting) `json:"-"`
+	Group       string             `json:"group"`
+	Order       int                `json:"order"` // Order is the order of the setting group
+	Description string             `json:"description"`
+	Items       []*SettingItem     `json:"items"`
+	Hidden      bool               `json:"hidden"` // Hidden will
 }
 
 func (s *Setting) Int(key string) int {
@@ -175,6 +176,10 @@ func Register(setting Setting) error {
 				return err
 			}
 
+			// Older databases omitted the version and decode as version zero.
+			if setting.Upgrade != nil && oldSetting.Version < setting.Version {
+				setting.Upgrade(&oldSetting)
+			}
 			for _, item := range setting.Items {
 				for _, oldItem := range oldSetting.Items {
 					if item.Key == oldItem.Key {

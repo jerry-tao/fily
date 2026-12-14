@@ -103,7 +103,7 @@ type Service struct {
 	workers, watchers                  sync.WaitGroup
 	indexSpec, syncSpec, duplicateSpec string
 	duplicateRunning                   bool
-	fs                                 fs.FileSystem
+	fs                                 fs.IndexedFileSystem
 	output                             *lumberjack.Logger
 }
 
@@ -159,6 +159,14 @@ func (s *Service) Start(addr string, staticFS iofs.FS) error {
 	s.photos = photos.NewService(s.db)
 	s.music = music.New(s.root, s.db)
 	if err := s.music.Start(); err != nil {
+		s.media.Close()
+		return err
+	}
+	if err := cron.UpdateTask(&cron.Job{
+		Name: "indexMedia", Spec: cron.Midnight, LogLevel: -1,
+		Task: func(log.Logger) { s.media.QueueScan() },
+	}); err != nil {
+		s.music.Close()
 		s.media.Close()
 		return err
 	}

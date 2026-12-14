@@ -17,6 +17,34 @@ import (
 // PathChanges maps bucket-relative paths to whether a removal or rename was observed.
 type PathChanges map[string]bool
 
+// IndexChanges is empty for an unchanged scan. Bound the extra memory used
+// during initial imports by falling back to a single refresh of this bucket.
+type IndexChanges struct {
+	Paths PathChanges
+	Full  bool
+}
+
+func (c *IndexChanges) record(name string, before, after *db.File) {
+	if c == nil || c.Full || name == "/" {
+		return
+	}
+	if before != nil && after != nil && before.IsDir == after.IsDir {
+		// Child changes already have their own paths. Directory timestamps and
+		// filling a missing checksum do not change the underlying media.
+		if before.IsDir || (before.Mod.Type() == after.Mod.Type() &&
+			before.Size == after.Size && before.ModTime.Equal(after.ModTime)) {
+			return
+		}
+	}
+	if c.Paths == nil {
+		c.Paths = make(PathChanges)
+	}
+	c.Paths[strings.TrimPrefix(name, "/")] = after == nil || (before != nil && !before.IsDir && after.IsDir)
+	if len(c.Paths) > 500 {
+		c.Full, c.Paths = true, nil
+	}
+}
+
 // IndexBucketPaths reconciles the selected files and directory subtrees. Paths
 // use slash separators and are relative to the bucket, with no leading slash.
 func IndexBucketPaths(database db.Database, bucket *db.Bucket, paths PathChanges, hashAll bool) (indexed, retry []string, err error) {

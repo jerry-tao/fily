@@ -84,6 +84,7 @@ func (d *dbs) AbsPath() string {
 }
 
 type dbb struct {
+	changes     *IndexChanges
 	incremental bool
 	hashAll     bool
 	db          db.Database
@@ -532,20 +533,23 @@ func (d *dbb) removeMissingIndexEntry(file *db.File, revision uint64) error {
 	if err := CheckBucketMarker(d.bucket.Location, d.bucket.MarkerID); err != nil {
 		return err
 	}
-	if treeRevision.Load() == revision {
-		return d.db.DeleteFile(file.ID)
+	if treeRevision.Load() != revision {
+		if _, err := os.Lstat(filepath.Join(d.bucket.Location, file.Path)); !os.IsNotExist(err) {
+			return err
+		}
+		current, err := d.db.GetFile(d.bucket.ID, file.Path)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil || current.ID != file.ID {
+			return err
+		}
 	}
-	if _, err := os.Lstat(filepath.Join(d.bucket.Location, file.Path)); !os.IsNotExist(err) {
+	if err := d.db.DeleteFile(file.ID); err != nil {
 		return err
 	}
-	current, err := d.db.GetFile(d.bucket.ID, file.Path)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil
-	}
-	if err != nil || current.ID != file.ID {
-		return err
-	}
-	return d.db.DeleteFile(file.ID)
+	d.changes.record(file.Path, file, nil)
+	return nil
 }
 
 func (d *dbb) Open(name string) (File, error) {
@@ -646,8 +650,13 @@ func (d *dbb) indexEntry(file string, info os.FileInfo, existing *db.File) error
 		return ErrFileChanging
 	}
 	if existing == nil {
-		return d.db.CreateFile(entry)
+		err = d.db.CreateFile(entry)
+	} else {
+		entry.ID = existing.ID
+		err = d.db.UpdateFile(entry)
 	}
-	entry.ID = existing.ID
-	return d.db.UpdateFile(entry)
+	if err == nil {
+		d.changes.record(file, existing, entry)
+	}
+	return err
 }

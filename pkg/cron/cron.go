@@ -11,6 +11,9 @@ import (
 	"github.com/robfig/cron/v3"
 )
 
+// Midnight uses the scheduler's local time zone.
+const Midnight = "0 0 * * *"
+
 type singleton struct {
 	dir  string
 	c    *cron.Cron

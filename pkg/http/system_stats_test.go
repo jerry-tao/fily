@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -27,13 +28,24 @@ func TestVisibleDisks(t *testing.T) {
 	}, visibleDisks(disks))
 }
 
+type countingDisks struct {
+	mockImpl
+	calls atomic.Int32
+}
+
+func (m *countingDisks) DiskInfo() ([]Disk, error) {
+	m.calls.Add(1)
+	return m.mockImpl.DiskInfo()
+}
+
 func TestSystemStatsStream(t *testing.T) {
 	for _, end := range []string{"disconnect", "shutdown"} {
 		t.Run(end, func(t *testing.T) {
-			api := NewAPIService(&mockImpl{disks: []Disk{{
+			provider := &countingDisks{mockImpl: mockImpl{disks: []Disk{{
 				PartitionStat: disk.PartitionStat{Mountpoint: "/data"},
 				UsageStat:     disk.UsageStat{Total: 100, Used: 60, Free: 40},
-			}}})
+			}}}}
+			api := NewAPIService(provider)
 			done := make(chan struct{})
 			service := New()
 			service.Register("/api/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -68,6 +80,7 @@ func TestSystemStatsStream(t *testing.T) {
 				require.Equal(t, "\n", separator)
 			}
 
+			require.EqualValues(t, 1, provider.calls.Load())
 			if end == "shutdown" {
 				ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 				defer cancel()

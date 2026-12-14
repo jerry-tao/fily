@@ -56,7 +56,7 @@ function SystemReadings({ stats }: { stats: SystemStats }) {
         )}
       </Usage>
       <section className="system-disks">
-        <h3><HardDrive size={17} />{tr("磁盘")}</h3>
+        <h3><HardDrive size={17} />{tr("磁盘（打开时读取）")}</h3>
         {disks?.length ? disks.map(({ mountpoint, total, used, free }) => (
           <Usage key={mountpoint} label={mountpoint === "/" ? tr("系统盘 /") : mountpoint} percent={100 * used / total}>
             <span>{tr("已用 ")}{formatBytes(used)}</span>

@@ -54,6 +54,11 @@ func TestNewService(t *testing.T) {
 		assert.NoError(t, settings.DeInit())
 	})
 	require.NoDirExists(t, filepath.Join(root, "binary"))
+	for _, job := range []string{"indexBucket", "indexMusic", "indexPhoto", "indexMedia"} {
+		next := cron.NextRun(job)
+		require.NotNil(t, next, job)
+		require.Equal(t, "00:00", next.Format("15:04"), job)
+	}
 	advanced, err := settings.Get("Advanced")
 	require.NoError(t, err)
 	require.False(t, advanced.Bool("pprof_enable"))

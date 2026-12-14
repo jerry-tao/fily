@@ -127,6 +127,7 @@ type Service struct {
 	bm          sync.Mutex
 	buckets     []int
 	activeScans int
+	pending     map[int]bool
 	trigger     chan struct{}
 	vs          *video.Service
 }
@@ -150,11 +151,9 @@ func (s *Service) Start() error {
 	if err := s.loadSources(); err != nil {
 		return err
 	}
-	eventbus.Register("settings.update", func(...interface{}) { s.OnBucketChange() })
-	// A newly selected bucket may still be building its file index.
-	eventbus.Register("bucket.indexed", func(args ...interface{}) {
-		if len(args) == 1 && slices.Contains(s.Sources(), args[0].(int)) {
-			s.queueScan()
+	eventbus.Register("settings.update", func(args ...interface{}) {
+		if len(args) == 0 || args[0] == defaultSetting.Group {
+			s.OnBucketChange()
 		}
 	})
 	eventbus.Register("bucket.change", func(args ...interface{}) {
@@ -170,31 +169,26 @@ func (s *Service) Start() error {
 		}
 	})
 
+	if err := cron.UpdateTask(&cron.Job{
+		Name: "indexPhoto", Spec: cron.Midnight, LogLevel: -1,
+		Task: func(log.Logger) { s.queueScan(s.Sources()) },
+	}); err != nil {
+		return err
+	}
+	s.queueScan(s.Sources())
 	go func() {
 		defer deinit()
-		err := s.ScanAll()
-		if err != nil {
-			log.Error("scan all fail:", err)
-		}
-
-		// TODO should be same with the bucket sync
-		err = cron.UpdateTask(&cron.Job{
-			Name:     "indexPhoto",
-			Spec:     "0 0 * * *",
-			LogLevel: 0,
-			Task: func(logger log.Logger) {
-				if err := s.ScanAll(); err != nil {
-					logger.Errorf("scan all fail:%v", err)
-				}
-			},
-		})
-		if err != nil {
-			log.Error(err)
-		}
-
 		for range s.trigger {
-			// TODO should be specific bucket
-			if err := s.ScanAll(); err != nil {
+			s.bm.Lock()
+			var buckets []int
+			for _, id := range s.buckets {
+				if s.pending[id] {
+					buckets = append(buckets, id)
+				}
+			}
+			s.pending = nil
+			s.bm.Unlock()
+			if err := s.scanBuckets(buckets); err != nil {
 				log.Error("scan all fail:", err)
 			}
 		}
@@ -219,10 +213,28 @@ func (s *Service) OnBucketChange() {
 		log.Error("load Photos sources: ", err)
 		return
 	}
-	s.queueScan()
+	s.queueScan(s.Sources())
 }
 
-func (s *Service) queueScan() {
+// QueueBucket never wakes unrelated photo sources during a large import.
+func (s *Service) QueueBucket(id int) {
+	s.queueScan([]int{id})
+}
+
+func (s *Service) queueScan(ids []int) {
+	s.bm.Lock()
+	defer s.bm.Unlock()
+	for _, id := range ids {
+		if slices.Contains(s.buckets, id) {
+			if s.pending == nil {
+				s.pending = make(map[int]bool)
+			}
+			s.pending[id] = true
+		}
+	}
+	if len(s.pending) == 0 {
+		return
+	}
 	select {
 	case s.trigger <- struct{}{}:
 	default:
@@ -294,7 +306,7 @@ func (s *Service) scanBucket(bucketID int) bucketScanResult {
 
 // ScanPaths updates photo metadata for the files published by a partial index.
 func (s *Service) ScanPaths(bucket *db.Bucket, paths []string) {
-	if !slices.Contains(s.Sources(), bucket.ID) {
+	if !slices.Contains(s.Sources(), bucket.ID) || !slices.ContainsFunc(paths, isPhotoPath) {
 		return
 	}
 	run := db.NewTaskRun("indexPhoto")
@@ -318,8 +330,7 @@ func (s *Service) ScanPaths(bucket *db.Bucket, paths []string) {
 			continue
 		}
 		seen[name] = true
-		ext := strings.ToLower(filepath.Ext(name))
-		if !supportedExtensions[ext] && !supportedVideoExtensions[ext] {
+		if !isPhotoPath(name) {
 			continue
 		}
 		f, err := s.db.GetFile(bucket.ID, name)
@@ -341,6 +352,11 @@ func (s *Service) ScanPaths(bucket *db.Bucket, paths []string) {
 	}
 }
 
+func isPhotoPath(name string) bool {
+	ext := strings.ToLower(filepath.Ext(name))
+	return supportedExtensions[ext] || supportedVideoExtensions[ext]
+}
+
 func (s *Service) checkLive(bucketID int, file *db.File) (bool, bool) {
 	ext := liveExtension(file.Ext)
 	if ext == "" {
@@ -356,8 +372,11 @@ func (s *Service) checkLive(bucketID int, file *db.File) (bool, bool) {
 }
 
 func (s *Service) ScanAll() error {
+	return s.scanBuckets(s.Sources())
+}
+
+func (s *Service) scanBuckets(buckets []int) error {
 	s.bm.Lock()
-	buckets := s.buckets
 	s.activeScans++
 	s.bm.Unlock()
 	defer func() {
@@ -414,7 +433,7 @@ func (s *Service) ScanAll() error {
 func (s *Service) ScanActivity() (running, pending int) {
 	s.bm.Lock()
 	defer s.bm.Unlock()
-	return s.activeScans, len(s.trigger)
+	return s.activeScans, len(s.pending)
 }
 
 func liveExtension(ext string) string {

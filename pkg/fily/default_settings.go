@@ -1,13 +1,23 @@
 package fily
 
 import (
+	"github.com/jerry-tao/fily/pkg/cron"
 	"github.com/jerry-tao/fily/pkg/log"
 	"github.com/jerry-tao/fily/pkg/settings"
 )
 
 var defaultSettings = map[string]*settings.Setting{
 	"General": {
-		Version:     1,
+		Version: 2,
+		Upgrade: func(old *settings.Setting) {
+			// Legacy installations persisted defaults like explicit choices.
+			// Only replace the old hourly preset once, leaving custom times alone.
+			for _, item := range old.Items {
+				if old.Version < 2 && item.Key == "default_check_interval" && item.Value == "0 * * * *" {
+					item.Value = cron.Midnight
+				}
+			}
+		},
 		Group:       "General",
 		Order:       0,
 		Description: "一般设定",
@@ -22,7 +32,7 @@ var defaultSettings = map[string]*settings.Setting{
 				Name:  "检查间隔",
 				Key:   "default_check_interval",
 				Type:  settings.SettingTypeCron,
-				Value: "0 * * * *",
+				Value: cron.Midnight,
 			},
 			{
 				Name: "日志等级",

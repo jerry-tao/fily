@@ -12,6 +12,12 @@ type Dir struct {
 	Path string `json:"path"`
 }
 
+// IndexedFileSystem also reports the changes published during a whole-bucket scan.
+type IndexedFileSystem interface {
+	FileSystem
+	IndexBucketChanges(bucket string) (IndexChanges, error)
+}
+
 // FileSystem is the interface that wraps the basic file system methods.
 type FileSystem interface {
 	Open(name string) (File, error) // open the name, if not exist, return error.

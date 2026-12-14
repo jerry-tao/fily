@@ -54,6 +54,7 @@ func New(root string, buckets db.Database, requestBucketIndex func(int) error) (
 		catalog.Close()
 		return nil, err
 	}
+	s.QueueScan()
 	go s.work(ctx)
 	return s, nil
 }
@@ -281,8 +282,19 @@ func (s *Service) Rebind(id int) error {
 	return nil
 }
 
-// Called after a successful bucket index. Include removal events, whose rows are already gone.
+// BucketChanged receives raw watch paths. A directory event can stand for a
+// whole subtree, even if the directory name looks like a non-video file.
 func (s *Service) BucketChanged(bucket int, paths fs.PathChanges) {
+	s.bucketChanged(bucket, paths, false)
+}
+
+// BucketFilesChanged receives a complete list of published differences, so
+// unrelated files can be skipped even when a parent directory also changed.
+func (s *Service) BucketFilesChanged(bucket int, paths fs.PathChanges) {
+	s.bucketChanged(bucket, paths, true)
+}
+
+func (s *Service) bucketChanged(bucket int, paths fs.PathChanges, complete bool) {
 	rows, err := s.db.Query("SELECT id,path FROM sources WHERE bucket=?", bucket)
 	if err != nil {
 		log.Error(err)
@@ -312,6 +324,13 @@ func (s *Service) BucketChanged(bucket int, paths fs.PathChanges) {
 			if !filepath.IsLocal(rel) {
 				continue
 			}
+			if complete {
+				name := filepath.Base(rel)
+				ext := filepath.Ext(name)
+				if !videoFile(name) && !strings.EqualFold(ext, ".nfo") && !imageExt(ext) {
+					continue
+				}
+			}
 			first, _, nested := strings.Cut(filepath.ToSlash(rel), "/")
 			if !nested {
 				scopes = nil
@@ -327,7 +346,9 @@ func (s *Service) BucketChanged(bucket int, paths fs.PathChanges) {
 		log.Error(err)
 	}
 }
-func (s *Service) enqueueAll() {
+
+// QueueScan covers both bucket-backed and legacy standalone sources.
+func (s *Service) QueueScan() {
 	all, err := s.Sources()
 	if err != nil {
 		log.Error(err)
@@ -351,9 +372,6 @@ func (s *Service) work(ctx context.Context) {
 	retries := map[int]bool{}
 	retryTicker := time.NewTicker(5 * time.Second)
 	defer retryTicker.Stop()
-	ticker := time.NewTicker(time.Hour)
-	defer ticker.Stop()
-	s.enqueueAll()
 	for {
 		select {
 		case <-ctx.Done():
@@ -363,8 +381,6 @@ func (s *Service) work(ctx context.Context) {
 				s.queue(id, nil)
 				delete(retries, id)
 			}
-		case <-ticker.C:
-			s.enqueueAll()
 		case <-s.wake:
 			s.mu.Lock()
 			ids := slices.Collect(maps.Keys(s.pending))

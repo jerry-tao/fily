@@ -23,6 +23,8 @@ func (s *Service) startBucketWatch(id int, w *bucketWorker) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	ready := make(chan struct{})
+	check := make(chan struct{}, 1)
+	w.checkWatch = check
 	w.cancelWatch, w.watchReady, w.paths = cancel, ready, nil
 	location, marker := w.config.Location, *w.config.MarkerID
 	queue := func(paths fs.PathChanges) {
@@ -47,11 +49,12 @@ func (s *Service) startBucketWatch(id int, w *bucketWorker) {
 	go func() {
 		defer s.watchers.Done()
 		first := true
+		retry := 2 * time.Second
 		initialReady := sync.OnceFunc(func() { close(ready) })
 		defer initialReady()
 		for ctx.Err() == nil {
 			attached := false
-			err := watchDirectory(ctx, location, marker, func() {
+			err := watchDirectory(ctx, location, marker, check, func() {
 				attached = true
 				if !first {
 					queue(nil)
@@ -62,15 +65,17 @@ func (s *Service) startBucketWatch(id int, w *bucketWorker) {
 			if ctx.Err() != nil {
 				return
 			}
-			log.Warnf("file watch %s: %v; retrying in 30s", location, err)
 			if attached {
+				retry = 2 * time.Second
 				queue(nil)
 			}
+			log.Warnf("file watch %s: %v; retrying in %s", location, err, retry)
 			first = false
 			select {
 			case <-ctx.Done():
 				return
-			case <-time.After(30 * time.Second):
+			case <-time.After(retry):
+				retry = min(retry*2, 5*time.Minute)
 			}
 		}
 	}()
@@ -83,7 +88,7 @@ type watchSource struct {
 	perDir *fsnotify.Watcher // nil when the OS watches the entire subtree
 }
 
-func watchDirectory(ctx context.Context, location, marker string, ready func(), queue func(fs.PathChanges)) error {
+func watchDirectory(ctx context.Context, location, marker string, check <-chan struct{}, ready func(), queue func(fs.PathChanges)) error {
 	if err := fs.CheckBucketMarker(location, marker); err != nil {
 		return err
 	}
@@ -174,9 +179,16 @@ func watchDirectory(ctx context.Context, location, marker string, ready func(), 
 	if err := addTree(root); err != nil {
 		return err
 	}
+	// A mount can be replaced without a notification on the old handle.
+	// Verify it when the bucket is already being accessed, never on an idle timer.
+	checkRoot := func() error {
+		info, err := os.Stat(location)
+		if err != nil || !os.SameFile(identity, info) {
+			return fmt.Errorf("bucket root changed: %s", location)
+		}
+		return nil
+	}
 	ready()
-	health := time.NewTicker(30 * time.Second)
-	defer health.Stop()
 	for {
 		select {
 		case <-ctx.Done():
@@ -185,10 +197,9 @@ func watchDirectory(ctx context.Context, location, marker string, ready func(), 
 			return errors.New("file watcher closed")
 		case err := <-fail:
 			return err
-		case <-health.C:
-			info, err := os.Stat(location)
-			if err != nil || !os.SameFile(identity, info) {
-				return fmt.Errorf("bucket root changed: %s", location)
+		case <-check:
+			if err := checkRoot(); err != nil {
+				return err
 			}
 			if err := fs.CheckBucketMarker(location, marker); err != nil {
 				return err
@@ -214,6 +225,9 @@ func watchDirectory(ctx context.Context, location, marker string, ready func(), 
 				}
 			}
 			mu.Unlock()
+			if err := checkRoot(); err != nil {
+				return err
+			}
 			paths := make(fs.PathChanges)
 			// Retire old watch paths before attaching new ones.
 			for name, op := range events {

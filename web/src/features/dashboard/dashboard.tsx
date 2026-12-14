@@ -81,11 +81,7 @@ function ScheduledTask({ task }: { task: BackgroundTask }) {
   const { running, pending, nextRun } = task;
   const details = [];
   if (running || pending) details.push(tr("运行 {0} · 排队 {1}", running, pending));
-  if (task.name === "indexMedia") {
-    details.push(tr("随存储桶更新，每小时复查"));
-  } else {
-    details.push(nextRun ? tr("下次调度 {0}", formatTime(nextRun, tr.locale)) : tr("未安排定时调度"));
-  }
+  details.push(nextRun ? tr("下次调度 {0}", formatTime(nextRun, tr.locale)) : tr("未安排定时调度"));
   return (
     <TaskRow
       icon={taskTypes[task.name].icon}
@@ -150,11 +146,10 @@ function StorageUsage({ buckets, total }: { buckets: Bucket[]; total: number }) 
 
 export function Dashboard() {
   const tr = useTranslation();
-  const buckets = useQuery({ ...bucketsQuery, refetchInterval: 30_000 });
+  const buckets = useQuery(bucketsQuery);
   const library = useQuery({
     queryKey: ["photo-library", "total"],
     queryFn: ({ signal }) => request<{ total: number }>("/api/photos/photos?limit=1", { signal }),
-    refetchInterval: 30_000,
   });
   const tasks = useQuery(tasksQuery);
   const notifications = useQuery(notificationsQuery);

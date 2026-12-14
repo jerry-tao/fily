@@ -49,8 +49,8 @@ func visibleDisks(disks []Disk) []diskUsage {
 	return result
 }
 
-func (s *APIService) systemSnapshot(ctx context.Context, model string) systemStats {
-	stats := systemStats{CPUModel: model, LogicalCPUs: runtime.NumCPU()}
+func systemSnapshot(ctx context.Context, model string, disks []diskUsage) systemStats {
+	stats := systemStats{CPUModel: model, LogicalCPUs: runtime.NumCPU(), Disks: disks}
 	// macOS can return cached aggregate counters. Sample the individual cores instead.
 	cores, err := cpu.PercentWithContext(ctx, 500*time.Millisecond, true)
 	if err == nil && len(cores) > 0 {
@@ -67,9 +67,6 @@ func (s *APIService) systemSnapshot(ctx context.Context, model string) systemSta
 	}
 	if m, err := mem.VirtualMemoryWithContext(ctx); err == nil && m.Total > 0 && m.Available <= m.Total {
 		stats.Memory = &memoryUsage{Total: m.Total, Available: m.Available}
-	}
-	if disks, err := s.impl.DiskInfo(); err == nil {
-		stats.Disks = visibleDisks(disks)
 	}
 	return stats
 }
@@ -89,10 +86,16 @@ func (s *APIService) RegisterSystemStats(server *http.Server) {
 		if info, err := cpu.InfoWithContext(ctx); err == nil && len(info) > 0 {
 			model = info[0].ModelName
 		}
+		// Enumerating volumes can wake idle disks. Take one snapshot per
+		// open dialog while streaming CPU and memory readings as before.
+		var disks []diskUsage
+		if volumes, err := s.impl.DiskInfo(); err == nil {
+			disks = visibleDisks(volumes)
+		}
 		ticker := time.NewTicker(time.Second)
 		defer ticker.Stop()
 		for {
-			data, err := json.Marshal(s.systemSnapshot(ctx, model))
+			data, err := json.Marshal(systemSnapshot(ctx, model, disks))
 			if err != nil || ctx.Err() != nil {
 				return
 			}

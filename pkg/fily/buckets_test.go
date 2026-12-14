@@ -44,10 +44,10 @@ func TestManualBucketTasksCoalescePerBucket(t *testing.T) {
 	require.False(t, w.syncPending)
 }
 
-func (f *pausedIndex) IndexBucket(string) error {
+func (f *pausedIndex) IndexBucketChanges(string) (fs.IndexChanges, error) {
 	close(f.started)
 	<-f.release
-	return nil
+	return fs.IndexChanges{}, nil
 }
 
 // Hold the initial index open while a timer fires and the configuration changes.
