@@ -23,7 +23,7 @@ svg { flex: none; stroke-width: 1.7; }
 .shell { flex: 1; display: grid; grid-template-columns: 218px minmax(0,1fr); }
 .sidebar { background: var(--sidebar); color: #e3ebe3; position: sticky; top: 0; max-height: 100dvh; overflow-y: auto; display: flex; flex-direction: column; padding: 0 16px; z-index: 5; }
 .brand { height: 80px; margin: 0 8px; display: flex; align-items: center; gap: 11px; color: #f7faf5; font-size: 31px; font-weight: 720; letter-spacing: -.065em; }
-.brand-mark { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 10px; color: #213d29; background: #bbe0a7; }
+.brand-mark { flex: none; width: 36px; height: 36px; background: url("./icon.svg") center / contain no-repeat; }
 .sidebar nav { margin-top: 26px; display: grid; gap: 6px; }
 .nav-link { display: flex; align-items: center; gap: 13px; padding: 11px 14px; border: 0; background: transparent; border-radius: 7px; color: #c7d3ca; }
 .nav-link:hover { background: #253d31; }

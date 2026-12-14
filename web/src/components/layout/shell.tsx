@@ -9,7 +9,6 @@ import {
   FolderOpen,
   Film,
   HardDrive,
-  Layers3,
   Images,
   Music2,
   LayoutDashboard,
@@ -67,9 +66,7 @@ export function Shell({ username, children }: { username: string; children: Reac
       {open && <button className="scrim" aria-label={tr("收起导航")} onClick={() => setOpen(false)} />}
       <aside className={open ? "sidebar shown" : "sidebar"}>
         <Link className="brand" href="/" onClick={() => setOpen(false)}>
-          <span className="brand-mark">
-            <Layers3 size={25} />
-          </span>
+          <span className="brand-mark" aria-hidden="true" />
           Fily
         </Link>
         <button

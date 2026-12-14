@@ -2,7 +2,6 @@
 
 import { LanguagePicker, useTranslation } from "@/i18n/provider";
 import { useQuery } from "@tanstack/react-query";
-import { Layers3 } from "lucide-react";
 import { useContext, useState, type FormEvent, type ReactNode } from "react";
 import { Shell } from "@/components/layout/shell";
 import { Loading, QueryError } from "@/components/workspace";
@@ -86,7 +85,7 @@ function SignIn({ status, refresh }: { status: AuthStatus; refresh: () => void }
   return (
     <main className="auth-screen">
       <section className="panel auth-card" aria-labelledby="auth-title">
-        <div className="auth-brand"><span className="brand-mark"><Layers3 size={24} /></span>Fily<LanguagePicker /></div>
+        <div className="auth-brand"><span className="brand-mark" aria-hidden="true" />Fily<LanguagePicker /></div>
         <h1 id="auth-title">{setup ? tr("创建管理员账户") : tr("登录工作空间")}</h1>
         {setup && <p>{tr("首次使用，请为这个工作空间设置账户名和密码。")}</p>}
         <form className="form" onSubmit={submit}>
