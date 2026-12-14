@@ -52,7 +52,7 @@ func TestSearchFilesFromBucketIndex(t *testing.T) {
 	require.True(t, get("秋游", "&type=folder", 2).Items[0].IsDir)
 	require.True(t, get("秋游", "&type=audio", 2).Items[0].PlayableAudio)
 	get("秋游", "&type=image&bucketId=1&dir=/秋游", 2)
-	get("秋游", "&type=video", 2)
+	require.Equal(t, "video/x-matroska", get("秋游", "&type=video", 2).Items[0].PreviewType)
 	get("秋游", "&type=archive", 2)
 	get("秋游", "&type=document&minSize=9&maxSize=9&modifiedSince=1", 2)
 	get("秋游", "&minSize=10", 0)

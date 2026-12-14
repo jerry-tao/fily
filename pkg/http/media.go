@@ -119,8 +119,10 @@ func NewMediaAPI(s *media.Service, indexing func(int) bool) http.Handler {
 			return
 		}
 		ext := strings.ToLower(filepath.Ext(st.Name()))
-		types := map[string]string{".mkv": "video/x-matroska", ".m4v": "video/mp4", ".ts": "video/mp2t", ".m2ts": "video/mp2t", ".mov": "video/quicktime", ".avi": "video/x-msvideo", ".tbn": "image/jpeg"}
-		typ := types[ext]
+		typ := videoMIMETypes[ext]
+		if typ == "" && ext == ".tbn" {
+			typ = "image/jpeg"
+		}
 		if typ == "" {
 			typ = mime.TypeByExtension(ext)
 		}

@@ -45,7 +45,10 @@ export class TrackAudio {
       const pending = new AbortController();
       requests.set(start, pending);
       try {
-        const res = await fetchResponse(url + "?start=" + start, { signal: pending.signal });
+        const res = await fetchResponse(
+          url + (url.includes("?") ? "&start=" : "?start=") + start,
+          { signal: pending.signal },
+        );
         const audio = await ctx.decodeAudioData(await res.arrayBuffer());
         if (!pending.signal.aborted) {
           buffers.set(start, audio);

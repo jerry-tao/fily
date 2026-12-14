@@ -4,6 +4,7 @@ import { Download, FileQuestion, FileText } from "lucide-react";
 import Image from "next/image";
 import { useState } from "react";
 import { Dialog, Loading } from "@/components/workspace";
+import { VideoPlayer } from "@/features/media/media-player";
 import { fetchResponse, RequestError } from "@/lib/api-client";
 import { transferUrl, type FileEntry } from "./api";
 
@@ -77,27 +78,33 @@ export function FilePreview({ file, bucket, close }: { file: FileEntry; bucket: 
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
   const original = transferUrl(bucket, file.path);
   const src = original + "?preview=1";
+  const video = Boolean(file.previewType?.startsWith("video/"));
 
   return (
     <Dialog title={file.name} className="file-preview-dialog" busy={false} close={close}>
-      <div className="file-preview-stage">
-        {!file.previewType ? (
-          <FileTextPreview src={src} name={file.name} />
-        ) : status === "error" ? (
-          <PreviewError retry={() => setStatus("loading")} />
-        ) : (
-          <>
-            {file.previewType.startsWith("video/") ? (
-              <video controls playsInline preload="metadata" src={src} aria-label={file.name}
-                     onLoadedMetadata={() => setStatus("ready")} onError={() => setStatus("error")} />
-            ) : (
+      {video ? (
+        <VideoPlayer
+          key={src}
+          src={src}
+          tracksUrl={original + "?preview=tracks"}
+          title={file.name}
+          missingMessage="文件已不存在，请刷新目录。"
+        />
+      ) : (
+        <div className="file-preview-stage">
+          {!file.previewType ? (
+            <FileTextPreview src={src} name={file.name} />
+          ) : status === "error" ? (
+            <PreviewError retry={() => setStatus("loading")} />
+          ) : (
+            <>
               <Image unoptimized fill loading="eager" sizes="90vw" src={src} alt={file.name}
                      onLoad={() => setStatus("ready")} onError={() => setStatus("error")} />
-            )}
-            {status === "loading" && <Loading />}
-          </>
-        )}
-      </div>
+              {status === "loading" && <Loading />}
+            </>
+          )}
+        </div>
+      )}
       <div className="actions">
         <a className="btn" href={original} download={file.name}><Download size={16} />{tr("下载原文件")}</a>
       </div>

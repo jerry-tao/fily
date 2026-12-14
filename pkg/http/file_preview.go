@@ -5,13 +5,17 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 
 	"github.com/jerry-tao/fily/pkg/db"
 	"github.com/jerry-tao/fily/pkg/fs"
+	"github.com/jerry-tao/fily/pkg/media"
 	"github.com/jerry-tao/fily/pkg/music"
 	"github.com/jerry-tao/fily/pkg/photos"
 	textunicode "golang.org/x/text/encoding/unicode"
@@ -21,6 +25,33 @@ import (
 type previewFormat struct {
 	mediaType     string
 	convertToJPEG bool
+}
+
+var videoMIMETypes = map[string]string{
+	".mp4":  "video/mp4",
+	".m4v":  "video/mp4",
+	".mov":  "video/quicktime",
+	".webm": "video/webm",
+	".mkv":  "video/x-matroska",
+	".avi":  "video/x-msvideo",
+	".ts":   "video/mp2t",
+	".m2ts": "video/mp2t",
+	".wmv":  "video/x-ms-wmv",
+	".mpg":  "video/mpeg",
+	".mpeg": "video/mpeg",
+	".flv":  "video/x-flv",
+	".3gp":  "video/3gpp",
+	".3g2":  "video/3gpp2",
+	".ogv":  "video/ogg",
+}
+
+func videoExtensions() []string {
+	exts := make([]string, 0, len(videoMIMETypes))
+	for ext := range videoMIMETypes {
+		exts = append(exts, ext)
+	}
+	slices.Sort(exts)
+	return exts
 }
 
 var filePreviews = map[string]previewFormat{
@@ -37,13 +68,17 @@ var filePreviews = map[string]previewFormat{
 	".heif": {mediaType: "image/jpeg", convertToJPEG: true},
 	".tif":  {mediaType: "image/jpeg", convertToJPEG: true},
 	".tiff": {mediaType: "image/jpeg", convertToJPEG: true},
-	".mp4":  {mediaType: "video/mp4"},
-	".mov":  {mediaType: "video/quicktime"},
-	".webm": {mediaType: "video/webm"},
 }
 
 func previewFor(name string) previewFormat {
-	return filePreviews[strings.ToLower(filepath.Ext(name))]
+	ext := strings.ToLower(filepath.Ext(name))
+	if format, ok := filePreviews[ext]; ok {
+		return format
+	}
+	if mediaType := videoMIMETypes[ext]; mediaType != "" {
+		return previewFormat{mediaType: mediaType}
+	}
+	return previewFormat{}
 }
 
 // Listings and search results must not open the files to probe their content.
@@ -137,6 +172,57 @@ func (s *FileService) servePreview(w http.ResponseWriter, r *http.Request, info 
 	}
 	setPreviewHeaders(w, name, format.mediaType)
 	http.ServeContent(w, r, name, info.ModTime(), content)
+}
+
+func (s *FileService) servePreviewTracks(w http.ResponseWriter, r *http.Request, info fs.FileInfo) {
+	if r.Method != http.MethodGet {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	if !info.Mode().IsRegular() || !strings.HasPrefix(previewFor(info.Name()).mediaType, "video/") {
+		w.WriteHeader(http.StatusUnsupportedMediaType)
+		return
+	}
+	absPath := info.AbsPath()
+	if absPath == "" {
+		w.WriteHeader(http.StatusUnsupportedMediaType)
+		return
+	}
+	observed, err := os.Lstat(absPath)
+	if err != nil {
+		mediaResult(w, nil, err)
+		return
+	}
+	if !observed.Mode().IsRegular() {
+		w.WriteHeader(http.StatusUnsupportedMediaType)
+		return
+	}
+	file, err := fs.OpenFileVersion(absPath, observed)
+	if err != nil {
+		mediaResult(w, nil, err)
+		return
+	}
+	defer file.Close()
+	key := r.URL.Query().Get("track")
+	if key == "" {
+		tracks, err := media.TracksFromFile(r.Context(), file)
+		mediaResult(w, tracks, err)
+		return
+	}
+	start, err := strconv.Atoi(r.URL.Query().Get("start"))
+	if err != nil {
+		mediaResult(w, nil, media.ErrTrack)
+		return
+	}
+	data, kind, err := media.TrackDataFromFile(r.Context(), file, key, start)
+	if err != nil {
+		mediaResult(w, nil, err)
+		return
+	}
+	w.Header().Set("Content-Type", kind)
+	w.Header().Set("Cache-Control", "private, no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	_, _ = w.Write(data)
 }
 
 func setPreviewHeaders(w http.ResponseWriter, name, mediaType string) {

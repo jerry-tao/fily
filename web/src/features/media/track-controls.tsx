@@ -5,8 +5,17 @@ import { Check, Captions, Languages, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { fetchResponse, request } from "@/lib/api-client";
-import { asset } from "./api";
 import { TrackAudio } from "./track-audio";
+
+function trackDataUrl(tracksUrl: string, key: string) {
+  return tracksUrl.includes("?")
+    ? `${tracksUrl}&track=${encodeURIComponent(key)}`
+    : `${tracksUrl}/${encodeURIComponent(key)}`;
+}
+
+function withStart(url: string, start: number) {
+  return `${url}${url.includes("?") ? "&" : "?"}start=${start}`;
+}
 
 type Track = {
   id: string;
@@ -126,7 +135,7 @@ function CaptionLayer({
   const start = Math.floor(at / 60) * 60;
   const cues = useQuery({
     queryKey: ["media-captions", url, track.id, start],
-    queryFn: ({ signal }) => readCues(url + "/" + track.id + "?start=" + start, !!track.bitmap, signal),
+    queryFn: ({ signal }) => readCues(withStart(trackDataUrl(url, track.id), start), !!track.bitmap, signal),
     placeholderData: (old) => old,
     retry: false,
     gcTime: 5000,
@@ -167,11 +176,11 @@ function CaptionLayer({
   );
 }
 
-export function TrackControls({ art, id }: { art: Artplayer; id: string }) {
+export function TrackControls({ art, tracksUrl }: { art: Artplayer; tracksUrl: string }) {
   const tr = useTranslation();
   const video = art.video;
   const { $controlsRight, $player } = art.template;
-  const url = asset(id, "tracks");
+  const url = tracksUrl;
   const [panel, setPanel] = useState<Panel | null>(null);
   const [caption, setCaption] = useState<string>();
   const [selected, setSelected] = useState<string>();
@@ -182,7 +191,7 @@ export function TrackControls({ art, id }: { art: Artplayer; id: string }) {
   const buttons = useRef<HTMLDivElement>(null);
   const engine = useMemo(() => new TrackAudio(video), [video]);
   const tracks = useQuery({
-    queryKey: ["media-tracks", id],
+    queryKey: ["media-tracks", url],
     queryFn: ({ signal }) => request<Track[]>(url, { signal }),
     retry: false,
     staleTime: 60_000,
@@ -221,7 +230,7 @@ export function TrackControls({ art, id }: { art: Artplayer; id: string }) {
           track.enabled = "a" + index === target;
         });
       } else {
-        engine.select(activeAudio ? url + "/" + activeAudio : "", failed);
+        engine.select(activeAudio ? trackDataUrl(url, activeAudio) : "", failed);
       }
     } catch {
       failed();
@@ -239,13 +248,17 @@ export function TrackControls({ art, id }: { art: Artplayer; id: string }) {
         setPanel(null);
     };
     const escape = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setPanel(null);
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        setPanel(null);
+      }
     };
     document.addEventListener("pointerdown", closeOutside, true);
-    document.addEventListener("keydown", escape);
+    document.addEventListener("keydown", escape, true);
     return () => {
       document.removeEventListener("pointerdown", closeOutside, true);
-      document.removeEventListener("keydown", escape);
+      document.removeEventListener("keydown", escape, true);
     };
   }, [panel]);
 

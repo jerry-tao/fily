@@ -14,7 +14,7 @@ import (
 // Classify from the index even for formats the browser cannot preview.
 var searchExtensions = map[string][]string{
 	"image":    {".jpg", ".jpeg", ".png", ".gif", ".webp", ".avif", ".bmp", ".ico", ".svg", ".heic", ".heif", ".tif", ".tiff", ".dng", ".raw", ".arw", ".cr2", ".cr3", ".nef"},
-	"video":    {".mp4", ".mov", ".webm", ".mkv", ".m4v", ".avi", ".ts", ".m2ts", ".wmv", ".mpg", ".mpeg", ".flv", ".3gp"},
+	"video":    videoExtensions(),
 	"audio":    music.AudioExtensions(),
 	"document": {".pdf", ".txt", ".md", ".rtf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".csv", ".odt", ".ods", ".odp", ".pages", ".key", ".numbers", ".epub"},
 	"archive":  {".zip", ".7z", ".rar", ".tar", ".gz", ".bz2", ".xz", ".tgz", ".zst"},

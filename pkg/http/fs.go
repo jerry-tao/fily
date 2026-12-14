@@ -29,7 +29,7 @@ func fileActor(r *http.Request, source string) audit.Actor {
 
 func (s *FileService) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 	switch request.Method {
-	case http.MethodGet:
+	case http.MethodGet, http.MethodHead:
 		s.GetFile(writer, request)
 	case http.MethodPost, http.MethodPut:
 		s.PostFile(writer, request)
@@ -52,6 +52,10 @@ func (s *FileService) GetFile(writer http.ResponseWriter, request *http.Request)
 	}
 	fileStat, err := s.fs.Stat(path)
 	if err != nil {
+		if errors.Is(err, fs.ErrBucketOffline) {
+			writer.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
 		writer.WriteHeader(http.StatusNotFound)
 		return
 	}
@@ -59,8 +63,12 @@ func (s *FileService) GetFile(writer http.ResponseWriter, request *http.Request)
 		writer.WriteHeader(http.StatusBadRequest)
 		return
 	}
-	if request.URL.Query().Get("preview") == "1" {
+	switch request.URL.Query().Get("preview") {
+	case "1":
 		s.servePreview(writer, request, fileStat)
+		return
+	case "tracks":
+		s.servePreviewTracks(writer, request, fileStat)
 		return
 	}
 	file, err := s.fs.Open(path)

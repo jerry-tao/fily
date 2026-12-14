@@ -411,6 +411,7 @@
   "第 {0} 页": "Page {0}",
   "登录已过期，请重新登录。": "Session expired. Sign in again.",
   "文件已不存在，请刷新媒体库。": "File no longer available. Refresh the library.",
+  "文件已不存在，请刷新目录。": "File no longer available. Refresh the folder.",
   "来源离线，请检查挂载后重试。": "Source offline. Check the mount and try again.",
   "读取文件失败，请重试。": "Couldn’t read the file. Try again.",
   "网络连接中断，请重试。": "Connection interrupted. Try again.",

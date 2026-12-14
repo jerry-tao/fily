@@ -123,6 +123,10 @@ func (s *Service) Tracks(ctx context.Context, id string) ([]Track, error) {
 		return nil, err
 	}
 	defer f.Close()
+	return TracksFromFile(ctx, f)
+}
+
+func TracksFromFile(ctx context.Context, f *os.File) ([]Track, error) {
 	external, err := sidecars(f)
 	if err != nil {
 		return nil, err
@@ -173,6 +177,13 @@ func (s *Service) TrackData(ctx context.Context, id, key string, start int) ([]b
 		return nil, "", err
 	}
 	defer f.Close()
+	return TrackDataFromFile(ctx, f, key, start)
+}
+
+func TrackDataFromFile(ctx context.Context, f *os.File, key string, start int) ([]byte, string, error) {
+	if !trackID.MatchString(key) || start < 0 || start > 7*86400 {
+		return nil, "", ErrTrack
+	}
 	if key[0] == 'a' {
 		// A one-second lead-in keeps encoder priming outside the audible
 		// interval at each boundary. TrackAudio skips this part on playback.
@@ -199,7 +210,11 @@ func (s *Service) TrackData(ctx context.Context, id, key string, start int) ([]b
 		if name == "" {
 			return nil, "", os.ErrNotExist
 		}
-		input, err = openRelative(filepath.Dir(f.Name()), name)
+		dir, err := filepath.EvalSymlinks(filepath.Dir(f.Name()))
+		if err != nil {
+			return nil, "", err
+		}
+		input, err = openRelative(dir, name)
 		if err != nil {
 			return nil, "", err
 		}
