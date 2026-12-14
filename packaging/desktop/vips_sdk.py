@@ -43,8 +43,8 @@ def link_macos_vips(env, prefix):
     # PKG_CONFIG_PATH alone doesn't invalidate Go's cached cgo packages. Put
     # this SDK before all other include/library paths and in cgo's cache key.
     return {**env,
-            "CGO_CPPFLAGS": f'"-I{prefix / "include"}" ' + env["CGO_CPPFLAGS"],
-            "CGO_LDFLAGS": f'"-L{prefix / "lib"}" ' + env["CGO_LDFLAGS"]}
+            "CGO_CPPFLAGS": f'"-I{prefix / "include"}" ' + env.get("CGO_CPPFLAGS", ""),
+            "CGO_LDFLAGS": f'"-L{prefix / "lib"}" ' + env.get("CGO_LDFLAGS", "")}
 
 
 def check_macos_vips(binaries, prefix, heif_lib):

@@ -26,6 +26,8 @@ Fily 自有代码采用 [Apache-2.0](../../LICENSE)。桌面版将 [LICENSE](../
 
 构建脚本在 `build/` 生成带版本、Git 短提交号和目标架构的安装包、配套的 `*-media-sources.zip`，并为两者分别写入 `.sha256`。校验文件中的路径相对于产物所在目录。
 
+GitHub Actions 会在原生构建时加上 `--test`，运行命令行、桌面监听地址切换、文件监听和备份测试。在 Mac 上用 `python3 packaging/desktop/build.py macos --test`，在 Windows 上用 `python packaging/desktop/build.py windows --test` 即可复现。macOS 测试直接使用打包时编译的 libvips。交叉构建 Windows 安装包时请省略 `--test`。
+
 在目标系统上构建时，[verify_media.py](verify_media.py) 会检查许可文件、工具版本、图片加载器和随包依赖。测试会从 HEIC 照片生成 JPEG 缩略图，读写 PNG、TIFF、WebP 和 AVIF，再将 HEVC 实况照片视频转为 H.264/AAC 并用 FFprobe 检查结果。[verify_face.py](verify_face.py) 还会验证人脸识别和 HEIC 读取。交叉构建 Windows 安装包时只能做静态检查。GitHub Actions 在对应系统安装或复制应用后再次运行测试。
 
 已安装的应用也可以从仓库根目录单独验证。将路径替换为实际安装位置。
@@ -46,8 +48,10 @@ python packaging/desktop/verify_media.py "$env:LOCALAPPDATA\Programs\Fily\Fily.e
 
 1. 在 [pkg/pkg.go](../../pkg/pkg.go) 的 `Version` 中填写版本号，例如 `0.0.1`。把需要发布的提交推送到 `main`。
 2. 打开 [Desktop installers](https://github.com/jerry-tao/fily/actions/workflows/desktop.yml) → **Run workflow**，选择 `main`，勾选 **Create a draft release from the default branch**。也可以直接推送对应的版本标签（如 `v0.0.1`）触发同一流程。两种方式选一种即可。
-3. Windows x64 和 macOS Apple 芯片版都通过测试后，工作流会核对安装包和媒体源码包的提交号、文件名及 SHA-256，生成带有四个附件和 `SHA256SUMS` 的 [Release 草稿](https://github.com/jerry-tao/fily/releases)。工作流只在创建草稿时需要 `contents: write`，使用 GitHub 自动提供的令牌。
-4. 完成[分发前检查](#分发前检查)，编辑草稿补充更新说明。确认版本、提交和附件无误后，选中 **Set as the latest release**，点击 **Publish release**。草稿不会改变 README 中的下载链接。私有仓库的下载需要登录并有读取权限。
+3. 等待 Windows x64 和 macOS Apple 芯片版通过测试。工作流会检查应用内的版本号和提交号，核对安装包及媒体源码包的 SHA-256，再创建 [Release 草稿](https://github.com/jerry-tao/fily/releases)。上传后会逐一比对 GitHub 返回的五个附件的名称与 SHA-256。只有处理草稿的任务使用 GitHub 自动提供的 `contents: write` 权限。
+4. 等到工作流成功，从运行摘要打开草稿。完成[分发前检查](#分发前检查)，确认版本、提交、两个安装包、两个媒体源码包和 `SHA256SUMS`，按需补充更新说明。选中 **Set as the latest release**，点击 **Publish release**。发布前从草稿的附件列表取包测试。正文中的版本下载链接和 README 的最新版链接在发布后生效。私有仓库的下载需要登录并有读取权限。
+
+普通推送到 `main` 只运行日常检查。手动创建草稿时，如果构建期间 `main` 已更新，请从最新提交重新运行。工作流不会覆盖已有版本。若上传中断或校验失败，请先核对并处理同版本的未发布草稿，再重试。
 
 发布后请保留 `Fily-Windows-x64-Setup.exe` 和 `Fily-macOS-arm64.dmg` 两个固定文件名，方便 README 始终链接到最新版。旧版本保存在各自的 Release 下。如需重试构建，在 Actions 中重跑失败的任务。已发布的版本请使用新版本号更新。
 

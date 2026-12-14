@@ -70,7 +70,24 @@ def stage_notices(media, env):
                     out.write(file.read_bytes())
 
 
-def macos(work, dist, version, commit):
+def test_native(env):
+    run("go", "test", "./cmd/...", env=env)
+    # Exercise desktop restarts, native file watching, in-progress copies and backup retries.
+    run("go", "test", "./pkg/http", "./pkg/fily", "./pkg/fs", "./pkg/synced", "-run",
+        "TestDesktop|TestWatchUpdatesOnlyChangedPaths|TestWatchRecoversAfterDisconnect|TestIndexDefersActiveCopy|"
+        "TestBackupKeepsPreviousVersionDuringCopy|TestScheduledBackupRetriesBusyFile|"
+        "TestIndexEventRevalidatesCachedChecksum|TestPausedWindowsWriter", env=env)
+
+
+def verify_app(binary, version, commit):
+    actual = subprocess.check_output([binary, "--version"], text=True, timeout=30).strip()
+    if actual != f"Version: {version} Commit: {commit}":
+        raise ValueError(f"Unexpected desktop build: {actual}")
+    verify_media(binary)
+    verify_worker(binary)
+
+
+def macos(work, dist, version, commit, test):
     arch = {"arm64": "arm64", "x86_64": "x64"}[platform.machine()]
     image = work / "image"
     app = image / "Fily.app"
@@ -90,6 +107,9 @@ def macos(work, dist, version, commit):
     heif_lib = stage_heif(work / "heif", media, CACHE, env)
     vips, env = build_macos_vips(work, media, CACHE, heif_lib, env)
     sdk = build_sdk(CACHE, "macos", env)
+    if test:
+        # Run before the temporary SDK is removed, using the same libvips as Fily.
+        test_native(link_macos_vips(env, vips))
     stage_licenses(sdk, media)
     stage_notices(media, env)
     run("go", "build", "-tags=faceopencv,customenv", "-trimpath",
@@ -121,15 +141,14 @@ def macos(work, dist, version, commit):
         run("codesign", "--force", "--sign", "-", binary)
     run("codesign", "--force", "--sign", "-", app)
     run("codesign", "--verify", "--deep", "--strict", app)
-    verify_media(mac / "Fily")
-    verify_worker(mac / "Fily")
+    verify_app(mac / "Fily", version, commit)
     (image / "Applications").symlink_to("/Applications")
     name = f"Fily-{version}-{commit[:8]}-macOS-{arch}.dmg"
     run("hdiutil", "create", "-quiet", "-volname", "Fily", "-format", "UDZO", "-srcfolder", image, work / name)
     return work / name, media
 
 
-def windows(work, dist, version, commit):
+def windows(work, dist, version, commit, test):
     payload = work / "payload"
     shutil.copytree(dist, payload / "dist")
     icon = ROOT / "cmd" / "desktop" / "icon.ico"
@@ -141,6 +160,8 @@ def windows(work, dist, version, commit):
     stage_heif(work / "heif", media, CACHE, env, vips_archive)
     check_image_libraries(media)
     sdk = build_sdk(CACHE, "windows", env)
+    if test:
+        test_native(env)
     stage_licenses(sdk, media)
     stage_notices(media, env)
     # Put the PE icon in the staging tree so cross builds never write objects into cmd/desktop.
@@ -154,8 +175,7 @@ def windows(work, dist, version, commit):
         "-o", payload / "Fily.exe", ".", cwd=source, env=link_sdk(env, sdk, "windows"))
     opencv_dll = stage_windows_runtime(payload, sdk, env)
     if os.name == "nt":
-        verify_media(payload / "Fily.exe")
-        verify_worker(payload / "Fily.exe")
+        verify_app(payload / "Fily.exe", version, commit)
     name = f"Fily-{version}-{commit[:8]}-Windows-x64-Setup.exe"
     nsis = shutil.which("makensis") or Path(os.environ.get("ProgramFiles(x86)", "")) / "NSIS/makensis.exe"
     prefix = "/" if os.name == "nt" else "-"
@@ -189,9 +209,12 @@ def media_sources(installer, media, target):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("target", choices=("macos", "windows"))
+    parser.add_argument("--test", action="store_true", help="Run native Go tests with the build SDK.")
     args = parser.parse_args()
     if args.target == "macos" and sys.platform != "darwin":
         parser.error("Build the DMG on macOS.")
+    if args.test and args.target == "windows" and os.name != "nt":
+        parser.error("Run the Windows tests on Windows.")
     BUILD.mkdir(exist_ok=True)
     commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
     version = re.search(r'^const Version = "([\d.]+)"', (ROOT / "pkg/pkg.go").read_text(), re.M)[1]
@@ -199,7 +222,8 @@ def main():
     with tempfile.TemporaryDirectory(dir=BUILD, prefix="_package-") as tmp:
         work = Path(tmp)
         dist = web_export(work, commit)
-        installer, media = {"macos": macos, "windows": windows}[args.target](work, dist, version, commit)
+        build = {"macos": macos, "windows": windows}[args.target]
+        installer, media = build(work, dist, version, commit, args.test)
         sources = media_sources(installer, media, args.target)
         for artifact in (installer, sources):
             output = BUILD / artifact.name

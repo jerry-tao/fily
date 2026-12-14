@@ -45,9 +45,17 @@ jobs:
           fi
           # Publishing a draft can itself create the tag. Never rebuild that release.
           if [[ "$GITHUB_EVENT_NAME" == push || "$DRAFT" == true ]]; then
-            if gh release view "v$version" --repo "$GITHUB_REPOSITORY" --json tagName >/dev/null 2>&1; then
+            releases=$(gh api "repos/$GITHUB_REPOSITORY/releases" --paginate --jq '.[].tag_name')
+            if grep -Fxq "v$version" <<< "$releases"; then
               echo "::notice::Release v$version already exists. Skipping the desktop build."
               exit 0
+            fi
+            if [[ "$GITHUB_EVENT_NAME" != push ]]; then
+              refs=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/v$version" --jq '.[].ref')
+              if grep -Fxq "refs/tags/v$version" <<< "$refs"; then
+                echo "::error::Tag v$version already exists. Re-run the tag workflow or choose a new version."
+                exit 1
+              fi
             fi
           fi
           echo "tag=v$version" >> "$GITHUB_OUTPUT"
@@ -100,7 +108,8 @@ jobs:
         with:
           path: build/desktop-cache/opencv-*-${{ matrix.target }}-*
           key: opencv-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packaging/desktop/opencv.cmake', 'packaging/desktop/opencv_sdk.py') }}
-      - run: python packaging/desktop/build.py ${{ matrix.target }}
+      - name: Build installer and run native Go tests
+        run: python packaging/desktop/build.py ${{ matrix.target }} --test
       # build_sdk moves only completed installations into the cache directory.
       - name: Save OpenCV even when a later packaging step failed
         if: >-
@@ -110,18 +119,6 @@ jobs:
         with:
           path: build/desktop-cache/opencv-*-${{ matrix.target }}-*
           key: ${{ steps.opencv.outputs.cache-primary-key }}
-      # The standalone Go tests use govips after the temporary packaging SDK is gone.
-      - name: Set up libvips for standalone Go tests
-        if: runner.os == 'macOS'
-        run: |
-          brew install vips libarchive
-          # Homebrew's keg-only libarchive is required by vips.pc.
-          export PKG_CONFIG_PATH="$(brew --prefix libarchive)/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
-          pkg-config --cflags vips
-          echo "PKG_CONFIG_PATH=$PKG_CONFIG_PATH" >> "$GITHUB_ENV"
-      - run: go test ./cmd/...
-      - name: Verify filesystem events and in-progress copies
-        run: go test ./pkg/fily ./pkg/fs ./pkg/synced -run "TestWatchUpdatesOnlyChangedPaths|TestWatchRecoversAfterDisconnect|TestIndexDefersActiveCopy|TestBackupKeepsPreviousVersionDuringCopy|TestScheduledBackupRetriesBusyFile|TestIndexEventRevalidatesCachedChecksum|TestPausedWindowsWriter"
       - if: runner.os == 'macOS'
         run: |
           hdiutil verify build/*.dmg
@@ -161,8 +158,12 @@ jobs:
               Start-Sleep -Seconds 1
             }
             $url = 'http://127.0.0.1:' + (Get-Content $portFile)
-            if (!(Invoke-RestMethod "$url/api/auth/status").needsSetup) { throw "Expected first-run setup" }
+            $status = Invoke-RestMethod "$url/api/auth/status"
+            if (!$status.needsSetup -or $url -ne "http://$($status.listen.ip):$($status.listen.port)") {
+              throw "Unexpected first-run listener"
+            }
             if ((Invoke-WebRequest "$url/settings/").StatusCode -ne 200) { throw "Missing workspace" }
+            if ((Invoke-WebRequest "$url/settings/listen/").StatusCode -ne 200) { throw "Missing listen settings" }
           } finally {
             if (!$process.HasExited) { Stop-Process -Id $process.Id -Force; $process.WaitForExit() }
             Start-Process "$dir/Uninstall.exe" -ArgumentList '/S', "_?=$dir" -Wait
@@ -225,23 +226,43 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
+          # Another run can finish while the native builds are in progress.
+          # Check again with write access so existing drafts are visible too.
+          releases=$(gh api "repos/$GH_REPO/releases" --paginate --jq '.[].tag_name')
+          if grep -Fxq "$TAG" <<< "$releases" || gh release view "$TAG" --json tagName >/dev/null 2>&1; then
+            echo "::error::A draft or release already exists for $TAG. Check $GITHUB_SERVER_URL/$GH_REPO/releases"
+            exit 1
+          fi
           options=(--target "$GITHUB_SHA")
           if [[ "$GITHUB_EVENT_NAME" == push ]]; then
             test "$(gh api "repos/$GH_REPO/commits/refs/tags/$TAG" --jq .sha)" = "$GITHUB_SHA"
             options+=(--verify-tag)
           else
+            if [[ "$(gh api "repos/$GH_REPO/commits/$GITHUB_REF" --jq .sha)" != "$GITHUB_SHA" ]]; then
+              echo "::error::The branch changed during packaging. Run the workflow on its new head."
+              exit 1
+            fi
             refs=$(gh api "repos/$GH_REPO/git/matching-refs/tags/$TAG" --jq '.[].ref')
             if grep -Fxq "refs/tags/$TAG" <<< "$refs"; then
               echo "::error::Tag $TAG already exists. Use a new version for this release."
               exit 1
             fi
           fi
+          download="$GITHUB_SERVER_URL/$GH_REPO/releases/download/$TAG"
+          source="$GITHUB_SERVER_URL/$GH_REPO/blob/$GITHUB_SHA"
           cat > notes.md <<EOF
-          Windows x64 请下载 **Fily-Windows-x64-Setup.exe**。Apple 芯片的 Mac 请下载 **Fily-macOS-arm64.dmg**。
+          Fily 可以把重要的文件夹备份到不同硬盘，也可以在本机加密后交给网盘客户端同步。支持通过 WebDAV 接收手机照片。
 
-          Windows 安装包未签名，macOS 应用使用本地签名，未经 Apple 公证。可用 SHA256SUMS 核对下载文件。
+          **[下载 Windows x64 安装包 (.exe)]($download/Fily-Windows-x64-Setup.exe)** · **[下载 Apple 芯片 Mac 安装包 (.dmg)]($download/Fily-macOS-arm64.dmg)**
 
-          构建提交 [${GITHUB_SHA:0:8}]($GITHUB_SERVER_URL/$GH_REPO/commit/$GITHUB_SHA) · [媒体组件及源码范围]($GITHUB_SERVER_URL/$GH_REPO/blob/$GITHUB_SHA/packaging/desktop/README.md)
+          只需下载对应系统的安装包。Windows 安装包未签名，macOS 应用未经 Apple 公证。可用 [SHA256SUMS]($download/SHA256SUMS) 校验下载文件。
+
+          [使用指南]($source/README.md) · [English]($source/README.en.md) · [媒体组件及源码范围]($source/packaging/desktop/README.md) · [构建提交 ${GITHUB_SHA:0:8}]($GITHUB_SERVER_URL/$GH_REPO/commit/$GITHUB_SHA)
           EOF
-          gh release create "$TAG" "${options[@]}" --draft --title "Fily $TAG" \
-            --notes-file notes.md release/* | tee -a "$GITHUB_STEP_SUMMARY"
+          draft=$(gh release create "$TAG" "${options[@]}" --draft --title "Fily $TAG" \
+            --notes-file notes.md release/*)
+          echo "### [Review Fily $TAG draft]($draft)" >> "$GITHUB_STEP_SUMMARY"
+          gh release view "$TAG" --json isDraft,assets > draft.json
+          jq -e '.isDraft and (.assets | length == 5) and all(.assets[]; .state == "uploaded")' draft.json
+          jq -r '.assets[] | "\(.digest)  \(.name)"' draft.json | sort > uploaded.txt
+          (cd release && sha256sum *) | sed 's/^/sha256:/' | sort | diff -u uploaded.txt -
