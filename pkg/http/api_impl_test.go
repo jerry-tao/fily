@@ -1,6 +1,7 @@
 package http
 
 import (
+	"context"
 	"database/sql"
 	"os"
 	"path/filepath"
@@ -138,6 +139,10 @@ func (m *mockDB) ListFile(bucket int, dir, prefix string, offset, limit uint64) 
 func (m *mockDB) DeleteFile(id int) error {
 	//TODO implement me
 	panic("implement me")
+}
+
+func (m *mockDB) SearchFiles(context.Context, db.FileSearch) (db.FileSearchPage, error) {
+	panic("unexpected SearchFiles")
 }
 
 func (m *mockDB) SearchFile(key, ext string) ([]*db.File, error) {

@@ -46,17 +46,18 @@ func previewFor(name string) previewFormat {
 	return filePreviews[strings.ToLower(filepath.Ext(name))]
 }
 
-// Directory listings are polled. Only probe unknown files when opened.
-func writeFileInfo(info *db.File, writer http.ResponseWriter) {
+// Listings and search results must not open the files to probe their content.
+func setFileCapabilities(info *db.File) {
 	if !info.IsDir {
 		info.PreviewType = previewFor(info.Name).mediaType
 		info.PlayableAudio = music.IsAudio(info.Name)
 	}
+}
+
+func writeFileInfo(info *db.File, writer http.ResponseWriter) {
+	setFileCapabilities(info)
 	for _, child := range info.Files {
-		if !child.IsDir {
-			child.PreviewType = previewFor(child.Name).mediaType
-			child.PlayableAudio = music.IsAudio(child.Name)
-		}
+		setFileCapabilities(child)
 	}
 	JSONResponse(info, writer)
 }

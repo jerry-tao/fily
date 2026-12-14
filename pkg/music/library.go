@@ -359,6 +359,10 @@ func indexStamp(version, cue, cover, lyrics string) string {
 	return digest(strings.Join([]string{"tracks-v2", version, cue, cover, lyrics}, "\x00"))
 }
 
+func AudioExtensions() []string {
+	return slices.Sorted(maps.Keys(audioExtensions))
+}
+
 func (s *Service) scanBucket(ctx context.Context, id int, dirs []string, out *scanReport) error {
 	b, err := s.database.GetBucketConfig(id)
 	if err != nil {
@@ -373,7 +377,7 @@ func (s *Service) scanBucket(ctx context.Context, id int, dirs []string, out *sc
 		warn("", "来源已离线："+err.Error())
 		return nil
 	}
-	extensions := append(slices.Sorted(maps.Keys(audioExtensions)), ".cue", ".lrc")
+	extensions := append(AudioExtensions(), ".cue", ".lrc")
 	rows, err := s.store.Files(ctx, id, extensions, dirs)
 	if err != nil {
 		return err

@@ -2,6 +2,7 @@ package http
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -47,6 +48,10 @@ func (m mockImpl) DiskInfo() ([]Disk, error) {
 
 func (m mockImpl) DirInfo(root string) ([]fs.Dir, error) {
 	return m.dirs, nil
+}
+
+func (m mockImpl) SearchFiles(context.Context, db.FileSearch) (db.FileSearchPage, error) {
+	panic("unexpected SearchFiles")
 }
 
 func (m mockImpl) Search(key string) ([]*db.File, error) {

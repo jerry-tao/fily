@@ -67,6 +67,7 @@ const config: NextConfig = desktop ? {
       },
       { source: "/api/media/:path*", destination: `${backend}/api/media/:path*` },
       { source: "/api/music/:path*", destination: `${backend}/api/music/:path*` },
+      { source: "/api/search/files", destination: `${backend}/api/search/files` },
       { source: "/api/buckets", destination: `${backend}/api/buckets` },
       {
         source: "/api/buckets/:id(\\d+)",

@@ -27,6 +27,7 @@ import { settingsMenu } from "@/features/settings/menu";
 import { fetchResponse, jsonBody } from "@/lib/api-client";
 import { SystemInfoDialog } from "./system-info";
 
+import { FileSearchButton } from "@/features/files/file-search";
 import { MusicProvider } from "@/features/music/player";
 import { MiniPlayer } from "@/features/music/listening-room";
 import "@/features/music/music.css";
@@ -113,46 +114,47 @@ export function Shell({ username, children }: { username: string; children: Reac
       </aside>
       {showSystemInfo && <SystemInfoDialog close={() => setShowSystemInfo(false)} />}
       <div className="main-column">
-        <header className="topbar">
-          <button
-            className="mobile-menu icon-btn"
-            aria-label={tr("打开导航")}
-            onClick={() => setOpen(true)}
-          >
-            <PanelLeft size={19} />
-          </button>
-          <Boxes size={16} />
-          <span>{tr("工作空间")}</span>
-          <ChevronRight size={13} />
-          {manualBackup ? (
-            <>
-              <Link href="/buckets">{tr("存储桶")}</Link>
-              <ChevronRight size={13} />
-              <b>{tr("手动快照")}</b>
-            </>
-          ) : section ? (
-            <>
-              <Link href="/settings">{tr("设置")}</Link>
-              <ChevronRight size={13} />
-              <b>{tr(section.name)}</b>
-            </>
-          ) : (
-            <b>{decrypt ? tr("解密备份") : current && tr(current.name)}</b>
-          )}
-          <div className="account-actions">
-            <LanguagePicker />
-            <Link href="/decrypt" className="decrypt-link" aria-current={decrypt ? "page" : undefined}>
-              <LockKeyholeOpen size={15} />
-              {tr("解密")}
-            </Link>
-            <span title={username}>{username}</span>
-            <button className="icon-btn" title={tr("退出登录")} aria-label={tr("退出登录")} disabled={logout.isPending} onClick={() => logout.mutate()}>
-              <LogOut size={17} />
-            </button>
-          </div>
-        </header>
-        {logout.isError && <p className="error-box" role="alert">{tr.message(logout.error.message)}</p>}
         <MusicProvider>
+          <header className="topbar">
+            <button
+              className="mobile-menu icon-btn"
+              aria-label={tr("打开导航")}
+              onClick={() => setOpen(true)}
+            >
+              <PanelLeft size={19} />
+            </button>
+            <Boxes size={16} />
+            <span>{tr("工作空间")}</span>
+            <ChevronRight size={13} />
+            {manualBackup ? (
+              <>
+                <Link href="/buckets">{tr("存储桶")}</Link>
+                <ChevronRight size={13} />
+                <b>{tr("手动快照")}</b>
+              </>
+            ) : section ? (
+              <>
+                <Link href="/settings">{tr("设置")}</Link>
+                <ChevronRight size={13} />
+                <b>{tr(section.name)}</b>
+              </>
+            ) : (
+              <b>{decrypt ? tr("解密备份") : current && tr(current.name)}</b>
+            )}
+            <FileSearchButton />
+            <div className="account-actions">
+              <LanguagePicker />
+              <Link href="/decrypt" className="decrypt-link" aria-current={decrypt ? "page" : undefined}>
+                <LockKeyholeOpen size={15} />
+                {tr("解密")}
+              </Link>
+              <span title={username}>{username}</span>
+              <button className="icon-btn" title={tr("退出登录")} aria-label={tr("退出登录")} disabled={logout.isPending} onClick={() => logout.mutate()}>
+                <LogOut size={17} />
+              </button>
+            </div>
+          </header>
+          {logout.isError && <p className="error-box" role="alert">{tr.message(logout.error.message)}</p>}
           <main>{children}</main>
           <MiniPlayer />
         </MusicProvider>

@@ -4,12 +4,7 @@ import { useTranslation } from "@/i18n/provider";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ChevronRight,
-  Download,
-  Eye,
-  FileSearch,
-  Folder,
   FolderOpen,
-  Music2,
   LoaderCircle,
   RotateCw,
   Upload,
@@ -20,16 +15,11 @@ import { Fragment, useRef, useState } from "react";
 import { Loading, PageHeading, QueryError } from "@/components/workspace";
 import { BucketWorkspace } from "@/features/buckets/bucket-workspace";
 import { bucketsQuery, type Bucket } from "@/features/buckets/api";
-import { formatBytes, formatTime } from "@/lib/format";
-import { directoryQuery, transferUrl, uploadFile, type FileEntry } from "./api";
-import { usePlayer } from "@/features/music/player";
-import { fileTrack } from "@/features/music/api";
+import { formatBytes } from "@/lib/format";
+import { directoryQuery, uploadFile } from "./api";
 import { planUpload } from "./upload-plan";
-import { FilePreview } from "./file-preview";
-
-function directoryUrl(id: number, path: string) {
-  return "/files?" + new URLSearchParams({ bucket: String(id), path });
-}
+import { FileSearchButton } from "./file-search";
+import { directoryUrl, FileTable } from "./file-table";
 
 type UploadProgress = {
   file: File;
@@ -45,8 +35,6 @@ function Directory({ bucket, path }: { bucket: Bucket; path: string }) {
   const input = useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
   const [progress, setProgress] = useState<UploadProgress | null>(null);
-  const [preview, setPreview] = useState<FileEntry | null>(null);
-  const music = usePlayer();
   const entries = query.data?.files ?? [];
   const upload = useMutation({
     mutationFn: async ({ files, overwrite }: { files: File[]; overwrite: Set<string> }) => {
@@ -68,6 +56,7 @@ function Directory({ bucket, path }: { bucket: Bucket; path: string }) {
     onSettled: async () => {
       await Promise.all([
         client.invalidateQueries({ queryKey: ["directory", bucket.id] }),
+        client.invalidateQueries({ queryKey: ["file-search"] }),
         client.invalidateQueries({ queryKey: bucketsQuery.queryKey }),
       ]);
     },
@@ -103,14 +92,17 @@ function Directory({ bucket, path }: { bucket: Bucket; path: string }) {
             </Fragment>
           ))}
         </nav>
-        <button
-          className="btn square"
-          aria-label={tr("刷新目录")}
-          disabled={query.isFetching}
-          onClick={() => query.refetch()}
-        >
-          <RotateCw size={15} />
-        </button>
+        <div className="toolbar">
+          <FileSearchButton directory={{ bucket, path }} />
+          <button
+            className="btn square"
+            aria-label={tr("刷新目录")}
+            disabled={query.isFetching}
+            onClick={() => query.refetch()}
+          >
+            <RotateCw size={15} />
+          </button>
+        </div>
       </div>
       {query.isPending ? (
         <Loading />
@@ -195,83 +187,10 @@ function Directory({ bucket, path }: { bucket: Bucket; path: string }) {
               <h3>{tr("此目录为空")}</h3>
             </div>
           ) : (
-            <div className="table-wrap">
-              <table className="file-table">
-                <thead>
-                  <tr>
-                    <th>{tr("名称")}</th>
-                    <th>{tr("大小")}</th>
-                    <th>{tr("修改时间")}</th>
-                    <th>{tr("操作")}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {entries.map((entry) => (
-                    <tr key={entry.id}>
-                      <td>
-                        {entry.isDir ? (
-                          <Link className="item-link" href={directoryUrl(bucket.id, entry.path)}>
-                            <span className="file-icon">
-                              <Folder size={17} />
-                            </span>
-                            {entry.name}
-                            <ChevronRight size={13} />
-                          </Link>
-                        ) : entry.playableAudio ? (
-                          <button
-                            className="item-link file-preview-link"
-                            aria-label={tr("播放 {0}", entry.name)}
-                            onClick={() => {
-                              const tracks = entries.filter((file) => file.playableAudio)
-                                .map((file) => fileTrack(file, bucket.name));
-                              music.start(tracks, tracks.findIndex((track) => track.fileId === entry.id));
-                            }}
-                          >
-                            <span className="file-icon"><Music2 size={17} /></span>
-                            {entry.name}
-                          </button>
-                        ) : (
-                          <button
-                            className="item-link file-preview-link"
-                            title={entry.previewType ? tr("预览") : tr("尝试以纯文本预览")}
-                            aria-label={tr("预览 {0}", entry.name)}
-                            onClick={() => setPreview(entry)}
-                          >
-                            {entry.previewType ? (
-                              <span className="file-icon"><Eye size={17} /></span>
-                            ) : (
-                              <span className="file-icon neutral"><FileSearch size={17} /></span>
-                            )}
-                            {entry.name}
-                          </button>
-                        )}
-                      </td>
-                      <td className="numeric">{entry.isDir ? "—" : formatBytes(entry.size)}</td>
-                      <td className="numeric">{formatTime(entry.modTime, tr.locale)}</td>
-                      <td>
-                        {entry.isDir ? (
-                          "—"
-                        ) : (
-                          <a
-                            className="icon-btn"
-                            title={tr("下载")}
-                            aria-label={tr("下载 {0}", entry.name)}
-                            download={entry.name}
-                            href={transferUrl(bucket.name, entry.path)}
-                          >
-                            <Download size={17} />
-                          </a>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+            <FileTable entries={entries} buckets={[bucket]} />
           )}
         </>
       )}
-      {preview && <FilePreview file={preview} bucket={bucket.name} close={() => setPreview(null)} />}
     </section>
   );
 }

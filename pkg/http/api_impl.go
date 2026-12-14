@@ -1,6 +1,7 @@
 package http
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"os"
@@ -56,6 +57,10 @@ func (a *apiImpl) DirInfo(root string) ([]fs.Dir, error) {
 
 func (a *apiImpl) Search(key string) ([]*db.File, error) {
 	return a.db.SearchFile(key, "")
+}
+
+func (a *apiImpl) SearchFiles(ctx context.Context, search db.FileSearch) (db.FileSearchPage, error) {
+	return a.db.SearchFiles(ctx, search)
 }
 
 func (a *apiImpl) GetSettings() ([]settings.Setting, error) {

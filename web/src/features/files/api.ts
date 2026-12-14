@@ -3,6 +3,8 @@ import { request } from "@/lib/api-client";
 
 export type FileEntry = {
   id: number;
+  bucketId: number;
+  directory: string;
   name: string;
   path: string;
   isDir: boolean;

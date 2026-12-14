@@ -1,6 +1,7 @@
 package db
 
 import (
+	"context"
 	"errors"
 )
 
@@ -80,6 +81,7 @@ type Database interface {
 	DeleteFile(id int) error
 	DeleteFileTree(bucketID int, path string) error
 	SearchFile(key, ext string) ([]*File, error)
+	SearchFiles(ctx context.Context, search FileSearch) (FileSearchPage, error)
 
 	CreatePhoto(photo *Photo) error
 	OutdatedPhotos(offset, limit uint64) ([]ID, int64, error)

@@ -1,6 +1,7 @@
 package http
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -31,6 +32,7 @@ type APIImpl interface {
 	DiskInfo() ([]Disk, error)
 	DirInfo(root string) ([]fs.Dir, error)
 	Search(key string) ([]*db.File, error)
+	SearchFiles(ctx context.Context, search db.FileSearch) (db.FileSearchPage, error)
 	GetSettings() ([]settings.Setting, error)
 	UpdateSetting(setting *settings.Setting) error
 }
@@ -66,6 +68,7 @@ func NewAPIService(impl APIImpl) *APIService {
 	router.HandleFunc("/system/dirs", api.dirInfo).Methods("GET")
 	router.HandleFunc("/system/dirs", createDirectory).Methods("POST")
 	router.HandleFunc("/search", api.search).Methods("GET")
+	router.HandleFunc("/search/files", api.searchFiles).Methods("GET")
 	api.router = router
 
 	return api
