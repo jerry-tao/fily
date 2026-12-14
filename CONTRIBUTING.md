@@ -29,7 +29,7 @@ npm run dev
 
 ### 构建桌面安装包
 
-打开 GitHub Actions 的 [Desktop installers](https://github.com/jerry-tao/fily/actions/workflows/desktop.yml)，选择 **Run workflow**。默认只打包和测试，完成后在 **Artifacts** 下载并解压 `Fily-macos` 或 `Fily-windows`。维护者可以勾选 **Create a draft release** 生成[发布草稿](packaging/desktop/README.md#发布桌面版)。
+打开 GitHub Actions 的 [Desktop installers](https://github.com/jerry-tao/fily/actions/workflows/desktop.yml)，选择 **Run workflow**。默认生成开发版（如 `0.1.0-dev.12+abcd1234`），完成后在 **Artifacts** 下载并解压 `Fily-macos` 或 `Fily-windows`。维护者可以勾选 **Create a draft release**，按 `pkg.Version` 构建正式版并生成[发布草稿](packaging/desktop/README.md#发布桌面版)。
 
 本地构建需要 Go 1.23+、Node.js 22.13+、Python 3.9+。从仓库根目录运行对应命令。
 
@@ -80,7 +80,7 @@ Open the [local workspace](http://127.0.0.1:3000) to create your administrator a
 
 ### Build desktop installers
 
-In GitHub Actions, open [Desktop installers](https://github.com/jerry-tao/fily/actions/workflows/desktop.yml) and select **Run workflow**. By default, the workflow builds and tests the installers. Download and extract `Fily-macos` or `Fily-windows` from **Artifacts**. Maintainers can select **Create a draft release** to prepare a [release draft](packaging/desktop/README.md#发布桌面版).
+In GitHub Actions, open [Desktop installers](https://github.com/jerry-tao/fily/actions/workflows/desktop.yml) and select **Run workflow**. The default build gets a development version such as `0.1.0-dev.12+abcd1234`. Download and extract `Fily-macos` or `Fily-windows` from **Artifacts**. Maintainers can select **Create a draft release** to build with `pkg.Version` and prepare a [release draft](packaging/desktop/README.md#发布桌面版).
 
 Local builds require Go 1.23+, Node.js 22.13+, and Python 3.9+. Run the command for your target from the repository root.
 

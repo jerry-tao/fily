@@ -43,6 +43,7 @@ const navigation = [
 ] as const;
 
 const commit = process.env.FILY_BUILD_COMMIT!;
+const version = process.env.FILY_BUILD_VERSION || commit.slice(0, 8);
 
 export function Shell({ username, children }: { username: string; children: ReactNode }) {
   const tr = useTranslation();
@@ -103,7 +104,7 @@ export function Shell({ username, children }: { username: string; children: Reac
               <span>
                 <i className={buckets.isSuccess ? "dot online" : "dot"} />
                 {buckets.isPending ? tr("正在连接") : buckets.isError ? tr("连接异常") : tr("已连接")}
-                <code title={commit} aria-label={tr("Fily 版本 {0}", commit)}>{commit.slice(0, 8)}</code>
+                <code title={commit} aria-label={tr("Fily 版本 {0}", version)}>{version}</code>
               </span>
             </div>
           </div>

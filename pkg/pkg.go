@@ -5,10 +5,11 @@ import (
 	"runtime/debug"
 )
 
-// Commit can be set by the packager with -ldflags=-X.
-var Commit string
+const Version = "0.1.0"
 
-const Version = "0.0.1"
+// The desktop packager sets Commit and overrides buildVersion for dev builds.
+var Commit string
+var buildVersion = Version
 
 func buildCommit() string {
 	if Commit != "" {
@@ -25,7 +26,7 @@ func buildCommit() string {
 }
 
 func VersionString() string {
-	return fmt.Sprintf("Version: %s Commit: %s", Version, buildCommit())
+	return fmt.Sprintf("Version: %s Commit: %s", buildVersion, buildCommit())
 }
 
 func PrintVersion() {

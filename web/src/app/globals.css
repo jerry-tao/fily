@@ -32,8 +32,8 @@ svg { flex: none; stroke-width: 1.7; }
 .connection { margin-top: auto; padding: 18px 0 12px; border-top: 1px solid #3a4d40; display: grid; gap: 8px; }
 .service-summary { display: flex; gap: 13px; align-items: center; padding-left: 14px; }
 .service-summary strong { color: #e3ebe2; font-size: 13px; font-weight: 550; }
-.service-summary span { display: flex; align-items: center; gap: 5px; font-size: 11px; color: #bacbbc; }
-.service-summary code { margin-left: 3px; font-size: 11px; color: #bacbbc; }
+.service-summary span { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; font-size: 11px; color: #bacbbc; }
+.service-summary code { overflow-wrap: anywhere; font-size: 11px; color: #bacbbc; }
 .dot { width: 6px; height: 6px; border-radius: 50%; background: #bb9871; }
 .dot.online { background: #a3d993; }
 .main-column { min-width: 0; }

@@ -82,5 +82,6 @@ export default function nextConfig(phase: string): NextConfig {
   if (phase !== PHASE_PRODUCTION_BUILD && phase !== PHASE_DEVELOPMENT_SERVER) return config;
   const commit = process.env.FILY_BUILD_COMMIT ||
     execFileSync("git", ["rev-parse", "HEAD"], { cwd: __dirname, encoding: "utf8" }).trim();
-  return { ...config, env: { ...config.env, FILY_BUILD_COMMIT: commit } };
+  const version = process.env.FILY_BUILD_VERSION || "";
+  return { ...config, env: { ...config.env, FILY_BUILD_COMMIT: commit, FILY_BUILD_VERSION: version } };
 }

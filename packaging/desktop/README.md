@@ -46,8 +46,10 @@ python packaging/desktop/verify_media.py "$env:LOCALAPPDATA\Programs\Fily\Fily.e
 
 ## 发布桌面版
 
-1. 在 [pkg/pkg.go](../../pkg/pkg.go) 的 `Version` 中填写版本号，例如 `0.0.1`。把需要发布的提交推送到 `main`。
-2. 打开 [Desktop installers](https://github.com/jerry-tao/fily/actions/workflows/desktop.yml) → **Run workflow**，选择 `main`，勾选 **Create a draft release from the default branch**。也可以直接推送对应的版本标签（如 `v0.0.1`）触发同一流程。两种方式选一种即可。
+手动运行时不勾选 **Create a draft release**，只会生成开发版。安装包文件名、侧栏和 `--version` 都会显示类似 `0.1.0-dev.12+abcd1234` 的版本号。`12` 是 Desktop installers 工作流的运行编号，重新运行同一次任务时保持不变。`abcd1234` 是提交号前八位。开发版不会创建标签或改变已发布的版本。macOS 的系统版本字段保留纯数字版本号。
+
+1. 在 [pkg/pkg.go](../../pkg/pkg.go) 的 `Version` 中填写版本号，例如 `0.1.0`。把需要发布的提交推送到 `main`。
+2. 打开 [Desktop installers](https://github.com/jerry-tao/fily/actions/workflows/desktop.yml) → **Run workflow**，选择 `main`，勾选 **Create a draft release from the default branch**。也可以直接推送对应的版本标签（如 `v0.1.0`）触发同一流程。两种方式都使用 `Version` 原值构建，选一种即可。
 3. 等待 Windows x64 和 macOS Apple 芯片版通过测试。工作流会检查应用内的版本号和提交号，核对安装包及媒体源码包的 SHA-256，再创建 [Release 草稿](https://github.com/jerry-tao/fily/releases)。上传后会逐一比对 GitHub 返回的五个附件的名称与 SHA-256。只有处理草稿的任务使用 GitHub 自动提供的 `contents: write` 权限。
 4. 等到工作流成功，从运行摘要打开草稿。完成[分发前检查](#分发前检查)，确认版本、提交、两个安装包、两个媒体源码包和 `SHA256SUMS`，按需补充更新说明。选中 **Set as the latest release**，点击 **Publish release**。发布前从草稿的附件列表取包测试。正文中的版本下载链接和 README 的最新版链接在发布后生效。私有仓库的下载需要登录并有读取权限。
 

@@ -34,7 +34,7 @@ Fily works with your existing folders. Originals and unencrypted copies keep the
 
 ### Install the desktop app
 
-Once a stable release is available, the links below download the latest installers. See [GitHub Releases](https://github.com/jerry-tao/fily/releases) for other versions and `SHA256SUMS`.
+Download the latest stable release below. See [GitHub Releases](https://github.com/jerry-tao/fily/releases) for other versions and `SHA256SUMS`.
 
 | Platform | Installation |
 | --- | --- |
@@ -125,7 +125,7 @@ If you only have a single encrypted `.bin` file, choose **Upload file** and prov
 - **Files** · Upload, download, and preview files. Review duplicates and similar images on the Dashboard.
 - **Photos** · Select buckets under **Settings → Photo sources** and browse by date or city. The desktop app includes models for optional [local face recognition](web/README.md#本地人物识别).
 - **Media and music** · Add folders to the media or music library to browse posters, play episodes, or listen by album or playlist. Choose media sources independently of backup destinations.
-- **System info** · Check available disk space, CPU, and memory in the sidebar. The commit ID next to **Fily service** helps identify the build when reporting a problem.
+- **System info** · Check available disk space, CPU, and memory in the sidebar. Hover over the desktop version next to **Fily service** to see the full commit ID.
 
 <details>
 <summary>Folder selection, migration, and application data</summary>

@@ -109,6 +109,8 @@ jobs:
           path: build/desktop-cache/opencv-*-${{ matrix.target }}-*
           key: opencv-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packaging/desktop/opencv.cmake', 'packaging/desktop/opencv_sdk.py') }}
       - name: Build installer and run native Go tests
+        env:
+          FILY_DEV_RUN: ${{ github.event_name == 'workflow_dispatch' && !inputs.draft && github.run_number || '' }}
         run: python packaging/desktop/build.py ${{ matrix.target }} --test
       # build_sdk moves only completed installations into the cache directory.
       - name: Save OpenCV even when a later packaging step failed

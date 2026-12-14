@@ -29,7 +29,25 @@ def run(*args, cwd=ROOT, env=None):
     subprocess.run(args, cwd=cwd, env=env, check=True)
 
 
-def web_export(work, commit):
+def build_version(base, commit, dev_run):
+    if not dev_run:
+        return base
+    if not re.fullmatch(r"[1-9][0-9]*", dev_run):
+        raise ValueError("FILY_DEV_RUN must be a positive workflow run number")
+    return f"{base}-dev.{dev_run}+{commit[:8]}"
+
+
+def installer_prefix(version, commit):
+    # The development version already ends in the short commit.
+    return f"Fily-{version}" if "+" in version else f"Fily-{version}-{commit[:8]}"
+
+
+def linker_flags(version, commit):
+    pkg = "github.com/jerry-tao/fily/pkg"
+    return f"-ldflags=-s -w -X {pkg}.Commit={commit} -X {pkg}.buildVersion={version}"
+
+
+def web_export(work, commit, version):
     web = work / "web"
     web.mkdir()
     for name in ("package.json", "package-lock.json", "next.config.ts", "tsconfig.json"):
@@ -43,7 +61,8 @@ def web_export(work, commit):
         sys.exit("Install Node.js and npm first.")
     run(npm, "ci", "--no-audit", "--no-fund", cwd=web)
     run(npm, "run", "build", cwd=web,
-        env={**os.environ, "FILY_DESKTOP_EXPORT": "1", "FILY_BUILD_COMMIT": commit})
+        env={**os.environ, "FILY_DESKTOP_EXPORT": "1", "FILY_BUILD_COMMIT": commit,
+             "FILY_BUILD_VERSION": version})
     return web / "out"
 
 
@@ -74,7 +93,7 @@ def test_native(env):
     run("go", "test", "./cmd/...", env=env)
     # Exercise desktop restarts, native file watching, in-progress copies and backup retries.
     run("go", "test", "./pkg/http", "./pkg/fily", "./pkg/fs", "./pkg/synced", "-run",
-        "TestDesktop|TestWatchUpdatesOnlyChangedPaths|TestWatchRecoversAfterDisconnect|TestIndexDefersActiveCopy|"
+        "TestDesktop|TestWatch|TestIndexDefersActiveCopy|"
         "TestBackupKeepsPreviousVersionDuringCopy|TestScheduledBackupRetriesBusyFile|"
         "TestIndexEventRevalidatesCachedChecksum|TestPausedWindowsWriter", env=env)
 
@@ -97,9 +116,11 @@ def macos(work, dist, version, commit, test):
     mac.mkdir(parents=True)
     shutil.copytree(dist, resources / "dist")
     shutil.copy(HERE / "Fily.icns", resources)
+    # Keep Apple's numeric bundle fields separate from the full dev version.
+    numeric_version = version.split("-", 1)[0]
     info = {"CFBundleIdentifier": "com.jerrytao.fily", "CFBundleName": "Fily",
             "CFBundleExecutable": "Fily", "CFBundleIconFile": "Fily.icns", "CFBundlePackageType": "APPL",
-            "CFBundleVersion": version, "CFBundleShortVersionString": version, "LSUIElement": True}
+            "CFBundleVersion": numeric_version, "CFBundleShortVersionString": numeric_version, "LSUIElement": True}
     (contents / "Info.plist").write_bytes(plistlib.dumps(info))
     media = resources / "media"
     stage_ffmpeg(media, f"darwin-{arch}", CACHE)
@@ -113,7 +134,7 @@ def macos(work, dist, version, commit, test):
     stage_licenses(sdk, media)
     stage_notices(media, env)
     run("go", "build", "-tags=faceopencv,customenv", "-trimpath",
-        f"-ldflags=-s -w -X github.com/jerry-tao/fily/pkg.Commit={commit} -extldflags=-Wl,-headerpad_max_install_names",
+        linker_flags(version, commit) + " -extldflags=-Wl,-headerpad_max_install_names",
         "-o", mac / "Fily", "./cmd/desktop", env=link_macos_vips(link_sdk(env, sdk, "macos"), vips))
     # The face worker uses the vips CLI for formats outside OpenCV's codecs, including HEIC.
     shutil.copyfile(vips / "bin/vips", mac / "vips")
@@ -143,7 +164,7 @@ def macos(work, dist, version, commit, test):
     run("codesign", "--verify", "--deep", "--strict", app)
     verify_app(mac / "Fily", version, commit)
     (image / "Applications").symlink_to("/Applications")
-    name = f"Fily-{version}-{commit[:8]}-macOS-{arch}.dmg"
+    name = f"{installer_prefix(version, commit)}-macOS-{arch}.dmg"
     run("hdiutil", "create", "-quiet", "-volname", "Fily", "-format", "UDZO", "-srcfolder", image, work / name)
     return work / name, media
 
@@ -171,12 +192,12 @@ def windows(work, dist, version, commit, test):
     (source / "icon.rc").write_text('1 ICON "icon.ico"\n1 24 "Fily.manifest"\n', encoding="ascii")
     run(env["WINDRES"], "-i", "icon.rc", "-o", "icon_windows_amd64.syso", cwd=source)
     run("go", "build", "-tags=faceopencv,customenv", "-trimpath",
-        f"-ldflags=-s -w -X github.com/jerry-tao/fily/pkg.Commit={commit} -H=windowsgui",
+        linker_flags(version, commit) + " -H=windowsgui",
         "-o", payload / "Fily.exe", ".", cwd=source, env=link_sdk(env, sdk, "windows"))
     opencv_dll = stage_windows_runtime(payload, sdk, env)
     if os.name == "nt":
         verify_app(payload / "Fily.exe", version, commit)
-    name = f"Fily-{version}-{commit[:8]}-Windows-x64-Setup.exe"
+    name = f"{installer_prefix(version, commit)}-Windows-x64-Setup.exe"
     nsis = shutil.which("makensis") or Path(os.environ.get("ProgramFiles(x86)", "")) / "NSIS/makensis.exe"
     prefix = "/" if os.name == "nt" else "-"
     run(nsis, prefix + "V2", prefix + "DVERSION=" + version, prefix + "DICON=" + str(icon),
@@ -217,11 +238,13 @@ def main():
         parser.error("Run the Windows tests on Windows.")
     BUILD.mkdir(exist_ok=True)
     commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
-    version = re.search(r'^const Version = "([\d.]+)"', (ROOT / "pkg/pkg.go").read_text(), re.M)[1]
+    base = re.search(r'^const Version = "(\d+\.\d+\.\d+)"$', (ROOT / "pkg/pkg.go").read_text(), re.M)[1]
+    version = build_version(base, commit, os.environ.get("FILY_DEV_RUN"))
+    print(f"Building Fily {version} from {commit}", flush=True)
     # Keep Go files in unpacked third-party sources out of go test ./... during builds.
     with tempfile.TemporaryDirectory(dir=BUILD, prefix="_package-") as tmp:
         work = Path(tmp)
-        dist = web_export(work, commit)
+        dist = web_export(work, commit, version)
         build = {"macos": macos, "windows": windows}[args.target]
         installer, media = build(work, dist, version, commit, args.test)
         sources = media_sources(installer, media, args.target)
