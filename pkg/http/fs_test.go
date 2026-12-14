@@ -513,3 +513,102 @@ func TestVideoPreviewServesRanges(t *testing.T) {
 	require.Equal(t, "bytes 2-5/10", response.Header().Get("Content-Range"))
 	require.Equal(t, "2345", response.Body.String())
 }
+
+func TestUploadStreamsDirectlyToBucketTmp(t *testing.T) {
+	osTmp := t.TempDir()
+	t.Setenv("TMPDIR", osTmp)
+	t.Setenv("TEMP", osTmp)
+	t.Setenv("TMP", osTmp)
+
+	database, err := db.Initialize(t.TempDir())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, database.Close()) })
+	filesystem := fs.NewFS(database)
+	service := New()
+	service.Register("/api/", NewAPIService(NewAPIImpl(database)))
+	service.Register("/file/", NewFileService(filesystem))
+
+	location := filepath.Join(t.TempDir(), "media")
+	input, err := json.Marshal(db.Bucket{Name: "media", Location: location})
+	require.NoError(t, err)
+	req := httptest.NewRequest(http.MethodPost, "/api/buckets", bytes.NewReader(input))
+	req.Header.Set("Content-Type", "application/json")
+	resp := httptest.NewRecorder()
+	service.router.ServeHTTP(resp, req)
+	require.Equal(t, http.StatusOK, resp.Code, resp.Body.String())
+
+	// Stream an upload larger than net/http's 32 MiB defaultMaxMemory so
+	// Request.FormFile would have spooled a multipart-* file to os.TempDir().
+	const uploadSize = (33 << 20) + 123
+	pr, pw := io.Pipe()
+	multi := multipart.NewWriter(pw)
+	writeErr := make(chan error, 1)
+	go func() {
+		defer close(writeErr)
+		if err := multi.WriteField("note", "preceding-field"); err != nil {
+			_ = pw.CloseWithError(err)
+			writeErr <- err
+			return
+		}
+		part, err := multi.CreateFormFile("file", "large.bin")
+		if err != nil {
+			_ = pw.CloseWithError(err)
+			writeErr <- err
+			return
+		}
+		chunk := bytes.Repeat([]byte("a"), 64*1024)
+		remaining := uploadSize
+		for remaining > 0 {
+			n := min(remaining, len(chunk))
+			if _, err := part.Write(chunk[:n]); err != nil {
+				_ = pw.CloseWithError(err)
+				writeErr <- err
+				return
+			}
+			remaining -= n
+		}
+		err = multi.Close()
+		_ = pw.CloseWithError(err)
+		writeErr <- err
+	}()
+
+	uploadReq := httptest.NewRequest(http.MethodPost, "/file/?file=/media/large.bin", pr)
+	uploadReq.Header.Set("Content-Type", multi.FormDataContentType())
+	uploadResp := httptest.NewRecorder()
+	service.router.ServeHTTP(uploadResp, uploadReq)
+	require.NoError(t, <-writeErr)
+	require.Equal(t, http.StatusOK, uploadResp.Code, uploadResp.Body.String())
+
+	info, err := os.Stat(filepath.Join(location, "large.bin"))
+	require.NoError(t, err)
+	require.Equal(t, int64(uploadSize), info.Size())
+
+	osTmpEntries, err := os.ReadDir(osTmp)
+	require.NoError(t, err)
+	require.Empty(t, osTmpEntries, "streaming upload must not spool files into os.TempDir()")
+
+	bucketTmpEntries, err := os.ReadDir(filepath.Join(location, ".tmp"))
+	require.NoError(t, err)
+	require.Empty(t, bucketTmpEntries)
+
+	// A truncated multipart upload must fail cleanly and leave no staged file behind.
+	var truncated bytes.Buffer
+	truncMulti := multipart.NewWriter(&truncated)
+	part, err := truncMulti.CreateFormFile("file", "broken.bin")
+	require.NoError(t, err)
+	_, err = part.Write([]byte("partial payload without closing boundary"))
+	require.NoError(t, err)
+	truncReq := httptest.NewRequest(http.MethodPost, "/file/?file=/media/broken.bin", &truncated)
+	truncReq.Header.Set("Content-Type", truncMulti.FormDataContentType())
+	truncResp := httptest.NewRecorder()
+	service.router.ServeHTTP(truncResp, truncReq)
+	require.Equal(t, http.StatusBadRequest, truncResp.Code)
+	_, err = os.Stat(filepath.Join(location, "broken.bin"))
+	require.ErrorIs(t, err, os.ErrNotExist)
+	bucketTmpEntries, err = os.ReadDir(filepath.Join(location, ".tmp"))
+	require.NoError(t, err)
+	require.Empty(t, bucketTmpEntries)
+	osTmpEntries, err = os.ReadDir(osTmp)
+	require.NoError(t, err)
+	require.Empty(t, osTmpEntries)
+}

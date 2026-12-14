@@ -3,7 +3,9 @@ package http
 import (
 	"encoding/hex"
 	"errors"
+	"io"
 	"mime"
+	"mime/multipart"
 	"net/http"
 	"os"
 
@@ -144,14 +146,14 @@ func (s *FileService) handleDir(dir string) error {
 
 func (s *FileService) handleUpload(request *http.Request, writer http.ResponseWriter) {
 	fileName := request.URL.Query().Get("file")
-	file, handler, err := request.FormFile("file")
+	part, err := uploadFilePart(request)
 
 	if err != nil {
 		audit.File(fileActor(request, "web"), "upload", fileName).Record(errors.New("invalid multipart file"))
 		http.Error(writer, "Unable to retrieve file", http.StatusBadRequest)
 		return
 	}
-	defer file.Close()
+	defer part.Close()
 	var targetFile fs.File
 	if request.URL.Query().Get("overwrite") == "1" {
 		targetFile, err = s.fs.Create(fileName)
@@ -179,13 +181,18 @@ func (s *FileService) handleUpload(request *http.Request, writer http.ResponseWr
 		targetFile.SetChecksum(checksum)
 	}
 
-	targetFile.SetSize(handler.Size)
-	if _, err = targetFile.ReadFrom(file); err != nil {
+	size, err := targetFile.ReadFrom(part)
+	if err != nil {
 		_ = targetFile.Close()
 		log.Error(err)
+		if errors.Is(err, io.ErrUnexpectedEOF) {
+			http.Error(writer, "Incomplete upload", http.StatusBadRequest)
+			return
+		}
 		writer.WriteHeader(http.StatusInternalServerError)
 		return
 	}
+	targetFile.SetSize(size)
 	if err = targetFile.Close(); errors.Is(err, os.ErrExist) {
 		writer.WriteHeader(http.StatusConflict)
 		return
@@ -195,4 +202,21 @@ func (s *FileService) handleUpload(request *http.Request, writer http.ResponseWr
 		return
 	}
 	writer.WriteHeader(http.StatusOK)
+}
+
+func uploadFilePart(request *http.Request) (*multipart.Part, error) {
+	reader, err := request.MultipartReader()
+	if err != nil {
+		return nil, err
+	}
+	for {
+		part, err := reader.NextPart()
+		if err != nil {
+			return nil, err
+		}
+		if part.FormName() == "file" && part.FileName() != "" {
+			return part, nil
+		}
+		_ = part.Close()
+	}
 }
