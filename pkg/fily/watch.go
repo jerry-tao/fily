@@ -76,6 +76,13 @@ func (s *Service) startBucketWatch(id int, w *bucketWorker) {
 	}()
 }
 
+type watchSource struct {
+	events <-chan fsnotify.Event
+	errors <-chan error
+	close  func()
+	perDir *fsnotify.Watcher // nil when the OS watches the entire subtree
+}
+
 func watchDirectory(ctx context.Context, location, marker string, ready func(), queue func(fs.PathChanges)) error {
 	if err := fs.CheckBucketMarker(location, marker); err != nil {
 		return err
@@ -88,11 +95,10 @@ func watchDirectory(ctx context.Context, location, marker string, ready func(), 
 	if err != nil {
 		return err
 	}
-	watcher, err := fsnotify.NewWatcher()
+	watcher, err := newWatchSource(root)
 	if err != nil {
 		return err
 	}
-	// Windows processes Add and filesystem events on the same I/O thread.
 	// Keep draining even while registering a directory tree or closing it.
 	var mu sync.Mutex
 	type pendingEvent struct {
@@ -106,7 +112,7 @@ func watchDirectory(ctx context.Context, location, marker string, ready func(), 
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		events, errs := watcher.Events, watcher.Errors
+		events, errs := watcher.events, watcher.errors
 		for events != nil || errs != nil {
 			select {
 			case e, ok := <-events:
@@ -133,9 +139,12 @@ func watchDirectory(ctx context.Context, location, marker string, ready func(), 
 			}
 		}
 	}()
-	defer func() { watcher.Close(); <-done }()
+	defer func() { watcher.close(); <-done }()
 	dirs := make(map[string]bool)
 	addTree := func(start string) error {
+		if watcher.perDir == nil {
+			return nil
+		}
 		return filepath.WalkDir(start, func(name string, e os.DirEntry, err error) error {
 			if ctx.Err() != nil {
 				return ctx.Err()
@@ -154,7 +163,7 @@ func watchDirectory(ctx context.Context, location, marker string, ready func(), 
 				return filepath.SkipDir
 			}
 			if !dirs[name] {
-				if err := watcher.Add(name); err != nil {
+				if err := watcher.perDir.Add(name); err != nil {
 					return err
 				}
 				dirs[name] = true
@@ -206,8 +215,7 @@ func watchDirectory(ctx context.Context, location, marker string, ready func(), 
 			}
 			mu.Unlock()
 			paths := make(fs.PathChanges)
-			// Retire old watch paths before attaching new ones. On Windows a
-			// case-only rename can otherwise remove the newly installed watch.
+			// Retire old watch paths before attaching new ones.
 			for name, op := range events {
 				if !dirs[name] || op&(fsnotify.Rename|fsnotify.Remove) == 0 {
 					continue
@@ -217,7 +225,7 @@ func watchDirectory(ctx context.Context, location, marker string, ready func(), 
 				}
 				for dir := range dirs {
 					if dir == name || strings.HasPrefix(dir, name+string(os.PathSeparator)) {
-						_ = watcher.Remove(dir)
+						_ = watcher.perDir.Remove(dir)
 						delete(dirs, dir)
 					}
 				}
@@ -239,7 +247,7 @@ func watchDirectory(ctx context.Context, location, marker string, ready func(), 
 				}
 				info, err := os.Lstat(name)
 				if err == nil && info.IsDir() {
-					if dirs[name] && !removed && op&fsnotify.Create == 0 {
+					if (watcher.perDir == nil || dirs[name]) && !removed && op&fsnotify.Create == 0 {
 						continue
 					}
 					// Add only the destination spelling. A tombstone alone does
