@@ -7,11 +7,15 @@ import (
 	"net/http"
 	"path/filepath"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/jerry-tao/fily/pkg/db"
 	"github.com/jerry-tao/fily/pkg/fs"
 	"github.com/jerry-tao/fily/pkg/music"
 	"github.com/jerry-tao/fily/pkg/photos"
+	textunicode "golang.org/x/text/encoding/unicode"
+	"golang.org/x/text/transform"
 )
 
 type previewFormat struct {
@@ -42,6 +46,7 @@ func previewFor(name string) previewFormat {
 	return filePreviews[strings.ToLower(filepath.Ext(name))]
 }
 
+// Directory listings are polled. Only probe unknown files when opened.
 func writeFileInfo(info *db.File, writer http.ResponseWriter) {
 	if !info.IsDir {
 		info.PreviewType = previewFor(info.Name).mediaType
@@ -56,10 +61,41 @@ func writeFileInfo(info *db.File, writer http.ResponseWriter) {
 	JSONResponse(info, writer)
 }
 
+const maxTextPreviewBytes = 256 << 10
+
+func readTextPreview(file io.Reader) ([]byte, bool, error) {
+	// Strip a UTF-8 BOM and decode UTF-16 only when the BOM identifies it.
+	reader := transform.NewReader(file, textunicode.BOMOverride(transform.Nop))
+	data, err := io.ReadAll(io.LimitReader(reader, maxTextPreviewBytes+1))
+	if err != nil || len(data) <= maxTextPreviewBytes {
+		return data, false, err
+	}
+	data = data[:maxTextPreviewBytes]
+	// Drop only an incomplete final character, never malformed UTF-8.
+	start := len(data) - 1
+	for start > len(data)-utf8.UTFMax && !utf8.RuneStart(data[start]) {
+		start--
+	}
+	if !utf8.FullRune(data[start:]) {
+		data = data[:start]
+	}
+	return data, true, nil
+}
+
+// Check the entire preview, since a binary file can start with a text header.
+func isPreviewText(data []byte) bool {
+	if !strings.HasPrefix(http.DetectContentType(data), "text/") || !utf8.Valid(data) {
+		return false
+	}
+	return bytes.IndexFunc(data, func(r rune) bool {
+		return unicode.IsControl(r) && r != '\t' && r != '\n' && r != '\r' && r != '\f'
+	}) == -1
+}
+
 func (s *FileService) servePreview(w http.ResponseWriter, r *http.Request, info fs.FileInfo) {
 	name := info.Name()
 	format := previewFor(name)
-	if format.mediaType == "" {
+	if !info.Mode().IsRegular() {
 		w.WriteHeader(http.StatusUnsupportedMediaType)
 		return
 	}
@@ -79,7 +115,24 @@ func (s *FileService) servePreview(w http.ResponseWriter, r *http.Request, info 
 			return
 		}
 		defer file.Close()
-		content = file
+		if format.mediaType != "" {
+			content = file
+		} else {
+			data, truncated, err := readTextPreview(file)
+			if err != nil {
+				w.WriteHeader(http.StatusInternalServerError)
+				return
+			}
+			if !isPreviewText(data) {
+				w.WriteHeader(http.StatusUnsupportedMediaType)
+				return
+			}
+			if truncated {
+				w.Header().Set("X-Preview-Truncated", "1")
+			}
+			format.mediaType = "text/plain; charset=utf-8"
+			content = bytes.NewReader(data)
+		}
 	}
 	w.Header().Set("Content-Type", format.mediaType)
 	w.Header().Set("Content-Disposition", mime.FormatMediaType("inline", map[string]string{"filename": name}))

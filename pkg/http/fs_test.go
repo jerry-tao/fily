@@ -126,8 +126,10 @@ func (m *mockFileInfo) Size() int64 {
 }
 
 func (m *mockFileInfo) Mode() fs2.FileMode {
-	// TODO implement me
-	panic("implement me")
+	if m.IsDir() {
+		return os.ModeDir | 0o755
+	}
+	return 0o644
 }
 
 func (m *mockFileInfo) ModTime() time.Time {
@@ -457,6 +459,10 @@ func TestBucketFileLifecycle(t *testing.T) {
 		require.Equal(t, http.StatusOK, download.Code)
 		require.NotEmpty(t, download.Header().Get("Last-Modified"))
 		require.Equal(t, string(content), download.Body.String())
+		preview := request(http.MethodGet, "/file/docs/notes.txt?preview=1", "", nil)
+		require.Equal(t, http.StatusOK, preview.Code)
+		require.Equal(t, "text/plain; charset=utf-8", preview.Header().Get("Content-Type"))
+		require.Equal(t, string(content), preview.Body.String())
 	}
 
 	// A directory cannot be replaced by the staged upload.
@@ -491,7 +497,6 @@ func TestBucketFileLifecycle(t *testing.T) {
 		require.Equal(t, http.StatusOK, download.Code)
 		require.Contains(t, download.Header().Get("Content-Disposition"), "attachment")
 		require.Equal(t, data, download.Body.Bytes())
-		require.Equal(t, http.StatusUnsupportedMediaType, request(http.MethodGet, "/file/docs/notes.txt?preview=1", "", nil).Code)
 	})
 }
 

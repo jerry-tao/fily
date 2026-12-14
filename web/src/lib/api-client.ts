@@ -1,5 +1,5 @@
 export class RequestError extends Error {
-  constructor(message: string, readonly details: Record<string, unknown>) {
+  constructor(message: string, readonly details: Record<string, unknown>, readonly status: number) {
     super(message);
   }
 }
@@ -15,7 +15,7 @@ export async function fetchResponse(url: string, init?: RequestInit): Promise<Re
       details = (await response.json()) ?? {};
     }
     const message = typeof details.error === "string" && details.error;
-    throw new RequestError(message || `请求失败（HTTP ${response.status}）`, details);
+    throw new RequestError(message || `请求失败（HTTP ${response.status}）`, details, response.status);
   }
   return response;
 }

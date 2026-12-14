@@ -62,6 +62,7 @@ async function transfer(request: NextRequest, { params }: Params) {
     "content-disposition",
     "content-security-policy",
     "x-content-type-options",
+    "x-preview-truncated",
     "last-modified",
   ]) {
     const value = upstream.headers.get(name);

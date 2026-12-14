@@ -6,7 +6,7 @@ import {
   ChevronRight,
   Download,
   Eye,
-  File,
+  FileSearch,
   Folder,
   FolderOpen,
   Music2,
@@ -230,23 +230,20 @@ function Directory({ bucket, path }: { bucket: Bucket; path: string }) {
                             <span className="file-icon"><Music2 size={17} /></span>
                             {entry.name}
                           </button>
-                        ) : entry.previewType ? (
+                        ) : (
                           <button
                             className="item-link file-preview-link"
-                            title={tr("预览")}
+                            title={entry.previewType ? tr("预览") : tr("尝试以纯文本预览")}
                             aria-label={tr("预览 {0}", entry.name)}
                             onClick={() => setPreview(entry)}
                           >
-                            <span className="file-icon"><Eye size={17} /></span>
+                            {entry.previewType ? (
+                              <span className="file-icon"><Eye size={17} /></span>
+                            ) : (
+                              <span className="file-icon neutral"><FileSearch size={17} /></span>
+                            )}
                             {entry.name}
                           </button>
-                        ) : (
-                          <span className="item-link">
-                            <span className="file-icon neutral">
-                              <File size={17} />
-                            </span>
-                            {entry.name}
-                          </span>
                         )}
                       </td>
                       <td className="numeric">{entry.isDir ? "—" : formatBytes(entry.size)}</td>

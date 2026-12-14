@@ -216,6 +216,14 @@ textarea { resize: vertical; }
 .file-preview-stage { position: relative; display: grid; place-items: center; height: min(60dvh, 640px); background: var(--canvas); border-radius: 8px; overflow: hidden; }
 .file-preview-stage img, .file-preview-stage video { width: 100%; height: 100%; object-fit: contain; }
 .file-preview-stage .loading { position: absolute; pointer-events: none; background: var(--canvas); border-radius: 8px; padding: 8px 14px; min-height: 0; }
+.file-preview-text { position: absolute; inset: 0; display: flex; flex-direction: column; }
+.file-preview-text p { padding: 9px 16px; background: var(--pale); color: var(--green); font-size: 13px; }
+.file-preview-text pre {
+  flex: 1; overflow: auto; overscroll-behavior: contain; margin: 0; padding: 16px;
+  font: 14px/1.65 ui-monospace, "SFMono-Regular", Consolas, monospace;
+  white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4;
+}
+.file-preview-text pre:focus-visible { outline: 2px solid #78ae8a; outline-offset: -2px; }
 .notice { display: block; padding-top: 0; color: var(--green); }
 .upload-progress { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 12px; align-items: baseline; overflow-wrap: anywhere; }
 .upload-progress strong { font-variant-numeric: tabular-nums; }
