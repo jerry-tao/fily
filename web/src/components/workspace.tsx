@@ -103,6 +103,11 @@ export function BucketPicker({
   );
 }
 
+function isOutsideDialog(dialog: HTMLDialogElement, clientX: number, clientY: number) {
+  const rect = dialog.getBoundingClientRect();
+  return clientX < rect.left || clientX > rect.right || clientY < rect.top || clientY > rect.bottom;
+}
+
 export function Dialog({
   title,
   close,
@@ -118,6 +123,7 @@ export function Dialog({
 }) {
   const tr = useTranslation();
   const ref = useRef<HTMLDialogElement>(null);
+  const backdropPointerDown = useRef(false);
   const titleId = useId();
   useLayoutEffect(() => {
     const dialog = ref.current;
@@ -129,6 +135,29 @@ export function Dialog({
       ref={ref}
       className={className}
       aria-labelledby={titleId}
+      onPointerDown={(e) => {
+        backdropPointerDown.current =
+          e.button === 0 &&
+          e.isPrimary &&
+          e.target === e.currentTarget &&
+          isOutsideDialog(e.currentTarget, e.clientX, e.clientY);
+      }}
+      onPointerCancel={() => {
+        backdropPointerDown.current = false;
+      }}
+      onClick={(e) => {
+        const startedOnBackdrop = backdropPointerDown.current;
+        backdropPointerDown.current = false;
+        if (
+          startedOnBackdrop &&
+          !busy &&
+          e.target === e.currentTarget &&
+          isOutsideDialog(e.currentTarget, e.clientX, e.clientY)
+        ) {
+          e.stopPropagation();
+          close();
+        }
+      }}
       onCancel={(e) => {
         // Escape should dismiss only the innermost dialog.
         e.stopPropagation();
