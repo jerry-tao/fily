@@ -920,5 +920,6 @@
   "API 密钥仅限访问文件接口，无法修改存储桶配置、系统设置、同步密钥、审计日志或其他媒体库。": "API keys are limited to file APIs and cannot access bucket configuration, system settings, sync keys, audit logs, or other libraries.",
   "请求头格式": "Authorization header",
   "只读接口（read / write）": "Read endpoints (read / write)",
-  "写入接口（仅 write）": "Write endpoints (write only)"
+  "写入接口（仅 write）": "Write endpoints (write only)",
+  "查看接口文档": "Open API docs"
 }

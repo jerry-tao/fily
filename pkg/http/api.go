@@ -46,16 +46,19 @@ func NewAPIService(impl APIImpl) *APIService {
 		impl: impl,
 	}
 	router := mux.NewRouter()
-	router.HandleFunc("/buckets", api.getBuckets).Methods("GET").Name(fileAPIReadRoute)
+	// Register whitelisted File API routes directly from the shared spec so
+	// route definitions, API-key authorization, and docs never drift apart.
+	for _, route := range buildFileAPISpec() {
+		if route.Handler != nil {
+			router.HandleFunc(route.Path, route.Handler(api)).Methods(route.Method).Name(fileAPIReadRoute)
+		}
+	}
 	router.HandleFunc("/buckets", api.postBucket).Methods("POST")
-	router.HandleFunc("/buckets/{id}", api.getBucket).Methods("GET").Name(fileAPIReadRoute)
 	router.HandleFunc("/buckets/{id}", api.putBucket).Methods("PUT")
 	router.HandleFunc("/buckets/{id}", api.deleteBucket).Methods("DELETE")
-	router.HandleFunc("/buckets/{id}/file", api.fileInfoByPath).Methods("GET").Name(fileAPIReadRoute)
 	router.HandleFunc("/buckets/{id}/marker", api.bindBucketMarker).Methods("POST")
 	router.HandleFunc("/buckets/{id}/backup", api.backupBucket).Methods("POST")
 	router.HandleFunc("/buckets/{id}/encryption", api.unbindEncryption).Methods("DELETE")
-	router.HandleFunc("/files/{id}", api.fileInfo).Methods("GET").Name(fileAPIReadRoute)
 	router.HandleFunc("/system/settings", api.postSettings).Methods("POST")
 	router.HandleFunc("/system/settings", api.getSettings).Methods("GET")
 	router.HandleFunc("/system/sync-key", api.getSyncKeyInfo).Methods("GET")
@@ -69,8 +72,6 @@ func NewAPIService(impl APIImpl) *APIService {
 	router.HandleFunc("/system/disks", api.diskInfo).Methods("GET")
 	router.HandleFunc("/system/dirs", api.dirInfo).Methods("GET")
 	router.HandleFunc("/system/dirs", createDirectory).Methods("POST")
-	router.HandleFunc("/search", api.search).Methods("GET").Name(fileAPIReadRoute)
-	router.HandleFunc("/search/files", api.searchFiles).Methods("GET").Name(fileAPIReadRoute)
 	router.Use(func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if isAPIKeyRequest(r) {

@@ -2,7 +2,7 @@
 
 import { useTranslation } from "@/i18n/provider";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, Copy, KeySquare, Plus, ShieldCheck, Terminal, Trash2 } from "lucide-react";
+import { Check, Copy, ExternalLink, KeySquare, Plus, ShieldCheck, Terminal, Trash2 } from "lucide-react";
 import { useRef, useState } from "react";
 import { Dialog, Loading, PageHeading, QueryError } from "@/components/workspace";
 import { formatTime } from "@/lib/format";
@@ -338,6 +338,18 @@ export function APITokenSettings() {
                 <Terminal size={19} />
                 {tr("接口范围与调用方式")}
               </h2>
+              <div className="inline-actions">
+                <a className="btn" href="/api/docs" target="_blank" rel="noreferrer">
+                  <ExternalLink size={15} />
+                  {tr("查看接口文档")}
+                </a>
+                <a className="btn" href="/api/openapi.json" target="_blank" rel="noreferrer">
+                  OpenAPI JSON
+                </a>
+                <a className="btn" href="/api/docs.md" target="_blank" rel="noreferrer">
+                  Markdown
+                </a>
+              </div>
             </div>
             <div className="settings-body token-usage">
               <p>

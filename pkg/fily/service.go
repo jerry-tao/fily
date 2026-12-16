@@ -255,6 +255,7 @@ func (s *Service) startHTTPServer(addr string, staticFS iofs.FS, needsSetup bool
 	httpService.Register("/api/photos/people/", s.auth.Protect(http.NewPeopleAPI(s.people)))
 	httpService.Register("/api/photos/", s.auth.Protect(http.NewPhotosAPI(photoService)))
 	httpService.RegisterAuditLogs(s.auth, s.root)
+	httpService.RegisterFileAPIDocs()
 	httpService.Register("/api/", s.auth.ProtectAPI(api))
 
 	file := http.NewFileService(s.fs)
