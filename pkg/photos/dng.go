@@ -65,6 +65,9 @@ func dngBasicImageInfo(path string) (BasicInfo, error) {
 				return BasicInfo{Width: insp.Width, Height: insp.Height}, nil
 			}
 		}
+		if insp.Width > 0 && insp.Height > 0 && dng.HasDcraw() {
+			return BasicInfo{Width: insp.Width, Height: insp.Height}, nil
+		}
 	}
 	if tiffPath, cleanup, err := dng.DcrawToTempTIFF(path, true); err == nil {
 		defer cleanup()
@@ -75,6 +78,8 @@ func dngBasicImageInfo(path string) (BasicInfo, error) {
 			}
 			return info, nil
 		}
+	} else if inspectErr == nil && insp.IsRawCFA {
+		return BasicInfo{}, err
 	}
 	if info, err := vipsFileBasicImageInfo(path); err == nil {
 		return info, nil
@@ -99,9 +104,17 @@ func dngJPEGPreview(path string, size int) ([]byte, error) {
 			}
 		}
 	}
-	if tiffPath, cleanup, err := dng.DcrawToTempTIFF(path, size > 0 && size <= 1600); err == nil {
+	halfSize := size > 0 && size <= 1600
+	if !halfSize && inspectErr == nil && (insp.Width >= 4000 || insp.Height >= 4000) {
+		halfSize = true
+	}
+	tiffPath, cleanup, err := dng.DcrawToTempTIFF(path, halfSize)
+	if err == nil {
 		defer cleanup()
 		return vipsFileJPEGPreview(tiffPath, size)
+	}
+	if inspectErr == nil && insp.IsRawCFA {
+		return nil, err
 	}
 	return vipsFileJPEGPreview(path, size)
 }
@@ -120,9 +133,13 @@ func dngSimilarityThumbnail(path string) ([]byte, error) {
 			}
 		}
 	}
-	if tiffPath, cleanup, err := dng.DcrawToTempTIFF(path, true); err == nil {
+	tiffPath, cleanup, err := dng.DcrawToTempTIFF(path, true)
+	if err == nil {
 		defer cleanup()
 		return vipsFileSimilarityThumbnail(tiffPath)
+	}
+	if inspectErr == nil && insp.IsRawCFA {
+		return nil, err
 	}
 	return vipsFileSimilarityThumbnail(path)
 }

@@ -69,10 +69,11 @@ const (
 	tagRW2SensorHeight         = 0x0003
 	tagRW2JpgFromRaw           = 0x002E
 	tagNewSubfileType          = 0x00FE
-	tagImageWidth              = 0x0100
-	tagImageLength             = 0x0101
-	tagCompression             = 0x0103
-	tagMake                    = 0x010F
+	tagImageWidth                = 0x0100
+	tagImageLength               = 0x0101
+	tagCompression               = 0x0103
+	tagPhotometricInterpretation = 0x0106
+	tagMake                      = 0x010F
 	tagModel                   = 0x0110
 	tagStripOffsets            = 0x0111
 	tagOrientation             = 0x0112
@@ -96,6 +97,9 @@ const (
 	compressionOldJPEG = 6
 	compressionJPEG    = 7
 	compressionJPEGXL  = 52546
+
+	photometricCFA       = 32803
+	photometricLinearRaw = 34892
 )
 
 // Preview holds an embedded preview bitstream extracted from a RAW container.
@@ -111,6 +115,7 @@ type Inspection struct {
 	Width           int
 	Height          int
 	IFD0Orientation uint32
+	IsRawCFA        bool
 	JPEGPreview     *Preview
 	JXLPreview      *Preview
 }
@@ -532,6 +537,11 @@ func inspectTIFF(r io.ReadSeeker) (*Inspection, error) {
 		}
 		if off == firstIFD && orient != 0 {
 			res.IFD0Orientation = orient
+		}
+		if e, ok := findTag(entries, tagPhotometricInterpretation); ok {
+			if v, ok := tr.entryFirstInt(e); ok && (v == photometricCFA || v == photometricLinearRaw) {
+				res.IsRawCFA = true
+			}
 		}
 
 		var w, h int
@@ -1300,6 +1310,11 @@ func HasExifOrientation(data []byte) bool {
 		}
 	}
 	return false
+}
+
+// HasDcraw reports whether dcraw_emu is available for fallback RAW decoding.
+func HasDcraw() bool {
+	return executable.Find("dcraw_emu") != ""
 }
 
 // DcrawToTempTIFF renders src to a temporary TIFF using dcraw_emu when available.

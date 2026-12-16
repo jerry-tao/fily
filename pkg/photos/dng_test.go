@@ -392,16 +392,41 @@ func TestDNGFallbackWithoutEmbeddedPreview(t *testing.T) {
 		logged, err := os.ReadFile(argsLog)
 		require.NoError(t, err)
 		lines := bytes.Split(bytes.TrimSpace(logged), []byte("\n"))
-		require.Len(t, lines, 3)
-		require.Contains(t, string(lines[1]), " -h ")
-		require.NotContains(t, string(lines[2]), " -h ")
+		require.Len(t, lines, 2)
+		require.Contains(t, string(lines[0]), " -h ")
+		require.NotContains(t, string(lines[1]), " -h ")
 	}
+
+	// Uncompressed Bayer CFA DNG without embedded preview must NOT fall back to vips
+	// when dcraw_emu is missing (vips would render raw 16-bit Bayer as grayscale/white).
+	cfaTB := newTIFFBuilder(binary.LittleEndian)
+	cfaPixels := make([]byte, 32*32*2)
+	cfaStrip := cfaTB.appendBlob(cfaPixels)
+	cfaIFD := cfaTB.writeIFD([]syntheticTag{
+		{tag: tagNewSubfileType, typ: tiffTypeLong, count: 1, data: u32Bytes(binary.LittleEndian, 0)},
+		{tag: tagImageWidth, typ: tiffTypeLong, count: 1, data: u32Bytes(binary.LittleEndian, 32)},
+		{tag: tagImageLength, typ: tiffTypeLong, count: 1, data: u32Bytes(binary.LittleEndian, 32)},
+		{tag: 0x0102, typ: tiffTypeShort, count: 1, data: u16Bytes(binary.LittleEndian, 16)},
+		{tag: tagCompression, typ: tiffTypeShort, count: 1, data: u16Bytes(binary.LittleEndian, 1)},
+		{tag: 0x0106, typ: tiffTypeShort, count: 1, data: u16Bytes(binary.LittleEndian, 32803)},
+		{tag: tagStripOffsets, typ: tiffTypeLong, count: 1, data: u32Bytes(binary.LittleEndian, cfaStrip)},
+		{tag: 0x0115, typ: tiffTypeShort, count: 1, data: u16Bytes(binary.LittleEndian, 1)},
+		{tag: 0x0116, typ: tiffTypeLong, count: 1, data: u32Bytes(binary.LittleEndian, 32)},
+		{tag: tagStripByteCounts, typ: tiffTypeLong, count: 1, data: u32Bytes(binary.LittleEndian, uint32(len(cfaPixels)))},
+	}, 0)
+	cfaTB.setFirstIFD(cfaIFD)
+	cfaPath := filepath.Join(t.TempDir(), "raw_cfa.dng")
+	require.NoError(t, os.WriteFile(cfaPath, cfaTB.buf.Bytes(), 0o600))
+	t.Setenv("DCRAW_EMU_PATH", filepath.Join(t.TempDir(), "missing-dcraw"))
+	_, err := JPEGPreview(cfaPath, 320)
+	require.Error(t, err)
+	_, err = JPEGPreview(cfaPath, 0)
+	require.Error(t, err)
 
 	// Corrupt / truncated DNG must return an error cleanly without panicking.
 	corrupt := filepath.Join(t.TempDir(), "corrupt.dng")
 	require.NoError(t, os.WriteFile(corrupt, []byte("II*\x00\xff\xff\xff\x7f"), 0o600))
-	t.Setenv("DCRAW_EMU_PATH", filepath.Join(t.TempDir(), "missing-dcraw"))
-	_, err := BasicImageInfo(corrupt)
+	_, err = BasicImageInfo(corrupt)
 	require.Error(t, err)
 	_, err = JPEGPreview(corrupt, 320)
 	require.Error(t, err)
@@ -411,12 +436,13 @@ func TestRealDcrawEmuWhenInstalled(t *testing.T) {
 	if executable.Find("dcraw_emu") == "" {
 		t.Skip("dcraw_emu not installed")
 	}
-	// Minimal uncompressed 16x16 RGGB CFA DNG with no embedded preview.
+	// Minimal valid uncompressed 64x64 16-bit RGGB CFA DNG with no embedded preview.
 	order := binary.LittleEndian
 	tb := newTIFFBuilder(order)
-	pixels := make([]byte, 16*16)
-	for i := range pixels {
-		pixels[i] = byte(128)
+	const w, h = 64, 64
+	pixels := make([]byte, w*h*2)
+	for i := 0; i < w*h; i++ {
+		order.PutUint16(pixels[i*2:], 4096)
 	}
 	stripOff := tb.appendBlob(pixels)
 	cm := make([]byte, 9*8)
@@ -426,20 +452,21 @@ func TestRealDcrawEmuWhenInstalled(t *testing.T) {
 	}
 	ifd0 := tb.writeIFD([]syntheticTag{
 		{tag: tagNewSubfileType, typ: tiffTypeLong, count: 1, data: u32Bytes(order, 0)},
-		{tag: tagImageWidth, typ: tiffTypeLong, count: 1, data: u32Bytes(order, 16)},
-		{tag: tagImageLength, typ: tiffTypeLong, count: 1, data: u32Bytes(order, 16)},
-		{tag: 0x0102, typ: tiffTypeShort, count: 1, data: u16Bytes(order, 8)},     // BitsPerSample
+		{tag: tagImageWidth, typ: tiffTypeLong, count: 1, data: u32Bytes(order, w)},
+		{tag: tagImageLength, typ: tiffTypeLong, count: 1, data: u32Bytes(order, h)},
+		{tag: 0x0102, typ: tiffTypeShort, count: 1, data: u16Bytes(order, 16)},    // BitsPerSample
 		{tag: tagCompression, typ: tiffTypeShort, count: 1, data: u16Bytes(order, 1)},
 		{tag: 0x0106, typ: tiffTypeShort, count: 1, data: u16Bytes(order, 32803)}, // CFA
 		{tag: tagStripOffsets, typ: tiffTypeLong, count: 1, data: u32Bytes(order, stripOff)},
 		{tag: 0x0115, typ: tiffTypeShort, count: 1, data: u16Bytes(order, 1)},     // SamplesPerPixel
-		{tag: 0x0116, typ: tiffTypeLong, count: 1, data: u32Bytes(order, 16)},     // RowsPerStrip
+		{tag: 0x0116, typ: tiffTypeLong, count: 1, data: u32Bytes(order, h)},      // RowsPerStrip
 		{tag: tagStripByteCounts, typ: tiffTypeLong, count: 1, data: u32Bytes(order, uint32(len(pixels)))},
-		{tag: 0x828D, typ: tiffTypeShort, count: 2, data: u16Bytes(order, 2, 2)},          // CFARepeatPatternDim
-		{tag: 0x828E, typ: tiffTypeByte, count: 4, data: []byte{0, 1, 1, 2}},              // CFAPattern RGGB
-		{tag: 0xC612, typ: tiffTypeByte, count: 4, data: []byte{1, 4, 0, 0}},              // DNGVersion
-		{tag: 0xC614, typ: tiffTypeASCII, count: 5, data: asciiBytes("Fily")},             // UniqueCameraModel
-		{tag: 0xC621, typ: tiffTypeSRational, count: 9, data: cm},                         // ColorMatrix1
+		{tag: 0x828D, typ: tiffTypeShort, count: 2, data: u16Bytes(order, 2, 2)},  // CFARepeatPatternDim
+		{tag: 0x828E, typ: tiffTypeByte, count: 4, data: []byte{0, 1, 1, 2}},      // CFAPattern RGGB
+		{tag: 0xC612, typ: tiffTypeByte, count: 4, data: []byte{1, 4, 0, 0}},      // DNGVersion
+		{tag: 0xC613, typ: tiffTypeByte, count: 4, data: []byte{1, 1, 0, 0}},      // DNGBackwardVersion
+		{tag: 0xC614, typ: tiffTypeASCII, count: 5, data: asciiBytes("Fily")},     // UniqueCameraModel
+		{tag: 0xC621, typ: tiffTypeSRational, count: 9, data: cm},                 // ColorMatrix1
 	}, 0)
 	tb.setFirstIFD(ifd0)
 	path := filepath.Join(t.TempDir(), "cfa.dng")
@@ -449,8 +476,8 @@ func TestRealDcrawEmuWhenInstalled(t *testing.T) {
 	require.NoError(t, err)
 	cfg, err := jpeg.DecodeConfig(bytes.NewReader(data))
 	require.NoError(t, err)
-	require.Equal(t, 16, cfg.Width)
-	require.Equal(t, 16, cfg.Height)
+	require.Equal(t, w, cfg.Width)
+	require.Equal(t, h, cfg.Height)
 }
 
 func injectJPEGExif(t *testing.T, jpgBytes, exifTIFF []byte) []byte {
