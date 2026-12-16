@@ -670,15 +670,8 @@ func (s *Service) refreshEdit(t *editTarget) ([]Track, error) {
 		}
 		stamp = digest(text)
 	}
-	dir := path.Dir(a.row.Path)
-	var cover, lyrics string
-	for _, name := range []string{"cover.jpg", "folder.jpg"} {
-		rel := path.Join(dir, name)
-		if _, e := safePath(a.bucket.Location, rel); e == nil {
-			cover = rel
-			break
-		}
-	}
+	cover := findDiskCover(a.bucket.Location, a.row.Path, a.path)
+	var lyrics string
 	rel := strings.TrimSuffix(a.row.Path, path.Ext(a.row.Path)) + ".lrc"
 	if _, e := safePath(a.bucket.Location, rel); e == nil {
 		lyrics = rel

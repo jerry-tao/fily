@@ -51,6 +51,10 @@ test("existing notifications, nested errors and warnings render without mutating
   assert.equal(en.message("共 2 个来源，检查了 3 个文件。文件失败 1 个，来源读取失败 0 个。"),
     "Checked 3 files across 2 sources. 1 file failed. Couldn’t read 0 sources.");
   assert.equal(en.warning("音乐/中文.cue：CUE 第 8 行重复指定 INDEX 01"), "音乐/中文.cue: Duplicate INDEX 01 on CUE line 8");
+  assert.equal(
+    en.warning("Music/Album[EN].cue：多份 CUE 引用同一音频「Album.wav」，已优先使用「Album[CN].cue」，忽略此文件"),
+    "Music/Album[EN].cue: Multiple CUE sheets reference “Album.wav”. Using “Album[CN].cue” and ignoring this file.",
+  );
   assert.equal(en.message("未知的第三方错误"), "未知的第三方错误");
   assert.equal(en.message("constructor"), "constructor");
 });

@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
-	"path"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -657,26 +656,26 @@ func (s *Service) Cover(w http.ResponseWriter, r *http.Request, id int) error {
 		return err
 	}
 	if m.Picture < 0 {
-		for _, name := range []string{"cover.jpg", "folder.jpg"} {
-			p, e := safePath(f.bucket.Location, path.Join(path.Dir(f.row.Path), name))
+		for _, c := range diskCoverCandidates(f.bucket.Location, f.row.Path, f.path) {
+			file, e := os.Open(c.path)
 			if e != nil {
 				continue
 			}
-			file, e := os.Open(p)
-			if e != nil {
-				continue
-			}
-			defer file.Close()
 			prefix := make([]byte, 512)
 			n, _ := file.Read(prefix)
-			if http.DetectContentType(prefix[:n]) != "image/jpeg" {
+			mime := http.DetectContentType(prefix[:n])
+			if mime != "image/jpeg" && mime != "image/png" {
+				file.Close()
 				continue
 			}
 			if _, e = file.Seek(0, io.SeekStart); e != nil {
+				file.Close()
 				return e
 			}
-			w.Header().Set("Content-Type", "image/jpeg")
+			w.Header().Set("Content-Type", mime)
+			w.Header().Set("X-Content-Type-Options", "nosniff")
 			_, e = io.Copy(w, file)
+			file.Close()
 			return e
 		}
 		return os.ErrNotExist

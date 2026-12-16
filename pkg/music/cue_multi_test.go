@@ -154,3 +154,67 @@ FILE "missing.flac" WAVE
 	_, err = s.editTarget(ctx, lib.Tracks[3].ID, false)
 	require.ErrorIs(t, err, errMultiCueEdit)
 }
+
+func TestDuplicateCueSameAudioPriorityAndWarning(t *testing.T) {
+	needsTools(t)
+	ctx := context.Background()
+	audio := cueTestFLAC(t)
+
+	t.Run("alphabetical order when neither matches stem", func(t *testing.T) {
+		s, b, add := setupMusic(t)
+		add("Wolf/Album.flac", audio)
+		add("Wolf/Album[CN].cue", []byte("PERFORMER \"齐秦\"\nTITLE \"狼的专辑\"\nFILE \"Album.flac\" WAVE\nTRACK 01 AUDIO\nTITLE \"狼\"\nINDEX 01 00:00:00\n"))
+		add("Wolf/Album[EN].cue", []byte("PERFORMER \"Chyi Chin\"\nTITLE \"Wolf Album\"\nFILE \"Album.flac\" WAVE\nTRACK 01 AUDIO\nTITLE \"Wolf\"\nINDEX 01 00:00:00\n"))
+		require.NoError(t, s.SetSource(b.ID, true))
+		var report scanReport
+		require.NoError(t, s.scanBucket(ctx, b.ID, nil, &report))
+		require.Len(t, report.warnings, 1)
+		require.Equal(t, "/Wolf/Album[EN].cue", report.warnings[0].Path)
+		require.Contains(t, report.warnings[0].Reason, "Album.flac")
+		require.Contains(t, report.warnings[0].Reason, "Album[CN].cue")
+
+		lib, err := s.Library(ctx)
+		require.NoError(t, err)
+		require.Len(t, lib.Tracks, 1)
+		require.Equal(t, "齐秦", lib.Tracks[0].Artist)
+		require.Equal(t, "狼的专辑", lib.Tracks[0].Album)
+		require.Equal(t, "狼", lib.Tracks[0].Title)
+	})
+
+	t.Run("exact stem match wins over earlier alphabetical cue", func(t *testing.T) {
+		s, b, add := setupMusic(t)
+		add("Disc/CDImage.flac", audio)
+		add("Disc/00-alt.cue", []byte("PERFORMER \"Alt\"\nTITLE \"Alt Album\"\nFILE \"CDImage.flac\" WAVE\nTRACK 01 AUDIO\nTITLE \"Alt Song\"\nINDEX 01 00:00:00\n"))
+		add("Disc/CDImage.cue", []byte("PERFORMER \"Primary\"\nTITLE \"Primary Album\"\nFILE \"CDImage.flac\" WAVE\nTRACK 01 AUDIO\nTITLE \"Primary Song\"\nINDEX 01 00:00:00\n"))
+		require.NoError(t, s.SetSource(b.ID, true))
+		var report scanReport
+		require.NoError(t, s.scanBucket(ctx, b.ID, nil, &report))
+		require.Len(t, report.warnings, 1)
+		require.Equal(t, "/Disc/00-alt.cue", report.warnings[0].Path)
+		require.Contains(t, report.warnings[0].Reason, "CDImage.flac")
+		require.Contains(t, report.warnings[0].Reason, "CDImage.cue")
+
+		lib, err := s.Library(ctx)
+		require.NoError(t, err)
+		require.Len(t, lib.Tracks, 1)
+		require.Equal(t, "Primary", lib.Tracks[0].Artist)
+		require.Equal(t, "Primary Album", lib.Tracks[0].Album)
+		require.Equal(t, "Primary Song", lib.Tracks[0].Title)
+	})
+
+	t.Run("distinct audio cues in same folder produce no warning", func(t *testing.T) {
+		s, b, add := setupMusic(t)
+		add("Double/CD1.flac", audio)
+		add("Double/CD2.flac", audio)
+		add("Double/CD1.cue", []byte("TITLE \"CD1\"\nFILE \"CD1.flac\" WAVE\nTRACK 01 AUDIO\nTITLE \"One\"\nINDEX 01 00:00:00\n"))
+		add("Double/CD2.cue", []byte("TITLE \"CD2\"\nFILE \"CD2.flac\" WAVE\nTRACK 01 AUDIO\nTITLE \"Two\"\nINDEX 01 00:00:00\n"))
+		require.NoError(t, s.SetSource(b.ID, true))
+		var report scanReport
+		require.NoError(t, s.scanBucket(ctx, b.ID, nil, &report))
+		require.Empty(t, report.warnings)
+
+		lib, err := s.Library(ctx)
+		require.NoError(t, err)
+		require.Len(t, lib.Tracks, 2)
+	})
+}

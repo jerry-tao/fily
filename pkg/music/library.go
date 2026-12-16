@@ -306,6 +306,76 @@ type companions struct {
 	cover, lyrics     string
 }
 
+type cueCandidate struct {
+	cue   cueSheet
+	path  string
+	stamp string
+}
+
+func pickCue(target string, candidates []cueCandidate) cueCandidate {
+	audioStem := strings.TrimSuffix(path.Base(target), path.Ext(target))
+	for _, c := range candidates {
+		cueStem := strings.TrimSuffix(path.Base(c.path), path.Ext(c.path))
+		if strings.EqualFold(cueStem, audioStem) {
+			return c
+		}
+	}
+	return candidates[0]
+}
+
+var coverNames = []string{"cover.jpg", "cover.png", "folder.jpg", "folder.png"}
+
+func isCoverName(name string) bool {
+	return slices.Contains(coverNames, strings.ToLower(name))
+}
+
+type diskCover struct {
+	rel, path string
+}
+
+func diskCoverCandidates(bucketRoot, audioRelPath, audioDiskPath string) []diskCover {
+	entries, err := os.ReadDir(filepath.Dir(audioDiskPath))
+	if err != nil {
+		return nil
+	}
+	byLower := map[string]string{}
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		name := entry.Name()
+		lower := strings.ToLower(name)
+		if !slices.Contains(coverNames, lower) {
+			continue
+		}
+		if prev, ok := byLower[lower]; !ok || (name == lower && prev != lower) {
+			byLower[lower] = name
+		}
+	}
+	dir := path.Dir(audioRelPath)
+	var covers []diskCover
+	for _, want := range coverNames {
+		actual, ok := byLower[want]
+		if !ok {
+			continue
+		}
+		rel := path.Join(dir, actual)
+		p, e := safePath(bucketRoot, rel)
+		if e != nil {
+			continue
+		}
+		covers = append(covers, diskCover{rel: rel, path: p})
+	}
+	return covers
+}
+
+func findDiskCover(bucketRoot, audioRelPath, audioDiskPath string) string {
+	if covers := diskCoverCandidates(bucketRoot, audioRelPath, audioDiskPath); len(covers) > 0 {
+		return covers[0].rel
+	}
+	return ""
+}
+
 func (s *Service) Library(ctx context.Context) (Library, error) {
 	sources, err := s.store.Sources()
 	out := Library{Sources: sources, Tracks: []Track{}, Warnings: []string{}}
@@ -383,15 +453,25 @@ func (s *Service) scanBucket(ctx context.Context, id int, dirs []string, out *sc
 		return err
 	}
 	byName := map[string]*db.MusicFile{}
+	coversByDir := map[string]map[string]string{}
 	var candidates []*db.MusicFile
 	for i := range rows {
 		row := &rows[i]
 		byName[row.Path] = row
 		if IsAudio(row.Name) {
 			candidates = append(candidates, row)
+		} else if isCoverName(row.Name) {
+			dir := path.Dir(row.Path)
+			lower := strings.ToLower(row.Name)
+			if coversByDir[dir] == nil {
+				coversByDir[dir] = map[string]string{}
+			}
+			if prev, ok := coversByDir[dir][lower]; !ok || (row.Name == lower && path.Base(prev) != lower) {
+				coversByDir[dir][lower] = row.Path
+			}
 		}
 	}
-	sides := map[string]companions{}
+	cueCandidates := map[string][]cueCandidate{}
 	for _, row := range rows {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -421,7 +501,21 @@ func (s *Service) scanBucket(ctx context.Context, id int, dirs []string, out *sc
 				warn(row.Path, "找不到 CUE 引用的音频「"+cue.File+"」")
 				continue
 			}
-			sides[target] = companions{cue: cue, cuePath: row.Path, cueStamp: stamp}
+			cueCandidates[target] = append(cueCandidates[target], cueCandidate{cue: cue, path: row.Path, stamp: stamp})
+		}
+	}
+	sides := map[string]companions{}
+	for _, target := range slices.Sorted(maps.Keys(cueCandidates)) {
+		list := cueCandidates[target]
+		winner := pickCue(target, list)
+		sides[target] = companions{cue: winner.cue, cuePath: winner.path, cueStamp: winner.stamp}
+		if len(list) > 1 {
+			for _, c := range list {
+				if c.path == winner.path {
+					continue
+				}
+				warn(c.path, fmt.Sprintf("多份 CUE 引用同一音频「%s」，已优先使用「%s」，忽略此文件", path.Base(target), path.Base(winner.path)))
+			}
 		}
 	}
 	out.checked = len(candidates)
@@ -437,9 +531,9 @@ func (s *Service) scanBucket(ctx context.Context, id int, dirs []string, out *sc
 		}
 		side := sides[row.Path]
 		dir := path.Dir(row.Path)
-		for _, name := range []string{"cover.jpg", "folder.jpg"} {
-			if art := byName[path.Join(dir, name)]; art != nil {
-				side.cover = art.Path
+		for _, name := range coverNames {
+			if art := coversByDir[dir][name]; art != "" {
+				side.cover = art
 				break
 			}
 		}
@@ -504,14 +598,7 @@ func (s *Service) Playback(ctx context.Context, id int, trackID string) (Playbac
 		if err != nil {
 			return Playback{}, err
 		}
-		cover := ""
-		for _, name := range []string{"cover.jpg", "folder.jpg"} {
-			c := path.Join(path.Dir(f.row.Path), name)
-			if _, err := safePath(f.bucket.Location, c); err == nil {
-				cover = c
-				break
-			}
-		}
+		cover := findDiskCover(f.bucket.Location, f.row.Path, f.path)
 		rec = makeRecord(f, m, cueSheet{}, cover, "")
 		data, err := json.Marshal(rec)
 		if err != nil {

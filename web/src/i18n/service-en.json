@@ -226,6 +226,7 @@
   "视频转换服务不可用": "Video conversion unavailable",
   "%w：备份属于其他存储桶": "{0}: Backup belongs to another bucket",
   "找不到 CUE 引用的音频「%s」": "Can’t find audio “{0}” referenced by the CUE",
+  "多份 CUE 引用同一音频「%s」，已优先使用「%s」，忽略此文件": "Multiple CUE sheets reference “{0}”. Using “{1}” and ignoring this file.",
   "请求失败（HTTP %d）": "Request failed (HTTP {0})",
   "上传解密失败（HTTP %d）": "Upload for decryption failed (HTTP {0})",
   "正在准备 %s": "Preparing {0}",

@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"image"
+	"image/color"
 	"image/jpeg"
+	"image/png"
 	"net/http/httptest"
 	"os"
 	"os/exec"
@@ -100,17 +102,125 @@ func TestMusicSourceChanges(t *testing.T) {
 func TestNestedFolderCover(t *testing.T) {
 	needsTools(t)
 	data := silentAPE()
-	var art bytes.Buffer
-	require.NoError(t, jpeg.Encode(&art, image.NewGray(image.Rect(0, 0, 8, 8)), nil))
-	for _, name := range []string{"cover.jpg", "folder.jpg"} {
-		t.Run(name, func(t *testing.T) {
-			s, _, add := setupMusic(t)
+	var jpgArt, pngArt bytes.Buffer
+	require.NoError(t, jpeg.Encode(&jpgArt, image.NewGray(image.Rect(0, 0, 8, 8)), nil))
+	require.NoError(t, png.Encode(&pngArt, image.NewGray(image.Rect(0, 0, 8, 8))))
+	cases := []struct {
+		name, mime string
+		art        []byte
+	}{
+		{"cover.jpg", "image/jpeg", jpgArt.Bytes()},
+		{"cover.png", "image/png", pngArt.Bytes()},
+		{"folder.jpg", "image/jpeg", jpgArt.Bytes()},
+		{"folder.png", "image/png", pngArt.Bytes()},
+		{"Cover.PNG", "image/png", pngArt.Bytes()},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			s, b, add := setupMusic(t)
 			id := add("Music/Album/audio.ape", data)
-			add("Music/Album/"+name, art.Bytes())
+			add("Music/Album/"+tc.name, tc.art)
+			require.NoError(t, s.SetSource(b.ID, true))
+			var report scanReport
+			require.NoError(t, s.scanBucket(context.Background(), b.ID, nil, &report))
+			lib, err := s.Library(context.Background())
+			require.NoError(t, err)
+			require.Len(t, lib.Tracks, 1)
+			require.True(t, lib.Tracks[0].Cover)
 			w := httptest.NewRecorder()
 			require.NoError(t, s.Cover(w, httptest.NewRequest("GET", "/", nil), id))
-			require.Equal(t, "image/jpeg", w.Header().Get("Content-Type"))
-			require.Equal(t, art.Bytes(), w.Body.Bytes())
+			require.Equal(t, tc.mime, w.Header().Get("Content-Type"))
+			require.Equal(t, tc.art, w.Body.Bytes())
 		})
 	}
+}
+
+func TestEmbeddedCoverPriorityOverCoverPNG(t *testing.T) {
+	needsTools(t)
+	tmp := t.TempDir()
+	// Create a distinct red embedded image and a blue external cover.png.
+	redImg := image.NewRGBA(image.Rect(0, 0, 16, 16))
+	blueImg := image.NewRGBA(image.Rect(0, 0, 16, 16))
+	for y := range 16 {
+		for x := range 16 {
+			redImg.Set(x, y, color.RGBA{R: 240, G: 20, B: 20, A: 255})
+			blueImg.Set(x, y, color.RGBA{R: 20, G: 20, B: 240, A: 255})
+		}
+	}
+	var embeddedArt, externalPNG bytes.Buffer
+	require.NoError(t, jpeg.Encode(&embeddedArt, redImg, &jpeg.Options{Quality: 95}))
+	require.NoError(t, png.Encode(&externalPNG, blueImg))
+	picPath := filepath.Join(tmp, "embedded.jpg")
+	require.NoError(t, os.WriteFile(picPath, embeddedArt.Bytes(), 0600))
+	audioPath := filepath.Join(tmp, "tagged.mp3")
+	out, err := exec.Command(
+		"ffmpeg", "-v", "error",
+		"-f", "lavfi", "-i", "sine=frequency=440:duration=0.3",
+		"-i", picPath,
+		"-map", "0:a", "-map", "1:v",
+		"-c:a", "libmp3lame", "-c:v", "mjpeg",
+		"-disposition:v", "attached_pic",
+		audioPath,
+	).CombinedOutput()
+	require.NoError(t, err, string(out))
+	audioBytes, err := os.ReadFile(audioPath)
+	require.NoError(t, err)
+
+	s, b, add := setupMusic(t)
+	id := add("Album/tagged.mp3", audioBytes)
+	add("Album/cover.png", externalPNG.Bytes())
+	require.NoError(t, s.SetSource(b.ID, true))
+	var report scanReport
+	require.NoError(t, s.scanBucket(context.Background(), b.ID, nil, &report))
+	lib, err := s.Library(context.Background())
+	require.NoError(t, err)
+	require.Len(t, lib.Tracks, 1)
+	require.True(t, lib.Tracks[0].Cover)
+
+	w := httptest.NewRecorder()
+	require.NoError(t, s.Cover(w, httptest.NewRequest("GET", "/", nil), id))
+	require.Equal(t, "image/jpeg", w.Header().Get("Content-Type"))
+	require.NotEqual(t, externalPNG.Bytes(), w.Body.Bytes())
+	got, err := jpeg.Decode(bytes.NewReader(w.Body.Bytes()))
+	require.NoError(t, err)
+	r, _, bl, _ := got.At(8, 8).RGBA()
+	require.Greater(t, r, bl, "expected embedded red cover to take precedence over external blue cover.png")
+}
+
+func TestCoverPNGIncrementalScanAndPriority(t *testing.T) {
+	needsTools(t)
+	ctx := context.Background()
+	s, b, add := setupMusic(t)
+	id := add("Album/track.ape", silentAPE())
+	require.NoError(t, s.SetSource(b.ID, true))
+	startIndexer(t, s)
+	waitIndexed(t, s)
+	lib, err := s.Library(ctx)
+	require.NoError(t, err)
+	require.Len(t, lib.Tracks, 1)
+	require.False(t, lib.Tracks[0].Cover)
+
+	var folderPNG, coverPNG bytes.Buffer
+	require.NoError(t, png.Encode(&folderPNG, image.NewGray(image.Rect(0, 0, 8, 8))))
+	require.NoError(t, png.Encode(&coverPNG, image.NewRGBA(image.Rect(0, 0, 8, 8))))
+
+	add("Album/folder.png", folderPNG.Bytes())
+	s.BucketChanged(b.ID, []string{"/Album/folder.png"}, fs.PathChanges{"Album/folder.png": false})
+	waitIndexed(t, s)
+	lib, err = s.Library(ctx)
+	require.NoError(t, err)
+	require.True(t, lib.Tracks[0].Cover)
+	w := httptest.NewRecorder()
+	require.NoError(t, s.Cover(w, httptest.NewRequest("GET", "/", nil), id))
+	require.Equal(t, "image/png", w.Header().Get("Content-Type"))
+	require.Equal(t, folderPNG.Bytes(), w.Body.Bytes())
+
+	// cover.png takes priority over folder.png
+	add("Album/cover.png", coverPNG.Bytes())
+	s.BucketChanged(b.ID, []string{"/Album/cover.png"}, fs.PathChanges{"Album/cover.png": false})
+	waitIndexed(t, s)
+	w = httptest.NewRecorder()
+	require.NoError(t, s.Cover(w, httptest.NewRequest("GET", "/", nil), id))
+	require.Equal(t, "image/png", w.Header().Get("Content-Type"))
+	require.Equal(t, coverPNG.Bytes(), w.Body.Bytes())
 }

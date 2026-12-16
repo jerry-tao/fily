@@ -82,7 +82,7 @@ func (s *MusicStore) Files(ctx context.Context, bucket int, extensions, dirs []s
 	query := `SELECT f.id,f.bucket_id,f.name,f.path,f.ext, f.size,f.mod_time,
  COALESCE(m.version,'') AS version, COALESCE(m.generation,'') AS generation
  FROM files f LEFT JOIN music_index m ON m.file_id=f.id
- WHERE f.is_dir=0 AND f.bucket_id=? AND (lower(f.ext) IN (?) OR lower(f.name) IN ('cover.jpg','folder.jpg'))
+ WHERE f.is_dir=0 AND f.bucket_id=? AND (lower(f.ext) IN (?) OR lower(f.name) IN ('cover.jpg','cover.png','folder.jpg','folder.png'))
  AND ` + inMusicSource
 	args := []any{bucket, extensions}
 	if len(dirs) > 0 {
