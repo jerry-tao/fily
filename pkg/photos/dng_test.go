@@ -822,3 +822,65 @@ func buildUncompressedRGBTIFF(w, h int) []byte {
 	tb.setFirstIFD(ifd0)
 	return tb.buf.Bytes()
 }
+
+func TestExtendedExifFields(t *testing.T) {
+	order := binary.LittleEndian
+
+	// 1. DNG with EXIF tags placed directly in IFD0 (no ExifIFD), matching Insta360 Ace Pro.
+	tb := newTIFFBuilder(order)
+	ifd0 := tb.writeIFD([]syntheticTag{
+		{tag: tagMake, typ: tiffTypeASCII, count: 14, data: asciiBytes("Arashi Vision")},
+		{tag: tagModel, typ: tiffTypeASCII, count: 17, data: asciiBytes("Insta360 Ace Pro")},
+		{tag: 0x0132, typ: tiffTypeASCII, count: 20, data: asciiBytes("2023:12:27 22:28:15")},
+		{tag: tagExposureTime, typ: tiffTypeRational, count: 1, data: ratBytes(order, [2]uint32{85898055, 4294967295})},
+		{tag: 0x829D, typ: tiffTypeRational, count: 1, data: ratBytes(order, [2]uint32{4294967295, 1651910558})}, // FNumber 2.6
+		{tag: 0x8822, typ: tiffTypeShort, count: 1, data: u16Bytes(order, 2)},                                   // ExposureProgram Normal
+		{tag: 0x8827, typ: tiffTypeShort, count: 1, data: u16Bytes(order, 1009)},                                // ISO
+		{tag: 0x920A, typ: tiffTypeRational, count: 1, data: ratBytes(order, [2]uint32{4294967295, 976128909})}, // FocalLength 4.4
+		{tag: 0xA405, typ: tiffTypeShort, count: 1, data: u16Bytes(order, 16)},                                  // FocalLengthIn35mmFilm
+	}, 0)
+	tb.setFirstIFD(ifd0)
+	dngPath := filepath.Join(t.TempDir(), "insta360.dng")
+	require.NoError(t, os.WriteFile(dngPath, tb.buf.Bytes(), 0o600))
+
+	got := readDNGExif(dngPath)
+	require.Equal(t, "Arashi Vision", got.Make)
+	require.Equal(t, "Insta360 Ace Pro", got.Model)
+	require.EqualValues(t, 1, got.ExposureTime.Numerator)
+	require.EqualValues(t, 50, got.ExposureTime.Denominator)
+	require.Equal(t, "Normal", got.ExposureProgram)
+	require.InDelta(t, 2.6, got.FNumber, 0.01)
+	require.EqualValues(t, 1009, got.ISO)
+	require.InDelta(t, 4.4, got.FocalLength, 0.01)
+	require.EqualValues(t, 16, got.FocalLength35mm)
+
+	// 2. Standard JPEG with EXIF in ExifIFD.
+	jtb := newTIFFBuilder(order)
+	exifIFD := jtb.writeIFD([]syntheticTag{
+		{tag: tagExposureTime, typ: tiffTypeRational, count: 1, data: ratBytes(order, [2]uint32{10, 1000})},
+		{tag: 0x829D, typ: tiffTypeRational, count: 1, data: ratBytes(order, [2]uint32{18, 10})},
+		{tag: 0x8822, typ: tiffTypeShort, count: 1, data: u16Bytes(order, 3)},
+		{tag: 0x8827, typ: tiffTypeShort, count: 1, data: u16Bytes(order, 400)},
+		{tag: 0x920A, typ: tiffTypeRational, count: 1, data: ratBytes(order, [2]uint32{50, 1})},
+		{tag: 0xA405, typ: tiffTypeShort, count: 1, data: u16Bytes(order, 50)},
+	}, 0)
+	jIFD0 := jtb.writeIFD([]syntheticTag{
+		{tag: tagMake, typ: tiffTypeASCII, count: 5, data: asciiBytes("Sony")},
+		{tag: tagExifIFD, typ: tiffTypeLong, count: 1, data: u32Bytes(order, exifIFD)},
+	}, 0)
+	jtb.setFirstIFD(jIFD0)
+	jpgBytes := injectJPEGExif(t, makeJPEGBytes(t, 16, 16, color.RGBA{R: 10, G: 20, B: 30, A: 255}), jtb.buf.Bytes())
+	jpgPath := filepath.Join(t.TempDir(), "photo.jpg")
+	require.NoError(t, os.WriteFile(jpgPath, jpgBytes, 0o600))
+
+	jpgExif, err := ReadExifFile(jpgPath)
+	require.NoError(t, err)
+	require.Equal(t, "Sony", jpgExif.Make)
+	require.EqualValues(t, 1, jpgExif.ExposureTime.Numerator)
+	require.EqualValues(t, 100, jpgExif.ExposureTime.Denominator)
+	require.Equal(t, "Aperture priority", jpgExif.ExposureProgram)
+	require.InDelta(t, 1.8, jpgExif.FNumber, 0.01)
+	require.EqualValues(t, 400, jpgExif.ISO)
+	require.InDelta(t, 50.0, jpgExif.FocalLength, 0.01)
+	require.EqualValues(t, 50, jpgExif.FocalLength35mm)
+}

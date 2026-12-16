@@ -11,6 +11,10 @@ export type Photo = {
   lensModel?: string;
   exposureTime?: string;
   exposureProgram?: string;
+  fNumber?: number;
+  iso?: number;
+  focalLength?: number;
+  focalLength35mm?: number;
   fileSize?: number;
   country?: string;
   province?: string;

@@ -23,6 +23,21 @@ function InfoGroup({ title, rows }: { title: string; rows: [string, string | und
   );
 }
 
+function formatDecimal(value: number, digits = 2) {
+  return String(Number(value.toFixed(digits)));
+}
+
+const exposureProgramLabels = {
+  Manual: "手动",
+  Normal: "正常程序",
+  "Aperture priority": "光圈优先",
+  "Shutter priority": "快门优先",
+  Creative: "创意程序",
+  Action: "动作程序",
+  Portrait: "人像模式",
+  Landscape: "风景模式",
+} as const;
+
 export function PhotoInfo({ photo }: { photo: Photo }) {
   const tr = useTranslation();
   const gps = photo.gpsInfo;
@@ -32,12 +47,27 @@ export function PhotoInfo({ photo }: { photo: Photo }) {
     ? photo.time.replace("T", " ").replace(/\.\d+/, "").replace(/([+-]\d\d:\d\d)$/, " $1")
     : "";
   const location = [photo.country, photo.province, photo.city].filter(Boolean).join(" · ");
+  const aperture = photo.fNumber && photo.fNumber > 0 ? `f/${formatDecimal(photo.fNumber, 2)}` : "";
+  const iso = photo.iso && photo.iso > 0 ? String(photo.iso) : "";
+  const focal = photo.focalLength && photo.focalLength > 0
+    ? (photo.focalLength35mm && photo.focalLength35mm > 0
+      ? `${formatDecimal(photo.focalLength, 1)} mm (${tr("等效 {0} mm", photo.focalLength35mm)})`
+      : `${formatDecimal(photo.focalLength, 1)} mm`)
+    : (photo.focalLength35mm && photo.focalLength35mm > 0 ? tr("等效 {0} mm", photo.focalLength35mm) : "");
+  const programKey = photo.exposureProgram && photo.exposureProgram in exposureProgramLabels
+    ? exposureProgramLabels[photo.exposureProgram as keyof typeof exposureProgramLabels]
+    : undefined;
+  const program = programKey ? tr(programKey) : (photo.exposureProgram ?? "");
   return (
     <aside className="photo-info" id="photo-info" aria-label={tr("照片信息")}>
       <InfoGroup title={tr("拍摄信息")} rows={[
         [tr("拍摄时间"), capture], [tr("设备"), [photo.make, photo.model].filter(Boolean).join(" · ")],
-        [tr("镜头"), photo.lensModel || photo.lensMake], [tr("曝光时间"), photo.exposureTime && photo.exposureTime + tr(" 秒")],
-        [tr("曝光程序"), photo.exposureProgram],
+        [tr("镜头"), photo.lensModel || photo.lensMake],
+        [tr("光圈"), aperture],
+        [tr("曝光时间"), photo.exposureTime && photo.exposureTime + tr(" 秒")],
+        ["ISO", iso],
+        [tr("焦距"), focal],
+        [tr("曝光程序"), program],
       ]} />
       <InfoGroup title={tr("位置")} rows={[
         [tr("拍摄地点"), location], [tr("坐标"), lat && lon ? `${lat}, ${lon}` : ""],

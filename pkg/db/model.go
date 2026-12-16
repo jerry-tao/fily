@@ -212,6 +212,10 @@ type Photo struct {
 	Orientation       uint32     `db:"orientation"       json:"orientation"` // 0/1
 
 	ExposureProgram string    `db:"exposure_program" json:"exposureProgram"` // 曝光程序
+	FNumber         float64   `db:"f_number"         json:"fNumber"`         // 光圈
+	ISO             uint32    `db:"iso"              json:"iso"`             // 感光度
+	FocalLength     float64   `db:"focal_length"     json:"focalLength"`     // 焦距 (mm)
+	FocalLength35mm uint32    `db:"focal_length_35mm" json:"focalLength35mm"` // 35mm 等效焦距 (mm)
 	Time            time.Time `db:"time"             json:"time"`
 	Country         string    `db:"country"          json:"country"`
 	CountryLong     string    `db:"country_long"     json:"countryLong"`
@@ -278,6 +282,10 @@ func (p *Photo) Columns() []string {
 		"exposure_time_numerator",
 		"exposure_time_denominator",
 		"exposure_program",
+		"f_number",
+		"iso",
+		"focal_length",
+		"focal_length_35mm",
 		"time",
 		"country",
 		"country_long",
@@ -313,6 +321,10 @@ func (p *Photo) Values() []interface{} {
 		p.ExposureTimeNumerator,
 		p.ExposureTimeDenominator,
 		p.ExposureProgram,
+		p.FNumber,
+		p.ISO,
+		p.FocalLength,
+		p.FocalLength35mm,
 		p.Time,
 		p.Country,
 		p.CountryLong,

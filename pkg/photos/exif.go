@@ -3,6 +3,7 @@ package photos
 import (
 	"encoding/binary"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -38,6 +39,10 @@ type ExifHuman struct {
 	Orientation     uint32              // 0/1
 	ExposureTime    exifcommon.Rational // 曝光时间
 	ExposureProgram string              // 曝光程序
+	FNumber         float64             // 光圈
+	ISO             uint32              // 感光度
+	FocalLength     float64             // 焦距 (mm)
+	FocalLength35mm uint32              // 35mm 等效焦距 (mm)
 	Time            time.Time
 	Location        rgeo.Location
 	GPSInfo         *db.GPSInfo
@@ -336,7 +341,33 @@ func processItem(tag exif.ExifTag, res *ExifHuman, timeRaw string, offsetTime st
 		}
 	case "ExposureTime":
 		if exposureTime, ok := tag.Value.([]exifcommon.Rational); ok && len(exposureTime) > 0 {
-			res.ExposureTime = exposureTime[0]
+			res.ExposureTime = dng.NormalizeExposureTime(exposureTime[0])
+		}
+	case "ExposureProgram":
+		if v, ok := firstExifUint(tag.Value); ok {
+			if name := dng.ExposureProgramName(v); name != "" {
+				res.ExposureProgram = name
+			}
+		}
+	case "FNumber":
+		if fnum, ok := tag.Value.([]exifcommon.Rational); ok && len(fnum) > 0 && fnum[0].Denominator != 0 {
+			if v := math.Round(float64(fnum[0].Numerator)/float64(fnum[0].Denominator)*100) / 100; v > 0 {
+				res.FNumber = v
+			}
+		}
+	case "ISOSpeedRatings", "PhotographicSensitivity":
+		if v, ok := firstExifUint(tag.Value); ok && v > 0 {
+			res.ISO = v
+		}
+	case "FocalLength":
+		if fl, ok := tag.Value.([]exifcommon.Rational); ok && len(fl) > 0 && fl[0].Denominator != 0 {
+			if v := math.Round(float64(fl[0].Numerator)/float64(fl[0].Denominator)*100) / 100; v > 0 {
+				res.FocalLength = v
+			}
+		}
+	case "FocalLengthIn35mmFilm":
+		if v, ok := firstExifUint(tag.Value); ok && v > 0 {
+			res.FocalLength35mm = v
 		}
 	case "PixelXDimension":
 		if pixelXDimension, ok := tag.Value.([]uint32); ok && len(pixelXDimension) > 0 {
@@ -361,6 +392,24 @@ func processItem(tag exif.ExifTag, res *ExifHuman, timeRaw string, offsetTime st
 	}
 
 	return timeRaw, offsetTime
+}
+
+func firstExifUint(val any) (uint32, bool) {
+	switch v := val.(type) {
+	case []uint16:
+		if len(v) > 0 {
+			return uint32(v[0]), true
+		}
+	case []uint32:
+		if len(v) > 0 {
+			return v[0], true
+		}
+	case []uint8:
+		if len(v) > 0 {
+			return uint32(v[0]), true
+		}
+	}
+	return 0, false
 }
 
 var cityData *rgeo.Rgeo

@@ -22,6 +22,11 @@ func readDNGExif(path string) ExifHuman {
 		PixelYDimension: meta.PixelYDimension,
 		Orientation:     meta.Orientation,
 		ExposureTime:    meta.ExposureTime,
+		ExposureProgram: meta.ExposureProgram,
+		FNumber:         meta.FNumber,
+		ISO:             meta.ISO,
+		FocalLength:     meta.FocalLength,
+		FocalLength35mm: meta.FocalLength35mm,
 		Time:            meta.Time,
 	}
 	if meta.GPS.Has {

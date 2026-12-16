@@ -83,13 +83,18 @@ const (
 	tagJPEGInterchangeFormat   = 0x0201
 	tagJPEGInterchangeFormatLn = 0x0202
 	tagExposureTime            = 0x829A
+	tagFNumber                 = 0x829D
 	tagExifIFD                 = 0x8769
+	tagExposureProgram         = 0x8822
 	tagGPSIFD                  = 0x8825
+	tagISOSpeedRatings         = 0x8827
 	tagDateTimeOriginal        = 0x9003
 	tagOffsetTime              = 0x9010
 	tagOffsetTimeOriginal      = 0x9011
+	tagFocalLength             = 0x920A
 	tagPixelXDimension         = 0xA002
 	tagPixelYDimension         = 0xA003
+	tagFocalLengthIn35mmFilm   = 0xA405
 	tagLensMake                = 0xA433
 	tagLensModel               = 0xA434
 	tagDefaultCropSize         = 0xC620
@@ -142,6 +147,11 @@ type Metadata struct {
 	PixelYDimension uint32
 	Orientation     uint32
 	ExposureTime    exifcommon.Rational
+	ExposureProgram string
+	FNumber         float64
+	ISO             uint32
+	FocalLength     float64
+	FocalLength35mm uint32
 	Time            time.Time
 	GPS             GPS
 }
@@ -1065,6 +1075,9 @@ func readTIFFMetadata(r io.ReadSeeker) Metadata {
 
 	var dateTime, dateTimeOriginal, offsetTime, offsetTimeOriginal string
 	collectIFD0Tags(tr, ifd0, &res, &dateTime)
+	// Some cameras (e.g. Insta360 Ace Pro) place EXIF tags directly in IFD0
+	// without an ExifIFD pointer. Collect them first, then let ExifIFD override.
+	collectExifTags(tr, ifd0, &res, &dateTimeOriginal, &offsetTime, &offsetTimeOriginal)
 	if e, ok := findTag(ifd0, tagExifIFD); ok {
 		if exifOff, ok := tr.entryFirstInt(e); ok && exifOff != 0 {
 			if exifEntries, _, err := tr.readIFD(exifOff); err == nil {
@@ -1103,7 +1116,38 @@ func collectIFD0Tags(tr *tiffReader, entries []tiffEntry, res *Metadata, dateTim
 func collectExifTags(tr *tiffReader, entries []tiffEntry, res *Metadata, dateTimeOriginal, offsetTime, offsetTimeOriginal *string) {
 	if tag, ok := findTag(entries, tagExposureTime); ok {
 		if rats, ok := tr.entryRationals(tag); ok && len(rats) > 0 {
-			res.ExposureTime = rats[0]
+			res.ExposureTime = NormalizeExposureTime(rats[0])
+		}
+	}
+	if tag, ok := findTag(entries, tagFNumber); ok {
+		if rats, ok := tr.entryRationals(tag); ok && len(rats) > 0 && rats[0].Denominator != 0 {
+			if v := round2(rationalFloat(rats[0])); v > 0 {
+				res.FNumber = v
+			}
+		}
+	}
+	if tag, ok := findTag(entries, tagExposureProgram); ok {
+		if v, ok := tr.entryFirstInt(tag); ok {
+			if name := ExposureProgramName(v); name != "" {
+				res.ExposureProgram = name
+			}
+		}
+	}
+	if tag, ok := findTag(entries, tagISOSpeedRatings); ok {
+		if v, ok := tr.entryFirstInt(tag); ok && v > 0 {
+			res.ISO = v
+		}
+	}
+	if tag, ok := findTag(entries, tagFocalLength); ok {
+		if rats, ok := tr.entryRationals(tag); ok && len(rats) > 0 && rats[0].Denominator != 0 {
+			if v := round2(rationalFloat(rats[0])); v > 0 {
+				res.FocalLength = v
+			}
+		}
+	}
+	if tag, ok := findTag(entries, tagFocalLengthIn35mmFilm); ok {
+		if v, ok := tr.entryFirstInt(tag); ok && v > 0 {
+			res.FocalLength35mm = v
 		}
 	}
 	if tag, ok := findTag(entries, tagDateTimeOriginal); ok {
@@ -1271,6 +1315,57 @@ func rationalFloat(r exifcommon.Rational) float64 {
 		return 0
 	}
 	return float64(r.Numerator) / float64(r.Denominator)
+}
+
+func round2(v float64) float64 {
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		return 0
+	}
+	return math.Round(v*100) / 100
+}
+
+// NormalizeExposureTime simplifies large EXIF shutter-speed fractions (e.g. 85898055/4294967295 -> 1/50).
+func NormalizeExposureTime(r exifcommon.Rational) exifcommon.Rational {
+	if r.Numerator == 0 || r.Denominator == 0 {
+		return r
+	}
+	if r.Numerator < r.Denominator && r.Denominator > 10000 {
+		if inv := uint32(math.Round(float64(r.Denominator) / float64(r.Numerator))); inv > 0 {
+			return exifcommon.Rational{Numerator: 1, Denominator: inv}
+		}
+	}
+	a, b := r.Numerator, r.Denominator
+	for b != 0 {
+		a, b = b, a%b
+	}
+	if a > 1 {
+		return exifcommon.Rational{Numerator: r.Numerator / a, Denominator: r.Denominator / a}
+	}
+	return r
+}
+
+// ExposureProgramName maps standard EXIF ExposureProgram (0x8822) codes to display names.
+func ExposureProgramName(code uint32) string {
+	switch code {
+	case 1:
+		return "Manual"
+	case 2:
+		return "Normal"
+	case 3:
+		return "Aperture priority"
+	case 4:
+		return "Shutter priority"
+	case 5:
+		return "Creative"
+	case 6:
+		return "Action"
+	case 7:
+		return "Portrait"
+	case 8:
+		return "Landscape"
+	default:
+		return ""
+	}
 }
 
 func gpsDMSDecimal(rats []exifcommon.Rational, negate bool) (float64, bool) {
