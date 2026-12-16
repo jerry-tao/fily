@@ -1,7 +1,12 @@
 package http
 
 import (
+	"bytes"
+	"encoding/binary"
 	"encoding/json"
+	"image"
+	"image/color"
+	"image/jpeg"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -98,6 +103,8 @@ func TestVideoPreviewFormatsAndHead(t *testing.T) {
 		".3gp":  "video/3gpp",
 		".3g2":  "video/3gpp2",
 		".ogv":  "video/ogg",
+		".lrv":  "video/mp4",
+		".LRV":  "video/mp4",
 	} {
 		entry := &db.File{Name: "clip" + ext}
 		setFileCapabilities(entry)
@@ -200,4 +207,93 @@ func TestVideoPreviewTracks(t *testing.T) {
 		require.Contains(t, subRes.Header().Get("Content-Type"), "text/vtt")
 		require.Contains(t, subRes.Body.String(), "second")
 	}
+}
+
+func TestDNGFilePreview(t *testing.T) {
+	store, err := db.Initialize(":memory:")
+	require.NoError(t, err)
+	defer store.Close()
+
+	root := t.TempDir()
+	img := image.NewRGBA(image.Rect(0, 0, 1600, 1200))
+	for y := 0; y < 1200; y++ {
+		for x := 0; x < 1600; x++ {
+			img.Set(x, y, color.RGBA{R: 50, G: 160, B: 90, A: 255})
+		}
+	}
+	var jpg bytes.Buffer
+	require.NoError(t, jpeg.Encode(&jpg, img, nil))
+	previewBytes := jpg.Bytes()
+
+	// Minimal valid TIFF/DNG with embedded JPEG preview in IFD0.
+	var dng bytes.Buffer
+	order := binary.LittleEndian
+	dng.WriteString("II")
+	_ = binary.Write(&dng, order, uint16(42))
+	_ = binary.Write(&dng, order, uint32(8))
+	// IFD0 at offset 8: 5 entries -> 2 + 5*12 + 4 = 66 bytes -> preview at offset 74
+	previewOffset := uint32(8 + 2 + 5*12 + 4)
+	_ = binary.Write(&dng, order, uint16(5))
+	writeEntry := func(tag, typ uint16, count, val uint32) {
+		_ = binary.Write(&dng, order, tag)
+		_ = binary.Write(&dng, order, typ)
+		_ = binary.Write(&dng, order, count)
+		_ = binary.Write(&dng, order, val)
+	}
+	writeEntry(0x0100, 4, 1, 1600) // ImageWidth
+	writeEntry(0x0101, 4, 1, 1200) // ImageLength
+	writeEntry(0x0103, 3, 1, 7)    // Compression = JPEG
+	writeEntry(0x0111, 4, 1, previewOffset)
+	writeEntry(0x0117, 4, 1, uint32(len(previewBytes)))
+	_ = binary.Write(&dng, order, uint32(0))
+	dng.Write(previewBytes)
+
+	require.NoError(t, os.WriteFile(filepath.Join(root, "sample.dng"), dng.Bytes(), 0o600))
+
+	b := &db.Bucket{Name: "Photos", Location: root}
+	b.MarkerID, err = fs.BindBucketMarker(root, "")
+	require.NoError(t, err)
+	require.NoError(t, store.CreateBucket(b))
+	filesystem := fs.NewFS(store)
+	require.NoError(t, filesystem.IndexBucket(b.Name))
+	service := NewFileService(filesystem)
+
+	entry := &db.File{Name: "sample.dng"}
+	setFileCapabilities(entry)
+	require.Equal(t, "image/jpeg", entry.PreviewType)
+
+	for _, rawExt := range []string{".arw", ".cr2", ".cr3", ".nef", ".nrw", ".raf", ".rw2", ".orf", ".pef", ".srw"} {
+		e := &db.File{Name: "cam" + rawExt}
+		setFileCapabilities(e)
+		require.Equal(t, "image/jpeg", e.PreviewType, rawExt)
+	}
+
+	// Also verify Fujifilm RAF preview over HTTP.
+	var raf bytes.Buffer
+	rafHdr := make([]byte, 128)
+	copy(rafHdr[:16], "FUJIFILMCCD-RAW ")
+	binary.BigEndian.PutUint32(rafHdr[84:88], 128)
+	binary.BigEndian.PutUint32(rafHdr[88:92], uint32(len(previewBytes)))
+	raf.Write(rafHdr)
+	raf.Write(previewBytes)
+	require.NoError(t, os.WriteFile(filepath.Join(root, "fuji.raf"), raf.Bytes(), 0o600))
+	require.NoError(t, filesystem.IndexBucket(b.Name))
+
+	rafRes := httptest.NewRecorder()
+	service.ServeHTTP(rafRes, httptest.NewRequest(http.MethodGet, "/Photos/fuji.raf?preview=1", nil))
+	require.Equal(t, http.StatusOK, rafRes.Code)
+	require.Equal(t, "image/jpeg", rafRes.Header().Get("Content-Type"))
+	rafCfg, err := jpeg.DecodeConfig(bytes.NewReader(rafRes.Body.Bytes()))
+	require.NoError(t, err)
+	require.Equal(t, 1600, rafCfg.Width)
+	require.Equal(t, 1200, rafCfg.Height)
+
+	res := httptest.NewRecorder()
+	service.ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/Photos/sample.dng?preview=1", nil))
+	require.Equal(t, http.StatusOK, res.Code)
+	require.Equal(t, "image/jpeg", res.Header().Get("Content-Type"))
+	cfg, err := jpeg.DecodeConfig(bytes.NewReader(res.Body.Bytes()))
+	require.NoError(t, err)
+	require.Equal(t, 1600, cfg.Width)
+	require.Equal(t, 1200, cfg.Height)
 }

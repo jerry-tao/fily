@@ -2,11 +2,19 @@ package db
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
 	sq "github.com/Masterminds/squirrel"
+	"github.com/jerry-tao/fily/internal/dng"
 	"github.com/jerry-tao/fily/pkg/log"
+)
+
+// PhotoImageExtensions and PhotoVideoExtensions define the supported photo library extensions.
+var (
+	PhotoImageExtensions = append([]string{".jpg", ".jpeg", ".png", ".heic", ".webp", ".gif", ".tiff"}, dng.Extensions...)
+	PhotoVideoExtensions = []string{".mp4", ".mov", ".lrv"}
 )
 
 type Options func(sq.SelectBuilder) sq.SelectBuilder
@@ -371,17 +379,52 @@ func (s *sqliteDB) GetPhotoByFileID(id int) (*Photo, error) {
 }
 
 func (s *sqliteDB) ListPhotoFile(bucketID int, offset, limit uint64) ([]*File, int64, error) {
-	// A paired MOV should have no independent photo row. Only queue it
+	// A paired MOV or LRV companion should have no independent photo row. Only queue it
 	// when a prior standalone row needs to be removed.
 	const pairedClip = `lower(files.ext) = '.mov' AND EXISTS (
                 SELECT 1 FROM files still WHERE still.bucket_id=files.bucket_id AND still.is_dir=0
                 AND still.path IN (substr(files.path,1,length(files.path)-4)||'.heic',
                                    substr(files.path,1,length(files.path)-4)||'.HEIC'))`
+	const pairedLRV = `lower(files.ext) = '.lrv' AND EXISTS (
+                SELECT 1 FROM files main WHERE main.bucket_id=files.bucket_id AND main.is_dir=0
+                AND main.path IN (
+                    substr(files.path,1,length(files.path)-4)||'.mp4',
+                    substr(files.path,1,length(files.path)-4)||'.MP4',
+                    substr(files.path,1,length(files.path)-4)||'.mov',
+                    substr(files.path,1,length(files.path)-4)||'.MOV',
+                    CASE WHEN lower(substr(files.name,1,2)) = 'gl' THEN
+                        substr(files.path,1,length(files.path)-length(files.name))||'GX'||substr(files.name,3,length(files.name)-6)||'.mp4'
+                    ELSE '' END,
+                    CASE WHEN lower(substr(files.name,1,2)) = 'gl' THEN
+                        substr(files.path,1,length(files.path)-length(files.name))||'GX'||substr(files.name,3,length(files.name)-6)||'.MP4'
+                    ELSE '' END,
+                    CASE WHEN lower(substr(files.name,1,2)) = 'gl' THEN
+                        substr(files.path,1,length(files.path)-length(files.name))||'gx'||substr(files.name,3,length(files.name)-6)||'.mp4'
+                    ELSE '' END,
+                    CASE WHEN lower(substr(files.name,1,2)) = 'gl' THEN
+                        substr(files.path,1,length(files.path)-length(files.name))||'gx'||substr(files.name,3,length(files.name)-6)||'.MP4'
+                    ELSE '' END,
+                    CASE WHEN lower(substr(files.name,1,2)) = 'gl' THEN
+                        substr(files.path,1,length(files.path)-length(files.name))||'GH'||substr(files.name,3,length(files.name)-6)||'.mp4'
+                    ELSE '' END,
+                    CASE WHEN lower(substr(files.name,1,2)) = 'gl' THEN
+                        substr(files.path,1,length(files.path)-length(files.name))||'GH'||substr(files.name,3,length(files.name)-6)||'.MP4'
+                    ELSE '' END,
+                    CASE WHEN lower(substr(files.name,1,2)) = 'gl' THEN
+                        substr(files.path,1,length(files.path)-length(files.name))||'gh'||substr(files.name,3,length(files.name)-6)||'.mp4'
+                    ELSE '' END,
+                    CASE WHEN lower(substr(files.name,1,2)) = 'gl' THEN
+                        substr(files.path,1,length(files.path)-length(files.name))||'gh'||substr(files.name,3,length(files.name)-6)||'.MP4'
+                    ELSE '' END
+                ))`
+	supportedExts := append(slices.Clone(PhotoImageExtensions), PhotoVideoExtensions...)
 	base := sq.Select().
 		From("files").
 		LeftJoin("photos ON photos.file_id = files.id").
 		Where(sq.Eq{"files.bucket_id": bucketID, "files.is_dir": false}).
-		Where("(photos.id IS NOT NULL OR NOT (" + pairedClip + "))").
+		Where(sq.Eq{"lower(files.ext)": supportedExts}).
+		Where("lower(files.name) NOT LIKE '%.live.jpg' AND lower(files.name) NOT LIKE '%.thumbnail.jpg' AND lower(files.name) NOT LIKE '%.quarter.jpg'").
+		Where("(photos.id IS NOT NULL OR NOT ((" + pairedClip + ") OR (" + pairedLRV + ")))").
 		Where(sq.Or{
 			sq.Expr("photos.id IS NULL"),
 			sq.Expr(`coalesce(length(files.checksum),0)=0 AND (photos.source_size IS NOT files.size OR photos.source_mod_time IS NOT files.mod_time)`),
@@ -393,6 +436,7 @@ func (s *sqliteDB) ListPhotoFile(bucketID int, offset, limit uint64) ([]*File, i
                 AND clip.path IN (substr(files.path,1,length(files.path)-5)||'.mov',
                                   substr(files.path,1,length(files.path)-5)||'.MOV'))`),
 			sq.Expr(pairedClip),
+			sq.Expr(pairedLRV),
 		})
 	queryBuilder := base.Columns("files.*").OrderBy("files.id")
 	countBuilder := base.Columns("COUNT(1)")

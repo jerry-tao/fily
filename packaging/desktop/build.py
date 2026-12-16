@@ -14,6 +14,7 @@ from pathlib import Path
 from zipfile import ZipFile
 
 from heif import source_archives, stage_heif
+from libraw import libraw_source, stage_libraw
 from media import SOURCE, VIPS_VERSION, VIPS_WINDOWS, digest, stage_ffmpeg, stage_windows_vips, vips_source
 from opencv_sdk import build_sdk, compiler_env, link_sdk, stage_licenses, stage_windows_runtime
 from verify_face import verify_worker
@@ -138,6 +139,7 @@ def macos(work, dist, version, commit, test):
     stage_ffmpeg(media, f"darwin-{arch}", CACHE)
     env = compiler_env("macos")
     heif_lib = stage_heif(work / "heif", media, CACHE, env)
+    stage_libraw(work / "libraw", media, CACHE, env, "macos")
     vips, env = build_macos_vips(work, media, CACHE, heif_lib, env)
     sdk = build_sdk(CACHE, "macos", env)
     if test:
@@ -191,6 +193,7 @@ def windows(work, dist, version, commit, test):
     vips_archive = stage_windows_vips(media, CACHE)
     env = compiler_env("windows")
     stage_heif(work / "heif", media, CACHE, env, vips_archive)
+    stage_libraw(work / "libraw", media, CACHE, env, "windows")
     check_image_libraries(media)
     sdk = build_sdk(CACHE, "windows", env)
     if test:
@@ -227,6 +230,7 @@ def linux(work, dist, version, commit, test):
     media.mkdir()
     env = compiler_env("linux")
     heif_lib = stage_heif(work / "heif", media, CACHE, env, target="linux")
+    stage_libraw(work / "libraw", media, CACHE, env, "linux")
     vips, env = build_unix_vips(work, media, CACHE, heif_lib, env, target="linux")
     sdk = build_sdk(CACHE, "linux", env)
     if test:
@@ -272,7 +276,7 @@ def media_sources(installer, media, target):
             base = base.removesuffix(suffix)
             break
     path = installer.with_name(base + "-media-sources.zip")
-    archives = [vips_source(CACHE), *source_archives(CACHE, target)]
+    archives = [vips_source(CACHE), libraw_source(CACHE), *source_archives(CACHE, target)]
     if target != "linux":
         archives.insert(0, CACHE / SOURCE)
     with ZipFile(path, "w") as bundle:
@@ -287,14 +291,14 @@ def media_sources(installer, media, target):
         vips = VIPS_WINDOWS if target == "windows" else f"{VIPS_VERSION} (Meson, see vips_sdk.py)"
         if target == "linux":
             details = (
-                "Includes libvips, libheif, libde265 and Fily build scripts.\n"
+                "Includes libvips, libheif, libde265, LibRaw and Fily build scripts.\n"
                 "FFmpeg and FFprobe are not distributed inside the Linux archive; "
                 "install.sh and Docker fetch upstream Jellyfin FFmpeg directly.\n"
                 "This archive is partial. External libraries linked by libvips are not all included.\n"
             )
         else:
             details = (
-                "Includes Jellyfin FFmpeg and its builder directory, libheif, libde265 and Fily build scripts.\n"
+                "Includes Jellyfin FFmpeg and its builder directory, libheif, libde265, LibRaw and Fily build scripts.\n"
                 "See FFmpeg.README for release details and build configuration.\n"
                 "This archive is partial. External libraries linked by FFmpeg and libvips are not all included.\n"
             )

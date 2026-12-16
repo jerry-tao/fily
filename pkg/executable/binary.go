@@ -41,6 +41,14 @@ func mediaTools() []string {
 	return names
 }
 
+func optionalMediaTools() []string {
+	return []string{"dcraw_emu"}
+}
+
+func allMediaTools() []string {
+	return append(mediaTools(), optionalMediaTools()...)
+}
+
 func filename(name string) string {
 	if runtime.GOOS == "windows" {
 		return name + ".exe"
@@ -57,7 +65,7 @@ func AddLocalTools(dir string) error {
 	} else if err != nil {
 		return err
 	}
-	tools := mediaTools()
+	tools := allMediaTools()
 	return filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil || entry.IsDir() {
 			return err
@@ -94,13 +102,23 @@ func UseBundled(bin, appDir string) error {
 			return err
 		}
 	}
+	for _, name := range optionalMediaTools() {
+		dir := bundledDir(name, bin, appDir)
+		path, err := exec.LookPath(filepath.Join(dir, filename(name)))
+		if err != nil {
+			continue
+		}
+		if err := os.Setenv(variable(name), path); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
 // UseOptionalBundled wires any bundled media tools found beside a standalone
 // binary without overriding explicit *_PATH variables or failing if absent.
 func UseOptionalBundled(bin, appDir string) error {
-	for _, name := range mediaTools() {
+	for _, name := range allMediaTools() {
 		if os.Getenv(variable(name)) != "" {
 			continue
 		}

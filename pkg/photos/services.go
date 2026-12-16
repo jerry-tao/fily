@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -16,6 +17,7 @@ import (
 	"github.com/jerry-tao/fily/pkg/cron"
 	"github.com/jerry-tao/fily/pkg/db"
 	"github.com/jerry-tao/fily/pkg/eventbus"
+	"github.com/jerry-tao/fily/pkg/executable"
 	"github.com/jerry-tao/fily/pkg/fs"
 	"github.com/jerry-tao/fily/pkg/log"
 	"github.com/jerry-tao/fily/pkg/settings"
@@ -23,24 +25,23 @@ import (
 	"golang.org/x/sync/singleflight"
 )
 
-var supportedExtensions = map[string]bool{
-	".jpg":  true,
-	".jpeg": true,
-	".png":  true,
-	".heic": true,
-	".webp": true,
-	".gif":  true,
-	".tiff": true,
+func extensionSet(exts []string) map[string]bool {
+	set := make(map[string]bool, len(exts))
+	for _, ext := range exts {
+		set[ext] = true
+	}
+	return set
 }
 
-var supportedVideoExtensions = map[string]bool{
-	".mp4": true,
-	".mov": true,
-}
+var (
+	supportedExtensions      = extensionSet(db.PhotoImageExtensions)
+	supportedVideoExtensions = extensionSet(db.PhotoVideoExtensions)
+)
 
 const (
-	LiveExtMov  = ".mov"
-	LiveExtHeic = ".heic"
+	LiveExtMov      = ".mov"
+	LiveExtHeic     = ".heic"
+	CompanionExtLRV = ".lrv"
 )
 
 type ImageInfo struct {
@@ -324,6 +325,7 @@ func (s *Service) ScanPaths(bucket *db.Bucket, paths []string) {
 		if ext := liveExtension(filepath.Ext(name)); ext != "" {
 			paths = append(paths, replaceExt(name, ext), replaceExt(name, strings.ToUpper(ext)))
 		}
+		paths = append(paths, videoLRVCandidates(name)...)
 	}
 	for _, name := range paths {
 		if seen[name] {
@@ -369,6 +371,68 @@ func (s *Service) checkLive(bucketID int, file *db.File) (bool, bool) {
 		}
 	}
 	return false, false
+}
+
+func (s *Service) isPairedLRV(bucketID int, file *db.File) bool {
+	for _, candidate := range lrvMainCandidates(file.Path) {
+		main, err := s.db.GetFile(bucketID, candidate)
+		if err == nil && main != nil && !main.IsDir {
+			return true
+		}
+	}
+	return false
+}
+
+func splitDirBase(p string) (dir, base string) {
+	if idx := strings.LastIndex(p, "/"); idx >= 0 {
+		return p[:idx+1], p[idx+1:]
+	}
+	return "", p
+}
+
+func lrvMainCandidates(p string) []string {
+	dir, base := splitDirBase(p)
+	ext := filepath.Ext(base)
+	if !strings.EqualFold(ext, CompanionExtLRV) {
+		return nil
+	}
+	stem := strings.TrimSuffix(base, ext)
+	candidates := []string{
+		dir + stem + ".mp4",
+		dir + stem + ".MP4",
+		dir + stem + ".mov",
+		dir + stem + ".MOV",
+	}
+	if len(stem) > 2 && strings.EqualFold(stem[:2], "gl") {
+		rest := stem[2:]
+		for _, prefix := range []string{"GX", "gx", "GH", "gh"} {
+			candidates = append(candidates, dir+prefix+rest+".mp4", dir+prefix+rest+".MP4")
+		}
+	}
+	return candidates
+}
+
+func videoLRVCandidates(p string) []string {
+	dir, base := splitDirBase(p)
+	ext := filepath.Ext(base)
+	if !strings.EqualFold(ext, ".mp4") && !strings.EqualFold(ext, ".mov") {
+		return nil
+	}
+	stem := strings.TrimSuffix(base, ext)
+	candidates := []string{
+		dir + stem + ".lrv",
+		dir + stem + ".LRV",
+	}
+	if strings.EqualFold(ext, ".mp4") && len(stem) > 2 && (strings.EqualFold(stem[:2], "gx") || strings.EqualFold(stem[:2], "gh")) {
+		rest := stem[2:]
+		candidates = append(candidates,
+			dir+"GL"+rest+".lrv",
+			dir+"GL"+rest+".LRV",
+			dir+"gl"+rest+".lrv",
+			dir+"gl"+rest+".LRV",
+		)
+	}
+	return candidates
 }
 
 func (s *Service) ScanAll() error {
@@ -501,6 +565,9 @@ func (s *Service) Preview(id int, strategy string) (*TmpImage, error) {
 	if err := fs.CheckBucketMarker(photo.BucketLocation, photo.BucketMarkerID); err != nil {
 		return nil, err
 	}
+	if photo.Video {
+		return s.videoPreview(photo, strategy)
+	}
 	if browserSupportExt(filepath.Ext(photo.FileName)) && photo.Width <= 320 && photo.Height <= 320 {
 		var (
 			file *os.File
@@ -522,16 +589,115 @@ func (s *Service) Preview(id int, strategy string) (*TmpImage, error) {
 			stat.ModTime(),
 		}, nil
 	}
+	return GetTmpImage(photo.BucketLocation, photo.FilePath, thumbnailLocation(), strategy, 320)
+}
+
+func thumbnailLocation() string {
 	loc := "no-cache"
 	setting, err := settings.Get(defaultSetting.Group)
 	if err == nil {
-		s := setting.String("thumbnail-location")
-		if s != "" {
+		if s := setting.String("thumbnail-location"); s != "" {
 			loc = s
 		}
 	}
+	return loc
+}
 
-	return GetTmpImage(photo.BucketLocation, photo.FilePath, loc, strategy, 320)
+func (s *Service) videoPreview(photo *db.Photo, strategy string) (*TmpImage, error) {
+	origPath := filepath.Join(photo.BucketLocation, filepath.FromSlash(photo.FilePath))
+	src := resolveVideoThumbnailSource(photo.BucketLocation, photo.FilePath)
+	srcStat, err := os.Stat(src)
+	if err != nil {
+		if src == origPath {
+			return nil, err
+		}
+		src = origPath
+		srcStat, err = os.Stat(src)
+		if err != nil {
+			return nil, err
+		}
+	}
+	name := filepath.Base(photo.FilePath)
+	loc := thumbnailLocation()
+	var realPath string
+	switch loc {
+	case "same-folder":
+		realPath = filepath.Join(photo.BucketLocation, filepath.Dir(photo.FilePath), fmt.Sprintf("%s.%s.jpg", name, strategy))
+	case "tmp-folder":
+		if err := os.MkdirAll(filepath.Join(photo.BucketLocation, ".tmp", strategy, filepath.Dir(photo.FilePath)), os.ModePerm); err != nil {
+			log.Error("create dir fail:", err)
+			return nil, err
+		}
+		realPath = filepath.Join(photo.BucketLocation, ".tmp", strategy, fmt.Sprintf("%s.%s.jpg", photo.FilePath, strategy))
+	}
+	if realPath != "" {
+		if existing, err := os.Stat(realPath); err == nil && existing.Size() > 0 && !existing.ModTime().Before(srcStat.ModTime()) {
+			file, err := os.Open(realPath)
+			if err == nil {
+				return &TmpImage{file, name + ".thumbnail.jpg", existing.ModTime()}, nil
+			}
+		}
+	}
+	data, err := extractVideoThumbnail(src, 320)
+	if err != nil && src != origPath {
+		if origStat, statErr := os.Stat(origPath); statErr == nil {
+			if fallbackData, fallbackErr := extractVideoThumbnail(origPath, 320); fallbackErr == nil {
+				data = fallbackData
+				srcStat = origStat
+				err = nil
+			}
+		}
+	}
+	if err != nil {
+		return nil, err
+	}
+	if realPath == "" {
+		return &TmpImage{&rsc{bytes.NewReader(data)}, name + ".thumbnail.jpg", srcStat.ModTime()}, nil
+	}
+	if err := os.WriteFile(realPath, data, 0o666); err != nil {
+		return nil, err
+	}
+	file, err := os.Open(realPath)
+	if err != nil {
+		return nil, err
+	}
+	stat, err := file.Stat()
+	if err != nil {
+		file.Close()
+		return nil, err
+	}
+	return &TmpImage{file, name + ".thumbnail.jpg", stat.ModTime()}, nil
+}
+
+func resolveVideoThumbnailSource(base, relPath string) string {
+	for _, candidate := range videoLRVCandidates(relPath) {
+		p := filepath.Join(base, filepath.FromSlash(candidate))
+		if info, err := os.Stat(p); err == nil && info.Mode().IsRegular() && info.Size() > 0 {
+			return p
+		}
+	}
+	return filepath.Join(base, filepath.FromSlash(relPath))
+}
+
+func extractVideoThumbnail(src string, size int) ([]byte, error) {
+	ffmpeg := executable.Find("ffmpeg")
+	if ffmpeg == "" {
+		return nil, video.ErrFFMpegNotFound
+	}
+	vf := fmt.Sprintf("scale='min(%d,iw)':'min(%d,ih)':force_original_aspect_ratio=decrease", size, size)
+	cmd := exec.Command(ffmpeg, "-nostdin", "-v", "error", "-i", src,
+		"-frames:v", "1", "-an", "-sn", "-dn", "-vf", vf,
+		"-f", "image2pipe", "-vcodec", "mjpeg", "pipe:1")
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		return nil, fmt.Errorf("ffmpeg thumbnail failed: %w: %s", err, strings.TrimSpace(stderr.String()))
+	}
+	if stdout.Len() == 0 {
+		return nil, errors.New("ffmpeg produced empty thumbnail")
+	}
+	return stdout.Bytes(), nil
 }
 
 var ErrNoVideo = errors.New("no video")
@@ -613,9 +779,14 @@ func (s *Service) LiveView(id int, live bool) (*TmpImage, error) {
 			return nil, err
 		}
 
+		name := file.Name()
+		if photo.Video && strings.EqualFold(ext, CompanionExtLRV) {
+			name = replaceExt(name, ".mp4")
+		}
+
 		return &TmpImage{
 			file,
-			file.Name(),
+			name,
 			stat.ModTime(),
 		}, nil
 	}
@@ -827,6 +998,9 @@ func (s *Service) scanFile(bucket *db.Bucket, file *db.File) error {
 		return fmt.Errorf("file %d belongs to bucket %d, cannot scan from bucket %d", file.ID, file.BucketID, bucket.ID)
 	}
 	live, skip := s.checkLive(bucket.ID, file)
+	if !skip && s.isPairedLRV(bucket.ID, file) {
+		skip = true
+	}
 	if err := s.checkFile(file, live, skip); err != nil || skip {
 		return err
 	}
@@ -898,13 +1072,12 @@ func (s *Service) resolveExif(bucket *db.Bucket, file *db.File) (BasicInfo, Exif
 
 	log.Debugf("read exif for:%s", file.Path)
 	start := time.Now()
-	// TODO check file exists
-	data, err := os.ReadFile(filepath.Join(bucket.Location, file.Path))
+	absPath := filepath.Join(bucket.Location, file.Path)
+	raw, err = ReadExifFile(absPath)
 	if err != nil {
 		log.Error("read file fail:", err)
 		return BasicInfo{}, ExifHuman{}, err
 	}
-	raw = ReadExif(data)
 
 	log.Debugf("finish exif for:%s cost:%v", file.Path, time.Since(start))
 

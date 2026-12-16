@@ -304,25 +304,50 @@ func TestListPhotoFile(t *testing.T) {
 	db := initTestDatabase(t)
 	bucket := &Bucket{Name: "test_bucket", Location: t.TempDir()}
 	assert.NoError(t, db.CreateBucket(bucket))
-	for i := 0; i < 3; i++ {
+	cases := []struct {
+		name string
+		ext  string
+		want bool
+	}{
+		{"a.jpg", ".jpg", true},
+		{"b.DNG", ".DNG", true},
+		{"c.LRV", ".LRV", true},
+		{"d.mp4", ".mp4", true},
+		{"e.ARW", ".ARW", true},
+		{"f.cr3", ".cr3", true},
+		{"g.NEF", ".NEF", true},
+		{"h.raf", ".raf", true},
+		{"i.rw2", ".rw2", true},
+		{"j.orf", ".orf", true},
+		{"notes.txt", ".txt", false},
+		{"sidecar.xmp", ".xmp", false},
+		{"noext", "", false},
+		{"a.jpg.thumbnail.jpg", ".jpg", false},
+		{"b.heic.live.jpg", ".jpg", false},
+		{"c.png.quarter.jpg", ".jpg", false},
+	}
+	var wantNames []string
+	for _, tc := range cases {
 		file := &File{
 			Directory: "/",
 			BucketID:  bucket.ID,
-			Path:      "path" + fmt.Sprintf("%d", i),
-			Name:      "file" + fmt.Sprintf("%d", i),
+			Path:      "/" + tc.name,
+			Name:      tc.name,
+			Ext:       tc.ext,
 		}
 		assert.NoError(t, db.CreateFile(file))
+		if tc.want {
+			wantNames = append(wantNames, tc.name)
+		}
 	}
-	files, count, err := db.ListPhotoFile(1, 0, 0)
-	if err != nil {
-		t.Errorf("expected no error, got %v", err)
+	files, count, err := db.ListPhotoFile(bucket.ID, 0, 0)
+	require.NoError(t, err)
+	require.EqualValues(t, len(wantNames), count)
+	var gotNames []string
+	for _, f := range files {
+		gotNames = append(gotNames, f.Name)
 	}
-	if count != 3 {
-		t.Errorf("expected 3 photos, got %d", count)
-	}
-	if len(files) != 3 {
-		t.Errorf("expected 3 photos, got %d", len(files))
-	}
+	require.ElementsMatch(t, wantNames, gotNames)
 }
 
 func TestListPhotosHandlesLivePhotos(t *testing.T) {

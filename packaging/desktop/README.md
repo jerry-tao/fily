@@ -11,6 +11,7 @@ Fily 自有代码采用 [Apache-2.0](../../LICENSE)。桌面版将 [LICENSE](../
 | 视频、音频和元数据 | [Jellyfin FFmpeg 8.1.3-2](https://github.com/jellyfin/jellyfin-ffmpeg/releases/tag/v8.1.3-2) | `ffmpeg` 和 `ffprobe` 使用同一份官方 portable GPL 构建。macOS 与 Windows 随包分发；Linux 便携包不包含 FFmpeg，由 [install.sh](../linux/install.sh) 或 [Dockerfile](../../Dockerfile) 直接从上游校验下载。 |
 | 图片处理 | [libvips 8.18.0](https://github.com/libvips/libvips/releases/tag/v8.18.0) | macOS 和 Linux 从源码构建共享库和 CLI，Windows 使用官方 `web` 动态库包。 |
 | HEIC 和 AVIF | [libheif 1.20.2](https://github.com/strukturag/libheif/releases/tag/v1.20.2) 和 [libde265 1.1.3](https://github.com/strukturag/libde265/releases/tag/v1.1.3) | 三个平台都从固定版本源码构建，启用 HEVC 解码和 AV1 编解码，关闭 x265、Kvazaar 和外部插件加载。 |
+| DNG / RAW 兜底解码 | [LibRaw 0.22.3](https://github.com/LibRaw/LibRaw/releases/tag/0.22.3)（`dcraw_emu`） | 三个平台仅从核心源码构建独立 `dcraw_emu`（LGPL-2.1 / CDDL-1.0），不引入 GPL demosaic 扩展包；优先读取内嵌预览图，仅在缺失可用内嵌预览时调用。 |
 | 人脸识别 | GoCV、OpenCV 4.10.0、YuNet 和 SFace | [OpenCV 构建选项](opencv.cmake)关闭了 FFmpeg，模型和各自的许可嵌入应用。 |
 
 **只有照片处理这条路径限制了 HEVC 编码。** 视频工具使用上游完整 GPL 构建，包含 x265。Fily 通过独立进程调用 FFmpeg 和 FFprobe。桌面启动器会将随包工具目录放在 PATH 前面。
@@ -59,8 +60,8 @@ python packaging/desktop/verify_media.py "$env:LOCALAPPDATA\Programs\Fily\Fily.e
 
 ## 分发前检查
 
-- `media/FFmpeg.README` 记录上游地址、归档校验值和编译参数。`FFmpeg.LICENSE` 和 `FFmpeg.LICENSE.md` 来自对应源码版本。libvips 的许可文件在 macOS 为 `media/libvips.LICENSE`，Windows 为 `media/LICENSE`。`media/licenses/` 包含 Go 模块、OpenCV、模型、libheif 和 libde265 的许可材料。
-- 配套 ZIP 包含 Fily 打包脚本、Jellyfin FFmpeg 及其 `builder/`、libvips 和本次构建的 HEIF 组件源码。**它只包含部分依赖源码**。公开分发前还需核对上游打包补丁、FFmpeg 静态依赖、libvips 的运行库、Web 前端及其他第三方声明，补齐对应源码和构建材料，确认用户可以获取。参阅 [GPLv3 第 6 条](https://www.gnu.org/licenses/gpl-3.0.html#section6) 和 [FFmpeg 的许可说明](https://ffmpeg.org/legal.html)。
+- `media/FFmpeg.README` 记录上游地址、归档校验值和编译参数。`FFmpeg.LICENSE` 和 `FFmpeg.LICENSE.md` 来自对应源码版本。libvips 的许可文件在 macOS 为 `media/libvips.LICENSE`，Windows 为 `media/LICENSE`。`media/licenses/` 包含 Go 模块、OpenCV、模型、libheif、libde265 和 LibRaw 的许可材料。
+- 配套 ZIP 包含 Fily 打包脚本、Jellyfin FFmpeg 及其 `builder/`、libvips、LibRaw 和本次构建的 HEIF 组件源码。**它只包含部分依赖源码**。公开分发前还需核对上游打包补丁、FFmpeg 静态依赖、libvips 的运行库、Web 前端及其他第三方声明，补齐对应源码和构建材料，确认用户可以获取。参阅 [GPLv3 第 6 条](https://www.gnu.org/licenses/gpl-3.0.html#section6) 和 [FFmpeg 的许可说明](https://ffmpeg.org/legal.html)。
 - 发布前单独评估目标市场、分发主体和使用方式涉及的 HEVC 等专利授权。使用上游预编译包或通过上述测试都不能证明已获得专利许可。
 
 ## 更新依赖

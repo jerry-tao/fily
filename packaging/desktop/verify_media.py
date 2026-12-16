@@ -49,6 +49,16 @@ def verify_media(executable, *, require_ffmpeg_notices=None):
     if b"(pdfload)" in operations or b"(fwfft)" in operations:
         raise ValueError("Unexpected PDF or FFT support in libvips")
 
+    dcraw_path = media / "bin" / ("dcraw_emu.exe" if windows else "dcraw_emu")
+    if not dcraw_path.is_file():
+        raise FileNotFoundError(f"Missing dcraw_emu binary: {dcraw_path}")
+    for name in ("LICENSE.LGPL", "LICENSE.CDDL", "COPYRIGHT"):
+        if not (media / "licenses" / "LibRaw" / name).is_file():
+            raise FileNotFoundError(f"Missing LibRaw license file: {name}")
+    dcraw_proc = subprocess.run([dcraw_path], env=env, capture_output=True, timeout=30)
+    if dcraw_proc.returncode not in (0, 1) or b"dcraw_emu" not in (dcraw_proc.stdout + dcraw_proc.stderr):
+        raise ValueError(f"Unexpected dcraw_emu output: rc={dcraw_proc.returncode}")
+
     for name in ("ffmpeg", "ffprobe"):
         version = run(name, "-version").decode()
         license_text = run(name, "-hide_banner", "-L").decode()

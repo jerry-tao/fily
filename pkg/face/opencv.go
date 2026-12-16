@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 
+	"github.com/jerry-tao/fily/internal/dng"
 	"github.com/jerry-tao/fily/pkg/executable"
 	"github.com/zeebo/xxh3"
 	"gocv.io/x/gocv"
@@ -59,6 +60,11 @@ func decode(req Request) (gocv.Mat, error) {
 	if err = os.WriteFile(source, raw, 0600); err != nil {
 		return gocv.Mat{}, err
 	}
+	if dng.IsPath(req.Path) {
+		if img, ok := decodeDNG(dir, source); ok {
+			return img, nil
+		}
+	}
 	if msg, err := executable.Command("vips", "autorot", source, target+"[strip]").CombinedOutput(); err != nil {
 		return gocv.Mat{}, fmt.Errorf("解码失败: %w %s", err, msg)
 	}
@@ -67,6 +73,91 @@ func decode(req Request) (gocv.Mat, error) {
 		return gocv.Mat{}, err
 	}
 	return gocv.IMDecode(data, gocv.IMReadColor)
+}
+
+func decodeDNG(dir, source string) (gocv.Mat, bool) {
+	tryVips := func(input string, orientation uint32) (gocv.Mat, bool) {
+		target := filepath.Join(dir, "dng-oriented.jpg")
+		var cmdErr error
+		if orientation > 1 {
+			step := filepath.Join(dir, "dng-autorot.v")
+			if err := executable.Command("vips", "autorot", input, step).Run(); err != nil {
+				return gocv.Mat{}, false
+			}
+			cmdErr = applyFaceOrientation(step, target+"[strip]", orientation)
+		} else {
+			cmdErr = executable.Command("vips", "autorot", input, target+"[strip]").Run()
+		}
+		if cmdErr != nil {
+			return gocv.Mat{}, false
+		}
+		data, err := os.ReadFile(target)
+		if err != nil {
+			return gocv.Mat{}, false
+		}
+		img, err := gocv.IMDecode(data, gocv.IMReadColor)
+		if err != nil || img.Empty() {
+			if img.Ptr() != nil {
+				img.Close()
+			}
+			return gocv.Mat{}, false
+		}
+		return img, true
+	}
+
+	if insp, err := dng.Inspect(source); err == nil {
+		for _, preview := range []*dng.Preview{insp.JPEGPreview, insp.JXLPreview} {
+			if preview == nil {
+				continue
+			}
+			previewPath := filepath.Join(dir, "preview.img")
+			if err := os.WriteFile(previewPath, preview.Data, 0o600); err != nil {
+				continue
+			}
+			orient := preview.Orientation
+			if dng.HasExifOrientation(preview.Data) {
+				orient = 1
+			}
+			if img, ok := tryVips(previewPath, orient); ok {
+				return img, true
+			}
+		}
+	}
+	if tiffPath, cleanup, err := dng.DcrawToTempTIFF(source, false); err == nil {
+		defer cleanup()
+		if img, ok := tryVips(tiffPath, 1); ok {
+			return img, true
+		}
+	}
+	return gocv.Mat{}, false
+}
+
+func applyFaceOrientation(src, dst string, orientation uint32) error {
+	flipThenRotate := func(dir, angle string) error {
+		tmp := src + ".flip.v"
+		if err := executable.Command("vips", "flip", src, tmp, dir).Run(); err != nil {
+			return err
+		}
+		return executable.Command("vips", "rot", tmp, dst, angle).Run()
+	}
+	switch orientation {
+	case 2:
+		return executable.Command("vips", "flip", src, dst, "horizontal").Run()
+	case 3:
+		return executable.Command("vips", "rot", src, dst, "d180").Run()
+	case 4:
+		return executable.Command("vips", "flip", src, dst, "vertical").Run()
+	case 5:
+		return flipThenRotate("horizontal", "d270")
+	case 6:
+		return executable.Command("vips", "rot", src, dst, "d90").Run()
+	case 7:
+		return flipThenRotate("horizontal", "d90")
+	case 8:
+		return executable.Command("vips", "rot", src, dst, "d270").Run()
+	default:
+		return executable.Command("vips", "copy", src, dst).Run()
+	}
 }
 
 func (e *engine) Detect(req Request) ([]Detection, error) {

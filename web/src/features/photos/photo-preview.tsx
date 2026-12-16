@@ -18,7 +18,7 @@ import { usePhotoFaces } from "./people-api";
 
 export function Thumbnail({ photo }: { photo: Pick<Photo, "id" | "video"> }) {
   const [failed, setFailed] = useState(false);
-  if (photo.video || failed) {
+  if (failed) {
     const Icon = photo.video ? Film : ImageOff;
     return (
       <span className="photo-fallback">

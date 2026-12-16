@@ -1,14 +1,26 @@
 package photos
 
 import (
+	"encoding/binary"
+	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/dsoprea/go-exif/v3"
 	exifcommon "github.com/dsoprea/go-exif/v3/common"
+	"github.com/jerry-tao/fily/internal/dng"
 	"github.com/jerry-tao/fily/pkg/db"
 	"github.com/jerry-tao/fily/pkg/log"
 	"github.com/sams96/rgeo"
+)
+
+const (
+	maxJPEGHeaderScan = 1 << 20
+	maxExifBlobBytes  = 2 << 20
+	maxExifHeadWindow = 2 << 20
+	maxExifTailWindow = 512 << 10
 )
 
 type BasicInfo struct {
@@ -37,6 +49,198 @@ type ExifHuman struct {
 
 	// Raw keep the all exif entries we got from the file.
 	Raw []exif.ExifTag
+}
+
+// ReadExifFile extracts EXIF metadata from path using header-only or streaming
+// container reads so large images are never read into memory in full.
+func ReadExifFile(path string) (ExifHuman, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return ExifHuman{}, err
+	}
+	defer f.Close()
+
+	if dng.IsPath(path) || strings.EqualFold(filepath.Ext(path), ".tiff") {
+		return readDNGExif(path), nil
+	}
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".gif":
+		return ExifHuman{}, nil
+	case ".jpg", ".jpeg":
+		if raw := extractJPEGExif(f); len(raw) > 0 {
+			return ReadExif(raw), nil
+		}
+		return ExifHuman{}, nil
+	case ".png":
+		if raw := extractPNGExif(f); len(raw) > 0 {
+			return ReadExif(raw), nil
+		}
+		return ExifHuman{}, nil
+	case ".webp":
+		if raw := extractWebPExif(f); len(raw) > 0 {
+			return ReadExif(raw), nil
+		}
+		return ExifHuman{}, nil
+	default:
+		if blob := vipsExifBlob(path); len(blob) > 0 {
+			return ReadExif(blob), nil
+		}
+		return readBoundedExifWindow(f), nil
+	}
+}
+
+func extractJPEGExif(r io.ReadSeeker) []byte {
+	var soi [2]byte
+	if _, err := io.ReadFull(r, soi[:]); err != nil || soi[0] != 0xFF || soi[1] != 0xD8 {
+		return nil
+	}
+	var scanned int64 = 2
+	for scanned < maxJPEGHeaderScan {
+		var b [1]byte
+		if _, err := io.ReadFull(r, b[:]); err != nil {
+			return nil
+		}
+		scanned++
+		if b[0] != 0xFF {
+			return nil
+		}
+		var marker byte = 0xFF
+		for marker == 0xFF {
+			if _, err := io.ReadFull(r, b[:]); err != nil {
+				return nil
+			}
+			scanned++
+			marker = b[0]
+		}
+		if marker == 0xD9 || marker == 0xDA {
+			return nil
+		}
+		if marker == 0x00 || marker == 0x01 || (marker >= 0xD0 && marker <= 0xD8) {
+			continue
+		}
+		var lenBuf [2]byte
+		if _, err := io.ReadFull(r, lenBuf[:]); err != nil {
+			return nil
+		}
+		scanned += 2
+		segLen := int(binary.BigEndian.Uint16(lenBuf[:]))
+		if segLen < 2 {
+			return nil
+		}
+		payloadLen := int64(segLen - 2)
+		if marker == 0xE1 && payloadLen >= 6 && payloadLen <= maxExifBlobBytes {
+			var prefix [6]byte
+			if _, err := io.ReadFull(r, prefix[:]); err != nil {
+				return nil
+			}
+			scanned += 6
+			if string(prefix[:]) == "Exif\x00\x00" {
+				rest := make([]byte, payloadLen-6)
+				if _, err := io.ReadFull(r, rest); err != nil {
+					return nil
+				}
+				return rest
+			}
+			if _, err := r.Seek(payloadLen-6, io.SeekCurrent); err != nil {
+				return nil
+			}
+			scanned += payloadLen - 6
+			continue
+		}
+		if _, err := r.Seek(payloadLen, io.SeekCurrent); err != nil {
+			return nil
+		}
+		scanned += payloadLen
+	}
+	return nil
+}
+
+func extractPNGExif(r io.ReadSeeker) []byte {
+	const pngSig = "\x89PNG\r\n\x1a\n"
+	var sig [8]byte
+	if _, err := io.ReadFull(r, sig[:]); err != nil || string(sig[:]) != pngSig {
+		return nil
+	}
+	var hdr [8]byte
+	for {
+		if _, err := io.ReadFull(r, hdr[:]); err != nil {
+			return nil
+		}
+		length := binary.BigEndian.Uint32(hdr[0:4])
+		kind := string(hdr[4:8])
+		if kind == "eXIf" && length > 0 && length <= maxExifBlobBytes {
+			data := make([]byte, length)
+			if _, err := io.ReadFull(r, data); err != nil {
+				return nil
+			}
+			return data
+		}
+		if kind == "IEND" {
+			return nil
+		}
+		if _, err := r.Seek(int64(length)+4, io.SeekCurrent); err != nil {
+			return nil
+		}
+	}
+}
+
+func extractWebPExif(r io.ReadSeeker) []byte {
+	var hdr [12]byte
+	if _, err := io.ReadFull(r, hdr[:]); err != nil || string(hdr[0:4]) != "RIFF" || string(hdr[8:12]) != "WEBP" {
+		return nil
+	}
+	var chunk [8]byte
+	for {
+		if _, err := io.ReadFull(r, chunk[:]); err != nil {
+			return nil
+		}
+		kind := string(chunk[0:4])
+		length := binary.LittleEndian.Uint32(chunk[4:8])
+		if kind == "EXIF" && length > 0 && length <= maxExifBlobBytes {
+			data := make([]byte, length)
+			if _, err := io.ReadFull(r, data); err != nil {
+				return nil
+			}
+			return data
+		}
+		skip := int64(length) + int64(length&1)
+		if _, err := r.Seek(skip, io.SeekCurrent); err != nil {
+			return nil
+		}
+	}
+}
+
+func readBoundedExifWindow(r io.ReadSeeker) ExifHuman {
+	head := make([]byte, maxExifHeadWindow)
+	n, err := io.ReadFull(r, head)
+	if err != nil && err != io.EOF && err != io.ErrUnexpectedEOF {
+		return ExifHuman{}
+	}
+	if res := ReadExif(head[:n]); hasExifFields(res) {
+		return res
+	}
+	size, err := r.Seek(0, io.SeekEnd)
+	if err != nil || size <= maxExifHeadWindow {
+		return ExifHuman{}
+	}
+	start := size - maxExifTailWindow
+	if start < 0 {
+		start = 0
+	}
+	if _, err := r.Seek(start, io.SeekStart); err != nil {
+		return ExifHuman{}
+	}
+	tail, err := io.ReadAll(io.LimitReader(r, maxExifTailWindow))
+	if err != nil {
+		return ExifHuman{}
+	}
+	return ReadExif(tail)
+}
+
+func hasExifFields(res ExifHuman) bool {
+	return res.Make != "" || res.Model != "" || res.Orientation != 0 || !res.Time.IsZero() || res.GPSInfo != nil ||
+		res.LensMake != "" || res.LensModel != "" || res.PixelXDimension != 0 || res.PixelYDimension != 0 ||
+		res.ExposureTime.Numerator != 0 || res.ExposureTime.Denominator != 0
 }
 
 // TODO need huge refactor after more understanding for exif
@@ -114,9 +318,13 @@ func processItem(tag exif.ExifTag, res *ExifHuman, timeRaw string, offsetTime st
 	case "Orientation":
 		switch orientation := tag.Value.(type) {
 		case []uint16:
-			res.Orientation = uint32(orientation[0])
+			if len(orientation) > 0 {
+				res.Orientation = uint32(orientation[0])
+			}
 		case []uint32:
-			res.Orientation = orientation[0]
+			if len(orientation) > 0 {
+				res.Orientation = orientation[0]
+			}
 		}
 	case "DateTime":
 		if dateTime, ok := tag.Value.(string); ok {
@@ -127,15 +335,15 @@ func processItem(tag exif.ExifTag, res *ExifHuman, timeRaw string, offsetTime st
 			offsetTime = ot
 		}
 	case "ExposureTime":
-		if exposureTime, ok := tag.Value.([]exifcommon.Rational); ok {
+		if exposureTime, ok := tag.Value.([]exifcommon.Rational); ok && len(exposureTime) > 0 {
 			res.ExposureTime = exposureTime[0]
 		}
 	case "PixelXDimension":
-		if pixelXDimension, ok := tag.Value.([]uint32); ok {
+		if pixelXDimension, ok := tag.Value.([]uint32); ok && len(pixelXDimension) > 0 {
 			res.PixelXDimension = pixelXDimension[0]
 		}
 	case "PixelYDimension":
-		if pixelYDimension, ok := tag.Value.([]uint32); ok {
+		if pixelYDimension, ok := tag.Value.([]uint32); ok && len(pixelYDimension) > 0 {
 			res.PixelYDimension = pixelYDimension[0]
 		}
 	case "LensMake":

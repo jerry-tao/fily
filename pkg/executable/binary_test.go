@@ -62,7 +62,7 @@ func TestDesktopToolsIgnoreOverrides(t *testing.T) {
 func TestOptionalBundledTools(t *testing.T) {
 	app := t.TempDir()
 	bin := filepath.Join(app, "media", "bin")
-	for _, name := range mediaTools() {
+	for _, name := range allMediaTools() {
 		t.Setenv(variable(name), "")
 	}
 	customFFmpeg := toolFile(t, t.TempDir(), "ffmpeg")
@@ -73,9 +73,39 @@ func TestOptionalBundledTools(t *testing.T) {
 		vipsDir = app
 	}
 	bundledVips := toolFile(t, vipsDir, "vips")
+	bundledDcraw := toolFile(t, bin, "dcraw_emu")
 
 	require.NoError(t, UseOptionalBundled(bin, app))
 	require.Equal(t, customFFmpeg, Find("ffmpeg"))
 	require.Equal(t, bundledVips, Find("vips"))
+	require.Equal(t, bundledDcraw, Find("dcraw_emu"))
 	require.Empty(t, os.Getenv("FFPROBE_PATH"))
+}
+
+func TestOptionalDcrawDiscovery(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range allMediaTools() {
+		t.Setenv(variable(name), "")
+	}
+	t.Setenv("PATH", dir)
+	bin := filepath.Join(dir, "media", "bin")
+	for _, name := range mediaTools() {
+		toolDir := bin
+		if runtime.GOOS != "windows" && name == "vips" {
+			toolDir = dir
+		}
+		toolFile(t, toolDir, name)
+	}
+	// Missing dcraw_emu must not fail UseBundled.
+	require.NoError(t, UseBundled(bin, dir))
+	require.Empty(t, Find("dcraw_emu"))
+
+	// Present dcraw_emu is wired by both UseBundled and AddLocalTools.
+	dcraw := toolFile(t, bin, "dcraw_emu")
+	require.NoError(t, UseBundled(bin, dir))
+	require.Equal(t, dcraw, Find("dcraw_emu"))
+
+	t.Setenv("DCRAW_EMU_PATH", "")
+	require.NoError(t, AddLocalTools(filepath.Join(dir, "media")))
+	require.Equal(t, dcraw, Find("dcraw_emu"))
 }

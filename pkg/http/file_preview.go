@@ -13,6 +13,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/jerry-tao/fily/internal/dng"
 	"github.com/jerry-tao/fily/pkg/db"
 	"github.com/jerry-tao/fily/pkg/fs"
 	"github.com/jerry-tao/fily/pkg/media"
@@ -43,6 +44,7 @@ var videoMIMETypes = map[string]string{
 	".3gp":  "video/3gpp",
 	".3g2":  "video/3gpp2",
 	".ogv":  "video/ogg",
+	".lrv":  "video/mp4",
 }
 
 func videoExtensions() []string {
@@ -71,6 +73,9 @@ var filePreviews = map[string]previewFormat{
 }
 
 func previewFor(name string) previewFormat {
+	if dng.IsPath(name) {
+		return previewFormat{mediaType: "image/jpeg", convertToJPEG: true}
+	}
 	ext := strings.ToLower(filepath.Ext(name))
 	if format, ok := filePreviews[ext]; ok {
 		return format

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"image/jpeg"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -914,4 +915,51 @@ func TestM3U8ReturnsErrorForMissingBucket(t *testing.T) {
 	service := NewService(db)
 	_, err := service.M3U8(1)
 	assert.Error(t, err)
+}
+
+func TestVideoThumbnailAndLRVPlayback(t *testing.T) {
+	initPhotoSettings(t)
+	require.NoError(t, settings.Register(defaultSetting))
+
+	b := exampleBucket(t)
+	clip, err := os.ReadFile(filepath.Join(b.Location, "live.mov"))
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(b.Location, "GL010001.LRV"), clip, 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(b.Location, "GX010001.MP4"), []byte("not-a-valid-mp4"), 0o600))
+
+	database := &mockDB{
+		buckets: []*db.Bucket{b},
+	}
+	service := NewService(database)
+
+	// Standalone .lrv returns .mp4 filename in LiveView so browsers receive video/mp4.
+	lrvPhoto := &db.Photo{ID: 1, FileName: "GL010001.LRV", FilePath: "/GL010001.LRV", Video: true}
+	require.NoError(t, database.CreatePhoto(lrvPhoto))
+	lv, err := service.LiveView(lrvPhoto.ID, false)
+	require.NoError(t, err)
+	defer lv.Close()
+	require.Equal(t, ".mp4", filepath.Ext(lv.Name))
+
+	// Preview extracts a valid JPEG frame for standalone .lrv.
+	thumb, err := service.Preview(lrvPhoto.ID, "thumbnail")
+	require.NoError(t, err)
+	defer thumb.Close()
+	cfg, err := jpeg.DecodeConfig(thumb)
+	require.NoError(t, err)
+	require.LessOrEqual(t, cfg.Width, 320)
+	require.LessOrEqual(t, cfg.Height, 320)
+
+	// Main GX010001.MP4 prefers companion GL010001.LRV for thumbnail extraction.
+	mp4Photo := &db.Photo{ID: 2, FileName: "GX010001.MP4", FilePath: "/GX010001.MP4", Video: true}
+	require.NoError(t, database.CreatePhoto(mp4Photo))
+	mp4Thumb, err := service.Preview(mp4Photo.ID, "thumbnail")
+	require.NoError(t, err)
+	defer mp4Thumb.Close()
+	_, err = jpeg.DecodeConfig(mp4Thumb)
+	require.NoError(t, err)
+
+	// Missing ffmpeg returns ErrFFMpegNotFound cleanly.
+	t.Setenv("FFMPEG_PATH", filepath.Join(t.TempDir(), "missing-ffmpeg"))
+	_, err = service.Preview(lrvPhoto.ID, "thumbnail")
+	require.ErrorIs(t, err, video.ErrFFMpegNotFound)
 }

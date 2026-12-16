@@ -68,6 +68,29 @@ func TestScanRepairsMissingChecksums(t *testing.T) {
 	}
 }
 
+func TestScanSkipsUnsupportedFilesInSQL(t *testing.T) {
+	database, err := db.Initialize(t.TempDir())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, database.Close()) })
+
+	bucket := &db.Bucket{Name: "mixed", Location: t.TempDir()}
+	bucket.MarkerID, err = fs.BindBucketMarker(bucket.Location, "")
+	require.NoError(t, err)
+	require.NoError(t, database.CreateBucket(bucket))
+
+	var data bytes.Buffer
+	require.NoError(t, png.Encode(&data, image.NewGray(image.Rect(0, 0, 12, 16))))
+	require.NoError(t, os.WriteFile(filepath.Join(bucket.Location, "photo.png"), data.Bytes(), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(bucket.Location, "photo.png.thumbnail.jpg"), data.Bytes(), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(bucket.Location, "notes.txt"), []byte("hello"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(bucket.Location, "sidecar.xmp"), []byte("<xmp/>"), 0o600))
+	require.NoError(t, fs.NewFS(database).IndexBucket(bucket.Name))
+
+	scanner := &Service{db: database}
+	require.Equal(t, bucketScanResult{checked: 1}, scanner.scanBucket(bucket.ID))
+	require.Equal(t, bucketScanResult{}, scanner.scanBucket(bucket.ID))
+}
+
 func TestScanSamePathInTwoBuckets(t *testing.T) {
 	root := t.TempDir()
 	database, err := db.Initialize(root)
