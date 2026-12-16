@@ -4,6 +4,7 @@ import Image from "next/image";
 import Link from "next/link";
 
 import { useState } from "react";
+import { useSearchParams } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import {
   ArrowDown,
@@ -55,13 +56,68 @@ function Artwork({ t }: { t: Track }) {
 }
 const tabs = ["专辑", "艺术家", "歌曲", "文件夹", "歌单", "待整理"] as const;
 type Tab = (typeof tabs)[number];
+type ArtistAlbum = {
+  key: string;
+  title: string;
+  hasAlbum: boolean;
+  cover: Track;
+  tracks: Track[];
+};
+function sortTracks(tracks: Track[]) {
+  return tracks
+    .slice()
+    .sort(
+      (a, b) =>
+        a.disc - b.disc ||
+        a.number - b.number ||
+        a.path.localeCompare(b.path),
+    );
+}
+function groupAlbums(tracks: Track[], unknownAlbum: string): ArtistAlbum[] {
+  const byAlbum = new Map<string, Track[]>();
+  for (const t of tracks) {
+    const list = byAlbum.get(t.group);
+    if (list) list.push(t);
+    else byAlbum.set(t.group, [t]);
+  }
+  return Array.from(byAlbum, ([key, items]) => ({
+    key,
+    title: items[0].album || unknownAlbum,
+    hasAlbum: !!items[0].album,
+    cover: items.find((t) => t.coverId || t.cover) || items[0],
+    tracks: sortTracks(items),
+  })).sort((a, b) => {
+    if (a.hasAlbum !== b.hasAlbum) return a.hasAlbum ? -1 : 1;
+    return a.title.localeCompare(b.title);
+  });
+}
 export function MusicLibrary() {
+  const searchParams = useSearchParams();
+  const initialTab: Tab =
+    searchParams.get("tab") === "artist" ? "艺术家" : "专辑";
+  const initialGroup = searchParams.get("group");
+  return (
+    <MusicLibraryView
+      key={searchParams.toString()}
+      initialTab={initialTab}
+      initialGroup={initialGroup}
+    />
+  );
+}
+function MusicLibraryView({
+  initialTab,
+  initialGroup,
+}: {
+  initialTab: Tab;
+  initialGroup: string | null;
+}) {
   const tr = useTranslation();
   const library = useQuery(libraryQuery);
   const coll = useCollection();
   const p = usePlayer();
-  const [tab, setTab] = useState<Tab>("专辑");
-  const [group, setGroup] = useState<string | null>(null);
+  const [tab, setTab] = useState<Tab>(initialTab);
+  const [group, setGroup] = useState<string | null>(initialGroup);
+  const [artistAlbum, setArtistAlbum] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [menu, setMenu] = useState<Track | null>(null);
   const [editing, setEditing] = useState<{
@@ -148,25 +204,37 @@ export function MusicLibrary() {
       ? favorites
       : list?.tracks || []
     : [];
+  const artistTracks =
+    tab === "艺术家" && group !== null && !term ? groups.get(group) || [] : [];
+  const artistAlbums =
+    artistTracks.length > 0
+      ? groupAlbums(artistTracks, tr("未归档专辑"))
+      : [];
+  const selectedArtistAlbum =
+    artistAlbum !== null
+      ? artistAlbums.find((a) => a.key === artistAlbum)
+      : undefined;
+  const inArtistDetail =
+    tab === "艺术家" && group !== null && !term && !selectedArtistAlbum;
+  const inArtistAlbum =
+    tab === "艺术家" && group !== null && !term && !!selectedArtistAlbum;
   const rows: (Track | undefined)[] = folders
     ? direct
     : playlist
       ? ids.map(find)
-      : grouped && group !== null
-        ? (groups.get(group) || [])
-            .slice()
-            .sort(
-              (a, b) =>
-                a.disc - b.disc ||
-                a.number - b.number ||
-                a.path.localeCompare(b.path),
-            )
-        : filtered.filter(
-            (t) => tab !== "待整理" || term || !t.album || !t.artist,
-          );
+      : inArtistAlbum
+        ? selectedArtistAlbum.tracks
+        : inArtistDetail
+          ? artistAlbums.flatMap((a) => a.tracks)
+          : grouped && group !== null
+            ? sortTracks(groups.get(group) || [])
+            : filtered.filter(
+                (t) => tab !== "待整理" || term || !t.album || !t.artist,
+              );
   const showingGroups = !term && group === null && (grouped || tab === "歌单");
-  const title =
-    folders && group
+  const title = inArtistAlbum
+    ? selectedArtistAlbum.title
+    : folders && group
       ? group
       : playlist
         ? list?.name || tr("我的收藏")
@@ -175,6 +243,22 @@ export function MusicLibrary() {
           : term
             ? tr("搜索结果")
             : tr(tab);
+  const collectionMeta = inArtistAlbum
+    ? [
+        artistTracks[0]?.artist || tr("未知艺术家"),
+        tr("{0} 首", selectedArtistAlbum.tracks.length),
+      ].join(" · ")
+    : inArtistDetail && artistAlbums.length > 0
+      ? [
+          tr("{0} 张专辑", artistAlbums.length),
+          tr("{0} 首", rows.length),
+        ].join(" · ")
+      : "";
+  const canEditAlbum =
+    (tab === "专辑" && group !== null && !term && rows.length > 0) ||
+    (inArtistAlbum &&
+      selectedArtistAlbum.tracks.length ===
+        songs.filter((t) => t.group === selectedArtistAlbum.key).length);
   function favorite(id: string) {
     coll.save((c) => {
       const f = c.favorites || [];
@@ -237,6 +321,7 @@ export function MusicLibrary() {
               onClick={() => {
                 setTab(i);
                 setGroup(null);
+                setArtistAlbum(null);
                 setSearch("");
               }}
             >
@@ -267,6 +352,7 @@ export function MusicLibrary() {
             onChange={(e) => {
               setOriginal(e.target.checked);
               setGroup(null);
+              setArtistAlbum(null);
             }}
           />{" "}
           {tr("仅看文件原始分组和封面")}
@@ -304,18 +390,25 @@ export function MusicLibrary() {
           <button
             className="icon-btn"
             aria-label={tr("返回列表")}
-            onClick={() =>
+            onClick={() => {
+              if (selectedArtistAlbum) {
+                setArtistAlbum(null);
+                return;
+              }
               setGroup(
                 folders && group.includes("/")
                   ? group.slice(0, group.lastIndexOf("/"))
                   : null,
-              )
-            }
+              );
+            }}
           >
             <ChevronLeft />
           </button>
         )}
-        <h2>{title}</h2>
+        <div className="collection-title">
+          <h2>{title}</h2>
+          {collectionMeta && <small>{collectionMeta}</small>}
+        </div>
         {tab === "歌单" && (
           <button
             className="btn"
@@ -338,7 +431,7 @@ export function MusicLibrary() {
             {tr("重命名")}
           </button>
         )}
-        {tab === "专辑" && group && !term && rows.length > 0 && (
+        {canEditAlbum && (
           <button
             className="btn"
             onClick={() =>
@@ -395,7 +488,14 @@ export function MusicLibrary() {
       ) : showingGroups && groups.size > 0 ? (
         <div className="album-grid">
           {Array.from(groups, ([k, items]) => (
-            <button className="album-card" key={k} onClick={() => setGroup(k)}>
+            <button
+              className="album-card"
+              key={k}
+              onClick={() => {
+                setGroup(k);
+                setArtistAlbum(null);
+              }}
+            >
               <Artwork
                 t={items.find((t) => t.coverId || t.cover) || items[0]}
               />
@@ -403,6 +503,9 @@ export function MusicLibrary() {
               <small>
                 {[
                   tab === "专辑" ? items[0].albumArtist : "",
+                  tab === "艺术家"
+                    ? tr("{0} 张专辑", new Set(items.map((t) => t.group)).size)
+                    : "",
                   tr("{0} 首", items.length),
                 ]
                   .filter(Boolean)
@@ -412,29 +515,65 @@ export function MusicLibrary() {
           ))}
         </div>
       ) : rows.length > 0 ? (
-        <ol className="track-list">
-          {rows.map((t, i) => (
-            <li key={(t?.id || ids[i]) + ":" + i}>
-              {tab === "专辑" &&
-              group &&
-              t?.disc &&
-              t.disc !== rows[i - 1]?.disc ? (
-                <h3 className="disc-header">{tr("第 {0} 张碟", t.disc)}</h3>
-              ) : null}
-              <div className="music-row">
-                <button
-                  className="track-link"
-                  disabled={!t || t.offline}
-                  onClick={() => playRow(i)}
-                >
-                  <span className="track-number">{t?.number || i + 1}</span>
-                  <span>
-                    <strong>{t ? trackTitle(t, tr) : tr("已失效的曲目")}</strong>
-                    <small>
-                      {t?.offline ? tr("来源离线") : t?.artist || t?.bucket}
-                    </small>
-                  </span>
-                </button>
+        <>
+          {inArtistDetail && artistAlbums.length > 0 && (
+            <section className="artist-section">
+              <h3 className="music-section-title">{tr("专辑")}</h3>
+              <div className="album-grid">
+                {artistAlbums.map((a) => (
+                  <button
+                    className="album-card"
+                    key={a.key}
+                    onClick={() => setArtistAlbum(a.key)}
+                  >
+                    <Artwork t={a.cover} />
+                    <strong>{a.title}</strong>
+                    <small>{tr("{0} 首", a.tracks.length)}</small>
+                  </button>
+                ))}
+              </div>
+              <h3 className="music-section-title">{tr("歌曲")}</h3>
+            </section>
+          )}
+          <ol className="track-list">
+            {rows.map((t, i) => (
+              <li key={(t?.id || ids[i]) + ":" + i}>
+                {inArtistDetail && t && t.group !== rows[i - 1]?.group ? (
+                  <h4 className="album-group-header">
+                    <button
+                      type="button"
+                      onClick={() => setArtistAlbum(t.group)}
+                    >
+                      {t.album || tr("未归档专辑")}
+                    </button>
+                  </h4>
+                ) : null}
+                {((tab === "专辑" && group && !term) || inArtistAlbum) &&
+                t?.disc &&
+                t.disc !== rows[i - 1]?.disc ? (
+                  <h3 className="disc-header">{tr("第 {0} 张碟", t.disc)}</h3>
+                ) : null}
+                <div className="music-row">
+                  <button
+                    className="track-link"
+                    disabled={!t || t.offline}
+                    onClick={() => playRow(i)}
+                  >
+                    <span className="track-number">{t?.number || i + 1}</span>
+                    <span>
+                      <strong>{t ? trackTitle(t, tr) : tr("已失效的曲目")}</strong>
+                      <small>
+                        {t?.offline
+                          ? tr("来源离线")
+                          : inArtistDetail
+                            ? t?.album || tr("未归档专辑")
+                            : tab === "专辑" || inArtistAlbum
+                              ? t?.artist || t?.bucket
+                              : [t?.artist, t?.album].filter(Boolean).join(" · ") ||
+                                t?.bucket}
+                      </small>
+                    </span>
+                  </button>
                 {t && (
                   <>
                     <time>{time(t.end - t.start)}</time>
@@ -509,6 +648,7 @@ export function MusicLibrary() {
             </li>
           ))}
         </ol>
+        </>
       ) : folders && childFolders.size > 0 ? null : (
         <div className="empty">
           <Music2 size={38} />
@@ -636,6 +776,7 @@ export function MusicLibrary() {
             if (message) {
               setSaved(message);
               setGroup(null);
+              setArtistAlbum(null);
             }
           }}
         />

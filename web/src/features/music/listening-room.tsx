@@ -11,11 +11,13 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { useQuery } from "@tanstack/react-query";
 import {
   ArrowDown,
   ArrowUp,
   ChevronDown,
   Disc3,
+  FolderOpen,
   GripVertical,
   Headphones,
   ListMusic,
@@ -27,8 +29,12 @@ import {
   X,
 } from "lucide-react";
 import { Dialog } from "@/components/workspace";
+import { bucketsQuery } from "@/features/buckets/api";
+import { transferUrl } from "@/features/files/api";
+import { directoryUrl } from "@/features/files/file-table";
 import { usePlayer } from "./player";
 import {
+  libraryQuery,
   playlistId,
   trackTitle,
   time,
@@ -37,7 +43,6 @@ import {
   useCollection,
   type Playback,
 } from "./api";
-import { transferUrl } from "@/features/files/api";
 
 function Toggle() {
   const tr = useTranslation();
@@ -157,7 +162,7 @@ function Lyrics() {
           <div className="no-lyrics">
             <Headphones />
             <h3>{p.track && trackTitle(p.track, tr)}</h3>
-            <p>{p.track?.artist}</p>
+            <p>{[p.track?.artist, p.track?.album].filter(Boolean).join(" · ")}</p>
             <small>{tr("暂无歌词")}</small>
           </div>
         )}
@@ -304,6 +309,9 @@ function listenWidth(change: () => void) {
 export function ListeningRoom() {
   const tr = useTranslation();
   const p = usePlayer();
+  const collection = useCollection();
+  const { data: library } = useQuery({ ...libraryQuery, enabled: false });
+  const { data: buckets } = useQuery({ ...bucketsQuery, enabled: !!p.track });
   const narrow = useSyncExternalStore(
     listenWidth,
     () => matchMedia("(max-width:650px)").matches,
@@ -325,6 +333,36 @@ export function ListeningRoom() {
       </div>
     );
   const art = coverUrl(t);
+  const libraryTrack = library?.tracks.find((item) => item.id === t.id);
+  const albumGroup = libraryTrack
+    ? collection.data.edits?.[t.id]?.group || libraryTrack.group
+    : undefined;
+  const albumName = t.album || tr("未归档专辑");
+  const albumHref = albumGroup
+    ? "/music?" + new URLSearchParams({ tab: "album", group: albumGroup })
+    : undefined;
+  const artistName = t.artist || t.albumArtist || tr("未知艺术家");
+  const artistHref =
+    libraryTrack && t.artist
+      ? "/music?" + new URLSearchParams({ tab: "artist", group: t.artist })
+      : undefined;
+  const normalizedPath = t.path
+    ? t.path.startsWith("/")
+      ? t.path
+      : "/" + t.path
+    : "";
+  const fileLocation = normalizedPath
+    ? t.bucket
+      ? t.bucket + normalizedPath
+      : normalizedPath
+    : t.bucket;
+  const fileDir = normalizedPath
+    ? normalizedPath.slice(0, normalizedPath.lastIndexOf("/")) || "/"
+    : "/";
+  const matchedBucket = buckets?.find((b) => b.name === t.bucket);
+  const locationHref = matchedBucket
+    ? directoryUrl(matchedBucket.id, fileDir)
+    : undefined;
   return (
     <section className="listening-room">
       <header className="room-heading">
@@ -371,7 +409,45 @@ export function ListeningRoom() {
             <div className="tonearm" aria-hidden />
           </div>
           <h1>{trackTitle(t, tr)}</h1>
-          <p>{[t.artist, t.album].filter(Boolean).join(" · ") || t.bucket}</p>
+          <p className="record-artist">
+            {artistHref ? (
+              <Link href={artistHref}>{artistName}</Link>
+            ) : (
+              artistName
+            )}
+          </p>
+          <dl className="record-meta">
+            <div>
+              <dt>
+                <Disc3 size={14} />
+                {tr("所属专辑")}
+              </dt>
+              <dd>
+                {albumHref ? (
+                  <Link href={albumHref}>{albumName}</Link>
+                ) : (
+                  albumName
+                )}
+              </dd>
+            </div>
+            {fileLocation && (
+              <div>
+                <dt>
+                  <FolderOpen size={14} />
+                  {tr("文件位置")}
+                </dt>
+                <dd>
+                  {locationHref ? (
+                    <Link href={locationHref} title={fileLocation}>
+                      <code>{fileLocation}</code>
+                    </Link>
+                  ) : (
+                    <code title={fileLocation}>{fileLocation}</code>
+                  )}
+                </dd>
+              </div>
+            )}
+          </dl>
         </section>
         <Lyrics key={p.key} />
         {queue && (

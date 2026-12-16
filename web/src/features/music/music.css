@@ -61,9 +61,45 @@
   margin: 22px 0 15px;
   flex-wrap: wrap;
 }
-.collection-heading h2 {
+.collection-title {
   margin-right: auto;
+  min-width: 0;
+}
+.collection-heading h2 {
   font-size: 21px;
+  overflow-wrap: anywhere;
+}
+.collection-title small {
+  display: block;
+  color: var(--muted);
+  font-size: 13px;
+}
+.artist-section {
+  margin-bottom: 8px;
+}
+.music-section-title {
+  font-size: 15px;
+  margin: 20px 0 12px;
+  color: var(--ink);
+}
+.artist-section > .music-section-title:first-child {
+  margin-top: 6px;
+}
+.album-group-header {
+  margin: 18px 0 4px;
+  font-size: 14px;
+}
+.album-group-header button {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  color: var(--green);
+  font-weight: 600;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.album-group-header button:hover {
+  text-decoration: underline;
 }
 .album-grid {
   display: grid;
@@ -211,6 +247,48 @@
 .record-section p,
 .no-lyrics small {
   color: var(--muted);
+}
+.record-artist {
+  margin-top: 4px;
+  overflow-wrap: anywhere;
+}
+.record-meta {
+  margin: 14px 0 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+  display: grid;
+  gap: 10px;
+}
+.record-meta div {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.record-meta dt {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.record-meta dd {
+  margin: 0;
+  min-width: 0;
+  font-size: 13px;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.record-meta code {
+  font-family: ui-monospace, "SFMono-Regular", Consolas, monospace;
+  font-size: 12px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.record-meta a:hover,
+.record-meta a:hover code,
+.record-artist a:hover {
+  color: var(--green);
+  text-decoration: underline;
 }
 .deck {
   isolation: isolate;

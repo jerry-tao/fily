@@ -33,6 +33,8 @@ test("translations preserve every slot, including reordered names and paths", ()
 test("counts agree and date formatting uses the selected locale", () => {
   assert.equal(en("{0} 首歌曲 · {1} 个来源", 1, 2), "1 song · 2 sources");
   assert.equal(en("{0} 首歌曲 · {1} 个来源", 0, 1), "0 songs · 1 source");
+  assert.equal(en("{0} 张专辑", 1), "1 album");
+  assert.equal(en("{0} 张专辑", 3), "3 albums");
   assert.equal(zh("{0} 项", 1), "1 项");
   const date = "2025-04-18T04:00:00Z";
   assert.notEqual(formatTime(date, en.locale), formatTime(date, zh.locale));

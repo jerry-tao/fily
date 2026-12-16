@@ -64,6 +64,7 @@ export function MusicProvider({ children }: { children: ReactNode }) {
               artist: t.artist,
               album: t.album,
               albumArtist: t.albumArtist,
+              group: t.group,
             },
           }
         : item;
