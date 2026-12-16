@@ -24,6 +24,12 @@ type FileService struct {
 }
 
 func fileActor(r *http.Request, source string) audit.Actor {
+	if p, ok := principalFromRequest(r); ok {
+		if p.Method == authMethodAPIKey {
+			return audit.Actor{Source: "api", AccountID: p.AccountID, TokenID: p.TokenID}
+		}
+		return audit.Actor{Source: source, AccountID: p.AccountID}
+	}
 	account, _ := r.Context().Value(accountContextKey{}).(int)
 	return audit.Actor{Source: source, AccountID: account}
 }

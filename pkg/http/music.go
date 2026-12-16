@@ -283,6 +283,10 @@ func MusicFiles(s *music.Service, files http.Handler) http.Handler {
 			files.ServeHTTP(w, r)
 			return
 		}
+		if isAPIKeyRequest(r) {
+			jsonResponse(http.StatusForbidden, Error{Code: http.StatusForbidden, Err: errAPIKeyForbidden}, w)
+			return
+		}
 		if r.Method != "GET" && r.Method != "HEAD" {
 			w.WriteHeader(405)
 			return

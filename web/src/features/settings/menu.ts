@@ -1,4 +1,4 @@
-import { Clock3, FileClock, FolderCog, KeyRound, Network, ScanFace } from "lucide-react";
+import { Clock3, FileClock, FolderCog, KeyRound, KeySquare, Network, ScanFace } from "lucide-react";
 
 const entries = [
   { href: "/settings/media", name: "媒体来源", description: "管理电影、剧集来源和扫描结果。", icon: FolderCog },
@@ -19,6 +19,12 @@ const entries = [
     name: "密钥管理",
     description: "管理所有存储桶共用的备份密钥。",
     icon: KeyRound,
+  },
+  {
+    href: "/settings/tokens",
+    name: "API 密钥",
+    description: "为脚本和 MCP 客户端创建文件接口访问密钥。",
+    icon: KeySquare,
   },
   {
     href: "/settings/faces",

@@ -27,6 +27,8 @@ const config: NextConfig = desktop ? {
   async rewrites() {
     return [
       { source: "/api/auth/:action(status|setup|login|logout)", destination: `${backend}/api/auth/:action` },
+      { source: "/api/auth/tokens", destination: `${backend}/api/auth/tokens` },
+      { source: "/api/auth/tokens/:id(\\d+)", destination: `${backend}/api/auth/tokens/:id` },
       { source: "/api/system/sync-key", destination: `${backend}/api/system/sync-key` },
       { source: "/api/system/decrypt", destination: `${backend}/api/system/decrypt` },
       { source: "/api/system/decrypt/index", destination: `${backend}/api/system/decrypt/index` },

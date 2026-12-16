@@ -85,6 +85,7 @@ func IsOutput(name string) bool {
 type Actor struct {
 	Source    string `json:"source"`
 	AccountID int    `json:"accountId,omitempty"`
+	TokenID   int    `json:"tokenId,omitempty"`
 }
 
 type State struct {

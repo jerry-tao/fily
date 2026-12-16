@@ -255,10 +255,10 @@ func (s *Service) startHTTPServer(addr string, staticFS iofs.FS, needsSetup bool
 	httpService.Register("/api/photos/people/", s.auth.Protect(http.NewPeopleAPI(s.people)))
 	httpService.Register("/api/photos/", s.auth.Protect(http.NewPhotosAPI(photoService)))
 	httpService.RegisterAuditLogs(s.auth, s.root)
-	httpService.Register("/api/", s.auth.Protect(api))
+	httpService.Register("/api/", s.auth.ProtectAPI(api))
 
 	file := http.NewFileService(s.fs)
-	httpService.Register("/file/", s.auth.Protect(http.MusicFiles(s.music, file)))
+	httpService.Register("/file/", s.auth.ProtectFileAPI(http.MusicFiles(s.music, file)))
 	httpService.RegisterHandler("/webdav/", s.auth.Protect(http.NewWebDAVServer("/webdav", fs.ToWebDAVFileSystem(s.fs))))
 	if staticFS != nil {
 		httpService.Register("/", http2.FileServerFS(staticFS))

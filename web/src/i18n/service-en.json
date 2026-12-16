@@ -234,5 +234,13 @@
   "没有删除此文件的权限": "Permission denied to delete this file",
   "删除文件失败": "Failed to delete file",
   "第 %d 季": "Season {0}",
-  "第 %d 首": "Track {0}"
+  "第 %d 首": "Track {0}",
+  "API 密钥无效或已过期": "Invalid or expired API key",
+  "API 密钥无权访问此接口": "This API key cannot access this endpoint",
+  "此 API 密钥仅具有只读权限": "This API key has read-only permission",
+  "仅限网页会话管理 API 密钥": "API keys can only be managed from a web session",
+  "密钥名称须为 1 至 64 个字符，且不能包含控制字符": "Key name must be 1 to 64 characters without control characters",
+  "密钥权限须为只读或读写": "Key permission must be read or write",
+  "有效期设置无效": "Invalid expiration setting",
+  "API 密钥不存在": "API key not found"
 }
