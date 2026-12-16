@@ -941,5 +941,11 @@
   "请求头格式": "Authorization header",
   "只读接口（read / write）": "Read endpoints (read / write)",
   "写入接口（仅 write）": "Write endpoints (write only)",
-  "查看接口文档": "Open API docs"
+  "查看接口文档": "Open API docs",
+  "排序方式": "Sort by",
+  "升序": "Ascending",
+  "降序": "Descending",
+  "当前为升序，点击切换为降序": "Sorted ascending, click to sort descending",
+  "当前为降序，点击切换为升序": "Sorted descending, click to sort ascending",
+  "按{0}排序": "Sort by {0}"
 }

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"sort"
 
 	"github.com/jerry-tao/fily/pkg/db"
 	"github.com/jerry-tao/fily/pkg/eventbus"
@@ -96,20 +95,20 @@ func (a *apiImpl) FileInfo(id int) (*db.File, error) {
 			return nil, err
 		}
 
-		sort.Slice(files, func(i, j int) bool {
-			if files[i].IsDir && !files[j].IsDir {
-				return true
-			}
-			if !files[i].IsDir && files[j].IsDir {
-				return false
-			}
-
-			return files[i].Name < files[j].Name
-		})
+		sortDirectoryEntries(files)
+		info.Size = sumFileSizes(files)
 		info.Files = files
 	}
 
 	return info, nil
+}
+
+func sumFileSizes(files []*db.File) int64 {
+	var total int64
+	for _, f := range files {
+		total += f.Size
+	}
+	return total
 }
 
 func (a *apiImpl) FileByPath(bucketID int, path string) (*db.File, error) {
@@ -133,16 +132,8 @@ func (a *apiImpl) FileByPath(bucketID int, path string) (*db.File, error) {
 			return nil, err
 		}
 
-		sort.Slice(files, func(i, j int) bool {
-			if files[i].IsDir && !files[j].IsDir {
-				return true
-			}
-			if !files[i].IsDir && files[j].IsDir {
-				return false
-			}
-
-			return files[i].Name < files[j].Name
-		})
+		sortDirectoryEntries(files)
+		info.Size = sumFileSizes(files)
 		info.Files = files
 	}
 

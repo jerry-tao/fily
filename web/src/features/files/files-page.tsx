@@ -3,6 +3,8 @@
 import { useTranslation } from "@/i18n/provider";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  ArrowDown,
+  ArrowUp,
   ChevronRight,
   FolderOpen,
   LoaderCircle,
@@ -19,6 +21,13 @@ import { formatBytes } from "@/lib/format";
 import { directoryQuery, uploadFile } from "./api";
 import { planUpload } from "./upload-plan";
 import { FileSearchButton } from "./file-search";
+import {
+  defaultDirectionForSortKey,
+  defaultFileSort,
+  toggleFileSort,
+  type FileSort,
+  type FileSortKey,
+} from "./file-sort";
 import { directoryUrl, FileTable } from "./file-table";
 
 type UploadProgress = {
@@ -28,7 +37,17 @@ type UploadProgress = {
   percent: number | undefined;
 };
 
-function Directory({ bucket, path }: { bucket: Bucket; path: string }) {
+function Directory({
+  bucket,
+  path,
+  sort,
+  onSortChange,
+}: {
+  bucket: Bucket;
+  path: string;
+  sort: FileSort;
+  onSortChange: (next: FileSort) => void;
+}) {
   const tr = useTranslation();
   const client = useQueryClient();
   const query = useQuery(directoryQuery(bucket.id, path));
@@ -178,8 +197,39 @@ function Directory({ bucket, path }: { bucket: Bucket; path: string }) {
               ))}
             </div>
           )}
-          <div className="file-count">
-            {tr("目录内容 ")}<span>{entries.length}</span>
+          <div className="file-list-bar">
+            <div className="file-count">
+              {tr("目录内容 ")}<span>{entries.length}</span>
+            </div>
+            {entries.length > 0 && (
+              <div className="file-sort-mobile">
+                <select
+                  aria-label={tr("排序方式")}
+                  value={sort.key}
+                  onChange={(e) => {
+                    const key = e.target.value as FileSortKey;
+                    onSortChange({ key, direction: defaultDirectionForSortKey(key) });
+                  }}
+                >
+                  <option value="name">{tr("名称")}</option>
+                  <option value="size">{tr("大小")}</option>
+                  <option value="modTime">{tr("修改时间")}</option>
+                </select>
+                <button
+                  type="button"
+                  className="btn square"
+                  aria-label={
+                    sort.direction === "asc"
+                      ? tr("当前为升序，点击切换为降序")
+                      : tr("当前为降序，点击切换为升序")
+                  }
+                  title={sort.direction === "asc" ? tr("升序") : tr("降序")}
+                  onClick={() => onSortChange(toggleFileSort(sort, sort.key))}
+                >
+                  {sort.direction === "asc" ? <ArrowUp size={15} /> : <ArrowDown size={15} />}
+                </button>
+              </div>
+            )}
           </div>
           {entries.length === 0 ? (
             <div className="empty compact">
@@ -187,7 +237,13 @@ function Directory({ bucket, path }: { bucket: Bucket; path: string }) {
               <h3>{tr("此目录为空")}</h3>
             </div>
           ) : (
-            <FileTable entries={entries} buckets={[bucket]} />
+            <FileTable
+              entries={entries}
+              buckets={[bucket]}
+              sort={sort}
+              onSortChange={onSortChange}
+              showDirSize
+            />
           )}
         </>
       )}
@@ -198,11 +254,20 @@ function Directory({ bucket, path }: { bucket: Bucket; path: string }) {
 export function FilesPage() {
   const tr = useTranslation();
   const path = useSearchParams().get("path") || "/";
+  const [sort, setSort] = useState<FileSort>(defaultFileSort);
   return (
     <>
       <PageHeading title={tr("文件浏览")} description={tr("浏览存储桶目录，预览、上传、下载、重命名、移动或删除文件。")} />
       <BucketWorkspace>
-        {(bucket) => <Directory key={bucket.id + ":" + path} bucket={bucket} path={path} />}
+        {(bucket) => (
+          <Directory
+            key={bucket.id + ":" + path}
+            bucket={bucket}
+            path={path}
+            sort={sort}
+            onSortChange={setSort}
+          />
+        )}
       </BucketWorkspace>
     </>
   );

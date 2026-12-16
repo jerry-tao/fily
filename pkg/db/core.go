@@ -1,7 +1,6 @@
 package db
 
 import (
-	"path/filepath"
 	"strings"
 
 	sq "github.com/Masterminds/squirrel"
@@ -258,24 +257,35 @@ func (s *sqliteDB) IndexedFiles(bucketID int) ([]*File, error) {
 	return files, err
 }
 
-// todo dir size not correct
-// 主要是不知道系统分隔符是什么
-// TODO 这里的dir逻辑有问题
 // compare dir and prefix:
 // if dir is not empty, then prefix is not used.
 // dir only return files in the dir, prefix return files in the dir and sub dir.
 func (s *sqliteDB) ListFile(bucketID int, dir, prefix string, offset, limit uint64) ([]*File, int64, error) {
 	countBuilder := sq.Select("COUNT(1)").From("files").Where(sq.Eq{"bucket_id": bucketID})
 	queryBuilder := sq.Select(`
-        files.*, 
-        CASE 
-            WHEN files.is_dir THEN COALESCE(SUM(f2.size), 0) 
-            ELSE files.size 
-        END AS size`).
+        files.id,
+        files.bucket_id,
+        files.name,
+        files.checksum,
+        CASE
+            WHEN files.is_dir THEN COALESCE((
+                SELECT SUM(f2.size)
+                FROM files f2
+                WHERE f2.bucket_id = files.bucket_id
+                  AND f2.is_dir = 0
+                  AND f2.path >= rtrim(files.path, '/') || '/'
+                  AND f2.path < rtrim(files.path, '/') || '0'
+            ), 0)
+            ELSE files.size
+        END AS size,
+        files.mod_time,
+        files.path,
+        files.directory,
+        files.mod,
+        files.is_dir,
+        files.ext`).
 		From("files").
-		LeftJoin("files f2 ON files.bucket_id = f2.bucket_id AND f2.path LIKE files.path || '" + string(filepath.Separator) + "%'").
-		Where(sq.Eq{"files.bucket_id": bucketID}).
-		GroupBy("files.id")
+		Where(sq.Eq{"files.bucket_id": bucketID})
 
 	// 添加目录过滤条件,
 	if dir != "" {

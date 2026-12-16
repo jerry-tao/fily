@@ -176,6 +176,50 @@ func TestListFileHandlesPagination(t *testing.T) {
 	assert.Equal(t, 5, len(files))
 }
 
+func TestListFileComputesRecursiveDirSize(t *testing.T) {
+	db := initTestDatabase(t)
+	defer db.Close()
+	bucket := &Bucket{Name: "test_bucket", Location: "testdata"}
+	assert.NoError(t, db.CreateBucket(bucket))
+
+	entries := []*File{
+		{BucketID: bucket.ID, Directory: "/", Name: "/", Path: "/", Size: 4096, IsDir: true},
+		{BucketID: bucket.ID, Directory: "/", Name: "folder", Path: "/folder", Size: 4096, IsDir: true},
+		{BucketID: bucket.ID, Directory: "/folder", Name: "sub", Path: "/folder/sub", Size: 4096, IsDir: true},
+		{BucketID: bucket.ID, Directory: "/folder", Name: "a.bin", Path: "/folder/a.bin", Size: 120, IsDir: false},
+		{BucketID: bucket.ID, Directory: "/folder/sub", Name: "b.bin", Path: "/folder/sub/b.bin", Size: 380, IsDir: false},
+		{BucketID: bucket.ID, Directory: "/", Name: "folder2", Path: "/folder2", Size: 4096, IsDir: true},
+		{BucketID: bucket.ID, Directory: "/folder2", Name: "c.bin", Path: "/folder2/c.bin", Size: 9999, IsDir: false},
+		{BucketID: bucket.ID, Directory: "/", Name: "empty", Path: "/empty", Size: 4096, IsDir: true},
+		{BucketID: bucket.ID, Directory: "/empty", Name: "nested", Path: "/empty/nested", Size: 4096, IsDir: true},
+		{BucketID: bucket.ID, Directory: "/", Name: "100%_dir", Path: "/100%_dir", Size: 4096, IsDir: true},
+		{BucketID: bucket.ID, Directory: "/100%_dir", Name: "x.bin", Path: "/100%_dir/x.bin", Size: 300, IsDir: false},
+		{BucketID: bucket.ID, Directory: "/", Name: "1000_dir", Path: "/1000_dir", Size: 4096, IsDir: true},
+		{BucketID: bucket.ID, Directory: "/1000_dir", Name: "y.bin", Path: "/1000_dir/y.bin", Size: 700, IsDir: false},
+		{BucketID: bucket.ID, Directory: "/", Name: "root.bin", Path: "/root.bin", Size: 42, IsDir: false},
+	}
+	for _, entry := range entries {
+		assert.NoError(t, db.CreateFile(entry))
+	}
+
+	files, count, err := db.ListFile(bucket.ID, "/", "", 0, 0)
+	assert.NoError(t, err)
+	assert.Equal(t, int64(6), count)
+
+	sizes := make(map[string]int64, len(files))
+	for _, file := range files {
+		sizes[file.Path] = file.Size
+	}
+	assert.Equal(t, map[string]int64{
+		"/folder":   500,
+		"/folder2":  9999,
+		"/empty":    0,
+		"/100%_dir": 300,
+		"/1000_dir": 700,
+		"/root.bin": 42,
+	}, sizes)
+}
+
 func TestSearchFileReturnsMatchingFiles(t *testing.T) {
 	db := initTestDatabase(t)
 	defer db.Close()

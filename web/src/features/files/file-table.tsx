@@ -1,7 +1,21 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { ChevronRight, Download, Eye, FileSearch, Folder, FolderInput, FolderOpen, Music2, Pencil, Trash2 } from "lucide-react";
+import {
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
+  ChevronRight,
+  Download,
+  Eye,
+  FileSearch,
+  Folder,
+  FolderInput,
+  FolderOpen,
+  Music2,
+  Pencil,
+  Trash2,
+} from "lucide-react";
 import Link from "next/link";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { Dialog } from "@/components/workspace";
 import type { Bucket } from "@/features/buckets/api";
 import { fileTrack } from "@/features/music/api";
@@ -12,6 +26,7 @@ import { formatBytes, formatTime } from "@/lib/format";
 import { deleteFile, transferUrl, type FileEntry } from "./api";
 import { invalidateFileQueries, MoveFileDialog, RenameFileDialog } from "./file-dialogs";
 import { FilePreview } from "./file-preview";
+import { sortFileEntries, toggleFileSort, type FileSort, type FileSortKey } from "./file-sort";
 
 export function directoryUrl(id: number, path: string) {
   return "/files?" + new URLSearchParams({ bucket: String(id), path });
@@ -72,10 +87,20 @@ function DeleteFileDialog({
   );
 }
 
-export function FileTable({ entries, buckets, closeSearch }: {
+export function FileTable({
+  entries,
+  buckets,
+  closeSearch,
+  sort,
+  onSortChange,
+  showDirSize = false,
+}: {
   entries: FileEntry[];
   buckets: Bucket[];
   closeSearch?: () => void;
+  sort?: FileSort;
+  onSortChange?: (next: FileSort) => void;
+  showDirSize?: boolean;
 }) {
   const tr = useTranslation();
   const music = usePlayer();
@@ -83,6 +108,10 @@ export function FileTable({ entries, buckets, closeSearch }: {
   const [renaming, setRenaming] = useState<{ file: FileEntry; bucket: Bucket } | null>(null);
   const [moving, setMoving] = useState<{ file: FileEntry; bucket: Bucket } | null>(null);
   const [deleting, setDeleting] = useState<{ file: FileEntry; bucket: Bucket } | null>(null);
+  const rows = useMemo(
+    () => (sort ? sortFileEntries(entries, sort, tr.locale) : entries),
+    [entries, sort, tr.locale],
+  );
   const byId = new Map(buckets.map((bucket) => [bucket.id, bucket]));
   function availableBucket(file: FileEntry) {
     const bucket = byId.get(file.bucketId);
@@ -90,12 +119,34 @@ export function FileTable({ entries, buckets, closeSearch }: {
     return bucket;
   }
   function play(entry: FileEntry) {
-    const tracks = entries.flatMap((file) => {
+    const tracks = rows.flatMap((file) => {
       const bucket = availableBucket(file);
       return bucket && file.playableAudio ? [fileTrack(file, bucket.name)] : [];
     });
     music.start(tracks, tracks.findIndex((track) => track.fileId === entry.id));
     closeSearch?.();
+  }
+
+  function renderHeader(key: FileSortKey, label: string) {
+    if (!sort || !onSortChange) {
+      return <th>{label}</th>;
+    }
+    const active = sort.key === key;
+    const ariaSort = active ? (sort.direction === "asc" ? "ascending" : "descending") : "none";
+    const SortIcon = !active ? ArrowUpDown : sort.direction === "asc" ? ArrowUp : ArrowDown;
+    return (
+      <th aria-sort={ariaSort}>
+        <button
+          type="button"
+          className={`sort-header${active ? " active" : ""}`}
+          aria-label={tr("按{0}排序", label)}
+          onClick={() => onSortChange(toggleFileSort(sort, key))}
+        >
+          <span>{label}</span>
+          <SortIcon size={13} aria-hidden="true" />
+        </button>
+      </th>
+    );
   }
 
   return (
@@ -104,14 +155,14 @@ export function FileTable({ entries, buckets, closeSearch }: {
         <table className="file-table">
           <thead>
             <tr>
-              <th>{tr("名称")}</th>
-              <th>{tr("大小")}</th>
-              <th>{tr("修改时间")}</th>
+              {renderHeader("name", tr("名称"))}
+              {renderHeader("size", tr("大小"))}
+              {renderHeader("modTime", tr("修改时间"))}
               <th>{tr("操作")}</th>
             </tr>
           </thead>
           <tbody>
-            {entries.map((entry) => {
+            {rows.map((entry) => {
               const bucket = availableBucket(entry);
               const offline = Boolean(bucket?.markerStatus && bucket.markerStatus !== "ready");
               const Icon = entry.isDir ? Folder : entry.playableAudio ? Music2 : entry.previewType ? Eye : FileSearch;
@@ -151,7 +202,7 @@ export function FileTable({ entries, buckets, closeSearch }: {
                       </Link>
                     ) : <span className="hit-location">{location}</span>)}
                   </td>
-                  <td className="numeric">{entry.isDir ? "—" : formatBytes(entry.size)}</td>
+                  <td className="numeric">{entry.isDir && !showDirSize ? "—" : formatBytes(entry.size)}</td>
                   <td className="numeric">{formatTime(entry.modTime, tr.locale)}</td>
                   <td>
                     {!bucket ? <small>{tr("来源离线")}</small> : (
