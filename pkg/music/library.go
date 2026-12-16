@@ -567,7 +567,13 @@ func (s *Service) Playback(ctx context.Context, id int, trackID string) (Playbac
 			}
 		}
 	}
-	return Playback{m.Audio, m.options(), lyrics, t, f.version, trackLyrics}, nil
+	opts := m.options()
+	for i := range opts {
+		if opts[i].Mode != "original" {
+			opts[i].Cached = s.cache.has(f, opts[i].Mode, t.Start, t.End, m.Duration)
+		}
+	}
+	return Playback{m.Audio, opts, lyrics, t, f.version, trackLyrics}, nil
 }
 
 // source media is resolved again for every Range request, including cache hits.

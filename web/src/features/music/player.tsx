@@ -12,7 +12,7 @@ import {
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "@/i18n/provider";
 import { useRouter } from "next/navigation";
-import { request, jsonBody } from "@/lib/api-client";
+import { request } from "@/lib/api-client";
 import { transferUrl } from "@/features/files/api";
 import {
   type Track,
@@ -45,6 +45,7 @@ export function MusicProvider({ children }: { children: ReactNode }) {
   const compatibleSource = useRef({ version: "", mode: "" });
   const allow = useRef<() => void>(() => {});
   const advance = useRef<() => void>(() => {});
+  const seekAction = useRef<(t: number, forcePlay?: boolean) => void>(() => {});
   const index = queue.findIndex((i) => i.key === key);
   const entry = queue[index];
   // Refresh labels from the existing library cache without replacing the
@@ -155,16 +156,16 @@ export function MusicProvider({ children }: { children: ReactNode }) {
     if (k !== key) setQueue((old) => old.filter((i) => i.key !== k));
   }
   function seek(t: number) {
-    if (audio.current && plan)
-      audio.current.currentTime =
-        plan.track.start + Math.max(0, Math.min(duration, t));
+    seekAction.current(t);
   }
   function toggle() {
     const el = audio.current;
     if (!el?.getAttribute("src")) return;
     if (el.paused) {
-      if (plan && el.currentTime >= plan.track.end - 0.03)
-        el.currentTime = plan.track.start;
+      if (plan && duration > 0 && position >= duration - 0.03) {
+        seekAction.current(0, true);
+        return;
+      }
       void el
         .play()
         .then(() => setMessage(""))
@@ -184,11 +185,64 @@ export function MusicProvider({ children }: { children: ReactNode }) {
     let selected: Option | undefined;
     let approved = "";
     let reachedEnd = false;
+    let streamOffset = 0;
+    let autoPlayOnLoad = true;
     let boundary: ReturnType<typeof setTimeout> | undefined;
     function fail(e: unknown) {
       if (!signal.aborted)
         setMessage(e instanceof Error ? e.message : "读取音频失败");
     }
+    function buildUrl(opt: Option, offset: number, isSeek: boolean) {
+      const params = new URLSearchParams({
+        music: opt.mode,
+        version: info.version,
+      });
+      const isSlice = info.track.id.includes(".");
+      if (opt.mode !== "original") {
+        const startSec = info.track.start + offset;
+        if (startSec > 0 || isSeek) params.set("start", startSec.toFixed(3));
+        if (isSlice && info.track.end > 0)
+          params.set("end", info.track.end.toFixed(3));
+        if (isSeek) params.set("seek", "1");
+      }
+      const url = transferUrl(info.track.bucket, info.track.path) + "?" + params;
+      return opt.mode === "original" && isSlice
+        ? url + "#t=" + info.track.start + "," + info.track.end
+        : url;
+    }
+    seekAction.current = (t: number, forcePlay?: boolean) => {
+      if (!el || !info || !selected || signal.aborted) return;
+      const trackDuration = Math.max(0, info.track.end - info.track.start);
+      const clamped = Math.max(0, Math.min(trackDuration, t));
+      reachedEnd = false;
+      if (selected.mode === "original") {
+        el.currentTime = info.track.start + clamped;
+        if (forcePlay) {
+          void el
+            .play()
+            .then(() => setMessage(""))
+            .catch(() => setMessage("播放失败，请重试"));
+        }
+        return;
+      }
+      if (selected.cached) {
+        el.currentTime = clamped;
+        if (forcePlay) {
+          void el
+            .play()
+            .then(() => setMessage(""))
+            .catch(() => setMessage("播放失败，请重试"));
+        }
+        return;
+      }
+      const shouldPlay = forcePlay ?? !el.paused;
+      autoPlayOnLoad = shouldPlay;
+      streamOffset = clamped;
+      setPosition(clamped);
+      setMessage(shouldPlay ? "正在读取音频…" : "");
+      el.src = buildUrl(selected, clamped, true);
+      el.load();
+    };
     async function loadNext() {
       if (signal.aborted || !el) return;
       const opt = candidates.shift();
@@ -210,65 +264,9 @@ export function MusicProvider({ children }: { children: ReactNode }) {
         return;
       }
       try {
-        let spec: Spec = info.audio;
-        if (opt.mode !== "original") {
-          setMessage(
-            opt.mode === "copy"
-              ? "正在换封装…"
-              : "正在准备 " + opt.codec.toUpperCase() + "…",
-          );
-          const poll = new AbortController();
-          const statusUrl =
-            "/api/music/preparation?" +
-            new URLSearchParams({
-              id: String(entry.track.fileId),
-              version: info.version,
-              mode: opt.mode,
-            });
-          const timer = setInterval(() => {
-            if (signal.aborted) return;
-            void request<{ state: string; percent: number }>(statusUrl, {
-              signal: poll.signal,
-            })
-              .then((state) => {
-                if (signal.aborted || poll.signal.aborted) return;
-                if (state.state === "queued") setMessage("转码排队中…");
-                if (state.state === "running")
-                  setMessage(
-                    "正在准备 " +
-                      opt.codec.toUpperCase() +
-                      " · " +
-                      state.percent +
-                      "%",
-                  );
-              })
-              .catch(() => {});
-          }, 1500);
-          let response: Response;
-          try {
-            response = await fetch("/api/music/prepare", {
-              ...jsonBody("POST", {
-                id: entry.track.fileId,
-                version: info.version,
-                mode: opt.mode,
-              }),
-              signal,
-            });
-          } finally {
-            clearInterval(timer);
-            poll.abort();
-          }
-          if (!response.ok) {
-            const detail = await response.json().catch(() => ({}));
-            if (response.status === 415) {
-              await loadNext();
-              return;
-            }
-            throw new Error(detail.error || "准备音频失败");
-          }
-          spec = await response.json();
-        }
-        if (signal.aborted) return;
+        streamOffset = 0;
+        autoPlayOnLoad = true;
+        const spec: Spec = opt.mode === "original" ? info.audio : opt;
         const label: Record<string, string> = {
           original: "原文件直放",
           copy: "仅换封装",
@@ -277,26 +275,32 @@ export function MusicProvider({ children }: { children: ReactNode }) {
           mp3: "兼容播放",
         };
         setOutput({ label: label[opt.mode], spec });
-        setMessage("");
-        const url =
-          transferUrl(info.track.bucket, info.track.path) +
-          "?" +
-          new URLSearchParams({ music: opt.mode, version: info.version });
-        el.src = info.track.id.includes(".")
-          ? url + "#t=" + info.track.start + "," + info.track.end
-          : url;
+        setMessage(
+          opt.mode === "original" || opt.cached
+            ? ""
+            : opt.mode === "copy"
+              ? "正在换封装…"
+              : "正在准备 " + opt.codec.toUpperCase() + "…",
+        );
+        el.src = buildUrl(opt, 0, false);
         el.load();
       } catch (e) {
         fail(e);
       }
     }
     function loaded() {
-      if (!el || !info) return;
-      el.currentTime = info.track.start;
-      void el.play().catch((e) => {
-        if (!signal.aborted && e.name === "NotAllowedError")
-          setMessage("点击播放开始收听");
-      });
+      if (!el || !info || !selected) return;
+      if (selected.mode === "original") {
+        el.currentTime = info.track.start;
+      }
+      if (autoPlayOnLoad) {
+        void el.play().catch((e) => {
+          if (!signal.aborted && e.name === "NotAllowedError")
+            setMessage("点击播放开始收听");
+        });
+      } else {
+        setMessage("");
+      }
     }
     function finish() {
       if (reachedEnd || signal.aborted || !info || !el) return;
@@ -306,21 +310,24 @@ export function MusicProvider({ children }: { children: ReactNode }) {
       advance.current();
     }
     function update() {
-      if (!info || !el) return;
+      if (!info || !el || !selected) return;
       clearTimeout(boundary);
       if (el.seeking) return;
-      const remaining = info.track.end - el.currentTime;
-      if (!el.paused && remaining <= 0.015) {
+      const trackDuration = Math.max(0, info.track.end - info.track.start);
+      const pos =
+        selected.mode === "original"
+          ? Math.max(
+              0,
+              Math.min(el.currentTime, info.track.end) - info.track.start,
+            )
+          : Math.max(0, Math.min(trackDuration, streamOffset + el.currentTime));
+      const remaining = trackDuration - pos;
+      if (selected.mode === "original" && !el.paused && remaining <= 0.015) {
         finish();
         return;
       }
-      setPosition(
-        Math.max(
-          0,
-          Math.min(el.currentTime, info.track.end) - info.track.start,
-        ),
-      );
-      if (!el.paused && remaining > 0 && remaining < 1)
+      setPosition(pos);
+      if (selected.mode === "original" && !el.paused && remaining > 0 && remaining < 1)
         boundary = setTimeout(update, Math.max(15, remaining * 1000));
     }
     function played() {
@@ -335,6 +342,7 @@ export function MusicProvider({ children }: { children: ReactNode }) {
       if (
         info &&
         el &&
+        selected?.mode === "original" &&
         info.track.id.includes(".") &&
         el.currentTime >= info.track.end - 0.015
       )
@@ -352,6 +360,10 @@ export function MusicProvider({ children }: { children: ReactNode }) {
             signal,
           });
           await result.body?.cancel();
+          if (result.status === 415) {
+            await loadNext();
+            return;
+          }
           if (!result.ok)
             throw new Error(
               result.status === 401
@@ -395,6 +407,7 @@ export function MusicProvider({ children }: { children: ReactNode }) {
       .catch(fail);
     return () => {
       controller.abort();
+      seekAction.current = () => {};
       clearTimeout(boundary);
       for (const [name, fn] of Object.entries(listeners))
         el.removeEventListener(name, fn);

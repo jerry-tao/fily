@@ -36,8 +36,10 @@ type Option struct {
 	Mode     string `json:"mode"`
 	Mime     string `json:"mime"`
 	Rate     int    `json:"rate"`
+	Bits     int    `json:"bits,omitempty"`
 	Channels int    `json:"channels"`
 	Codec    string `json:"codec"`
+	Cached   bool   `json:"cached,omitempty"`
 }
 type metadata struct {
 	Audio
@@ -179,18 +181,18 @@ func mimeFor(container, codec string) string {
 	}
 }
 func (a Audio) options() []Option {
-	opts := []Option{{"original", a.Mime, a.Rate, a.Channels, a.Codec}}
+	opts := []Option{{Mode: "original", Mime: a.Mime, Rate: a.Rate, Bits: a.Bits, Channels: a.Channels, Codec: a.Codec}}
 	remux := map[string]string{"aac": "audio/mp4", "alac": "audio/mp4", "mp3": "audio/mpeg", "flac": "audio/flac", "opus": "audio/ogg", "vorbis": "audio/ogg"}[a.Codec]
 	if remux != "" && !strings.HasPrefix(a.Mime, remux) {
 		mime := remux
 		if remux == "audio/mp4" {
 			mime = mimeFor("mov", a.Codec)
 		}
-		opts = append(opts, Option{"copy", mime, a.Rate, a.Channels, a.Codec})
+		opts = append(opts, Option{Mode: "copy", Mime: mime, Rate: a.Rate, Bits: a.Bits, Channels: a.Channels, Codec: a.Codec})
 	}
 	integer := strings.HasPrefix(a.Sample, "s") || strings.HasPrefix(a.Sample, "u")
 	if integer && a.Bits > 0 && a.Bits <= 32 && a.Channels <= 8 && (strings.HasPrefix(a.Codec, "pcm_") || a.Codec == "ape" || a.Codec == "alac" || a.Codec == "wavpack" || a.Codec == "flac") {
-		opts = append(opts, Option{"flac", "audio/flac", a.Rate, a.Channels, "flac"})
+		opts = append(opts, Option{Mode: "flac", Mime: "audio/flac", Rate: a.Rate, Bits: a.Bits, Channels: a.Channels, Codec: "flac"})
 	}
 	for _, target := range []struct {
 		mode, mime string
@@ -202,7 +204,7 @@ func (a Audio) options() []Option {
 				rate = r
 			}
 		}
-		opts = append(opts, Option{target.mode, target.mime, rate, min(2, a.Channels), target.mode})
+		opts = append(opts, Option{Mode: target.mode, Mime: target.mime, Rate: rate, Channels: min(2, a.Channels), Codec: target.mode})
 	}
 	return opts
 }

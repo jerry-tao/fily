@@ -37,7 +37,7 @@ export type Spec = {
   layout?: string;
   mime: string;
 };
-export type Option = Spec & { mode: string };
+export type Option = Spec & { mode: string; cached?: boolean };
 export type Playback = {
   track: Track;
   audio: Spec;

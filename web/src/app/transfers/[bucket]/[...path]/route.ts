@@ -40,7 +40,10 @@ async function transfer(request: NextRequest, { params }: Params) {
     }
   }
   if (read && request.nextUrl.searchParams.has("music")) {
-    for (const key of ["music", "version"]) target.searchParams.set(key, request.nextUrl.searchParams.get(key) || "");
+    for (const key of ["music", "version", "start", "end", "seek"]) {
+      const value = request.nextUrl.searchParams.get(key);
+      if (value !== null) target.searchParams.set(key, value);
+    }
   }
   const headers = sessionHeaders(request);
   headers.set("Accept-Encoding", "identity");
@@ -67,6 +70,7 @@ async function transfer(request: NextRequest, { params }: Params) {
     "content-disposition",
     "content-security-policy",
     "x-content-type-options",
+    "x-fily-stream",
     "x-preview-truncated",
     "last-modified",
   ]) {

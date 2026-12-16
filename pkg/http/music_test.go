@@ -77,3 +77,18 @@ func TestMusicMetadataRejectsAmbiguousInput(t *testing.T) {
 		require.Equal(t, 400, post("apply", body, true))
 	}
 }
+
+func TestMusicFilesRejectsInvalidRangeParams(t *testing.T) {
+	handler := MusicFiles(nil, http.NotFoundHandler())
+	for _, query := range []string{
+		"music=flac&start=-1",
+		"music=flac&start=abc",
+		"music=flac&start=NaN",
+		"music=flac&end=-5",
+		"music=flac&end=Inf",
+	} {
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/Music/song.m4a?"+query, nil))
+		require.Equal(t, http.StatusBadRequest, w.Code, query)
+	}
+}

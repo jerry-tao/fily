@@ -321,6 +321,10 @@ export function ListeningRoom() {
   const queue = override ?? !narrow;
   const [tab, setTab] = useState("唱片");
   const [cover, setCover] = useState(false);
+  const [scrub, setScrub] = useState<{ key: number; value: number } | null>(null);
+  const dragging = useRef(false);
+  const scrubRef = useRef<number | null>(null);
+  const displayPosition = scrub && scrub.key === p.key ? scrub.value : p.position;
   const t = p.track;
   if (!t)
     return (
@@ -463,15 +467,39 @@ export function ListeningRoom() {
       </div>
       <section className="music-controls">
         <div className="music-progress">
-          <time>{time(p.position)}</time>
+          <time>{time(displayPosition)}</time>
           <input
             aria-label={tr("播放进度")}
             type="range"
             min={0}
             max={p.duration || 1}
             step={0.05}
-            value={Math.min(p.position, p.duration)}
-            onChange={(e) => p.seek(Number(e.target.value))}
+            value={Math.min(displayPosition, p.duration || 1)}
+            onPointerDown={() => {
+              dragging.current = true;
+              scrubRef.current = null;
+              const finishDrag = () => {
+                window.removeEventListener("pointerup", finishDrag);
+                window.removeEventListener("pointercancel", finishDrag);
+                if (!dragging.current) return;
+                dragging.current = false;
+                const target = scrubRef.current;
+                scrubRef.current = null;
+                setScrub(null);
+                if (target !== null) p.seek(target);
+              };
+              window.addEventListener("pointerup", finishDrag);
+              window.addEventListener("pointercancel", finishDrag);
+            }}
+            onChange={(e) => {
+              const value = Number(e.target.value);
+              if (dragging.current) {
+                scrubRef.current = value;
+                setScrub({ key: p.key, value });
+              } else {
+                p.seek(value);
+              }
+            }}
           />
           <time>{time(p.duration)}</time>
         </div>

@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"os"
+	"os/exec"
 	"path"
 	"path/filepath"
 	"sort"
@@ -15,23 +17,54 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jerry-tao/fily/pkg/executable"
 	"github.com/jerry-tao/fily/pkg/fs"
 )
 
 type mediaCache struct {
-	dir     string
-	mu      sync.Mutex
-	readers map[string]int
-	jobs    map[string]*cacheJob
-	budget  int64
-	slots   chan struct{}
+	dir         string
+	mu          sync.Mutex
+	readers     map[string]int
+	jobs        map[string]*cacheJob
+	budget      int64
+	slots       chan struct{}
+	streamSlots chan struct{}
 }
 
 func newCache(dir string) *mediaCache {
-	return &mediaCache{dir: dir, jobs: map[string]*cacheJob{}, budget: 4 << 30, readers: map[string]int{}, slots: make(chan struct{}, 2)}
+	return &mediaCache{
+		dir:         dir,
+		jobs:        map[string]*cacheJob{},
+		budget:      4 << 30,
+		readers:     map[string]int{},
+		slots:       make(chan struct{}, 2),
+		streamSlots: make(chan struct{}, 4),
+	}
 }
 func (c *mediaCache) name(f sourceFile, mode string) string {
 	return filepath.Join(c.dir, digest("music-v1:"+f.version+":"+mode)+".media")
+}
+func rangeKey(start, end, duration float64) string {
+	if start < 0 {
+		start = 0
+	}
+	if end <= 0 || (duration > 0 && end >= duration-0.0005) {
+		end = duration
+	}
+	if start <= 0.0005 && (duration <= 0 || end >= duration-0.0005) {
+		return ""
+	}
+	return fmt.Sprintf("%.3f-%.3f", start, end)
+}
+func (c *mediaCache) nameRange(f sourceFile, mode string, start, end, duration float64) string {
+	if rk := rangeKey(start, end, duration); rk != "" {
+		return filepath.Join(c.dir, digest("music-v1:"+f.version+":"+mode+":"+rk)+".media")
+	}
+	return c.name(f, mode)
+}
+func (c *mediaCache) has(f sourceFile, mode string, start, end, duration float64) bool {
+	_, err := os.Stat(c.nameRange(f, mode, start, end, duration))
+	return err == nil
 }
 func (c *mediaCache) trimLocked(keep string) {
 
@@ -238,6 +271,96 @@ func (p *progressWriter) Write(data []byte) (int, error) {
 
 var ErrRepresentation = errors.New("无法保留源音频规格")
 
+func muxFor(m metadata, opt Option) string {
+	switch opt.Mode {
+	case "flac":
+		return "flac"
+	case "copy":
+		return map[string]string{"flac": "flac", "aac": "mp4", "alac": "mp4", "mp3": "mp3", "opus": "ogg", "vorbis": "ogg"}[m.Codec]
+	case "mp3":
+		return "mp3"
+	default:
+		return "mp4"
+	}
+}
+
+func encodeArgs(path string, m metadata, opt Option, start, end float64) []string {
+	args := []string{"-v", "error", "-xerror", "-nostdin", "-y"}
+	if start > 0 {
+		args = append(args, "-ss", strconv.FormatFloat(start, 'f', 3, 64))
+	}
+	args = append(args, mediaInput(path)...)
+	if end > 0 {
+		if dur := end - max(0, start); dur > 0 {
+			args = append(args, "-t", strconv.FormatFloat(dur, 'f', 3, 64))
+		}
+	}
+	args = append(args, "-map", fmt.Sprintf("0:%d", m.Index), "-map_metadata", "-1", "-map_chapters", "-1")
+	switch opt.Mode {
+	case "flac":
+		if m.Bits == 32 {
+			args = append(args, "-strict", "experimental")
+		}
+		args = append(args, "-c:a", "flac", "-bits_per_raw_sample", strconv.Itoa(m.Bits))
+	case "copy":
+		args = append(args, "-c:a", "copy")
+	case "aac", "mp3":
+		codec := "aac"
+		if opt.Mode == "mp3" {
+			codec = "libmp3lame"
+		}
+		args = append(args, "-c:a", codec, "-ar", strconv.Itoa(opt.Rate), "-ac", strconv.Itoa(opt.Channels), "-b:a", "256k")
+	}
+	return args
+}
+
+func escapeTeePath(p string) string {
+	p = filepath.ToSlash(p)
+	var b strings.Builder
+	b.Grow(len(p))
+	for i := 0; i < len(p); i++ {
+		switch p[i] {
+		case '\\', '|', '[', ']', '\'':
+			b.WriteByte('\\')
+		}
+		b.WriteByte(p[i])
+	}
+	return b.String()
+}
+
+func verifyFLACHeader(head []byte, m metadata) error {
+	if len(head) < 42 || string(head[:4]) != "fLaC" || (head[4]&0x7f) != 0 {
+		return ErrRepresentation
+	}
+	blockLen := int(head[5])<<16 | int(head[6])<<8 | int(head[7])
+	if blockLen != 34 {
+		return ErrRepresentation
+	}
+	rate := int(head[18])<<12 | int(head[19])<<4 | int(head[20])>>4
+	channels := ((int(head[20]) >> 1) & 0x07) + 1
+	bits := (((int(head[20]) & 0x01) << 4) | (int(head[21]) >> 4)) + 1
+	if rate != m.Rate || channels != m.Channels || bits != m.Bits {
+		return ErrRepresentation
+	}
+	return nil
+}
+
+func readInitialChunk(r io.Reader, minBytes int) ([]byte, bool, error) {
+	buf := make([]byte, max(4096, minBytes))
+	n := 0
+	for n < minBytes {
+		k, err := r.Read(buf[n:])
+		n += k
+		if err == io.EOF {
+			return buf[:n], true, nil
+		}
+		if err != nil {
+			return buf[:n], false, err
+		}
+	}
+	return buf[:n], false, nil
+}
+
 func (s *Service) Prepare(ctx context.Context, id int, version, mode string) (Audio, error) {
 	f, err := s.file(id)
 	if err != nil {
@@ -264,24 +387,8 @@ func (s *Service) Prepare(ctx context.Context, id int, version, mode string) (Au
 		return m.Audio, nil
 	}
 	err = s.cache.generate(ctx, f, mode, func(ctx context.Context, tmp string) error {
-		args := append([]string{"-v", "error", "-xerror", "-nostdin", "-y"}, mediaInput(f.path)...)
-		args = append(args, "-map", fmt.Sprintf("0:%d", m.Index), "-map_metadata", "-1", "-map_chapters", "-1")
-		switch mode {
-		case "flac":
-			if m.Bits == 32 {
-				args = append(args, "-strict", "experimental")
-			}
-			args = append(args, "-c:a", "flac", "-bits_per_raw_sample", strconv.Itoa(m.Bits), "-f", "flac")
-		case "copy":
-			mux := map[string]string{"flac": "flac", "aac": "mp4", "alac": "mp4", "mp3": "mp3", "opus": "ogg", "vorbis": "ogg"}[m.Codec]
-			args = append(args, "-c:a", "copy", "-f", mux)
-		case "aac", "mp3":
-			codec, mux := "aac", "mp4"
-			if mode == "mp3" {
-				codec, mux = "libmp3lame", "mp3"
-			}
-			args = append(args, "-c:a", codec, "-ar", strconv.Itoa(opt.Rate), "-ac", strconv.Itoa(opt.Channels), "-b:a", "256k", "-f", mux)
-		}
+		args := encodeArgs(f.path, m, opt, 0, 0)
+		args = append(args, "-f", muxFor(m, opt))
 		progress := &progressWriter{duration: m.Duration, report: func(percent int) {
 			c := s.cache
 			c.mu.Lock()
@@ -309,7 +416,18 @@ func (s *Service) Prepare(ctx context.Context, id int, version, mode string) (Au
 	got, err := probe(ctx, s.cache.name(f, mode))
 	return got.Audio, err
 }
+
 func (s *Service) ServeAudio(w http.ResponseWriter, r *http.Request, id int, version, mode string) error {
+	return s.ServeAudioRange(w, r, id, version, mode, 0, 0, false)
+}
+
+func (s *Service) ServeAudioRange(w http.ResponseWriter, r *http.Request, id int, version, mode string, start, end float64, seek bool) error {
+	if math.IsNaN(start) || math.IsInf(start, 0) || start < 0 || math.IsNaN(end) || math.IsInf(end, 0) || end < 0 {
+		return errors.New("播放区间无效")
+	}
+	if end > 0 && start >= end {
+		return errors.New("播放区间无效")
+	}
 	f, err := s.file(id)
 	if err != nil {
 		return err
@@ -320,6 +438,9 @@ func (s *Service) ServeAudio(w http.ResponseWriter, r *http.Request, id int, ver
 	m, err := s.inspect(r.Context(), f)
 	if err != nil {
 		return err
+	}
+	if m.Duration > 0 && start >= m.Duration {
+		return errors.New("播放起点超出音频时长")
 	}
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	for _, opt := range m.options() {
@@ -337,9 +458,194 @@ func (s *Service) ServeAudio(w http.ResponseWriter, r *http.Request, id int, ver
 			http.ServeContent(w, r, f.row.Name, f.info.ModTime(), file)
 			return nil
 		}
-		return s.cache.serve(w, r, s.cache.name(f, mode), f.row.Name, mime, f.info.ModTime())
+		target := s.cache.nameRange(f, mode, start, end, m.Duration)
+		if !seek {
+			err := s.cache.serve(w, r, target, f.row.Name, mime, f.info.ModTime())
+			if err == nil {
+				return nil
+			}
+			if !errors.Is(err, os.ErrNotExist) {
+				return err
+			}
+		}
+		if r.Method == http.MethodHead {
+			w.Header().Set("Content-Type", mime)
+			w.Header().Set("Accept-Ranges", "none")
+			w.Header().Set("X-Fily-Stream", "1")
+			w.WriteHeader(http.StatusOK)
+			return nil
+		}
+		return s.streamAudio(w, r, f, m, opt, mime, start, end, seek, target)
 	}
 	return errors.New("播放格式无效")
+}
+
+func (s *Service) streamAudio(w http.ResponseWriter, r *http.Request, f sourceFile, m metadata, opt Option, mime string, start, end float64, seek bool, target string) error {
+	binary := executable.Find("ffmpeg")
+	if binary == "" {
+		return errors.New("缺少媒体工具 ffmpeg")
+	}
+	select {
+	case s.cache.streamSlots <- struct{}{}:
+		defer func() { <-s.cache.streamSlots }()
+	case <-r.Context().Done():
+		return r.Context().Err()
+	}
+
+	mux := muxFor(m, opt)
+	if mux == "" {
+		return errors.New("播放格式无效")
+	}
+
+	var tmpName string
+	estSize := f.info.Size()
+	if m.Duration > 0 {
+		sliceEnd := end
+		if sliceEnd <= 0 || sliceEnd > m.Duration {
+			sliceEnd = m.Duration
+		}
+		if sliceDur := sliceEnd - max(0, start); sliceDur > 0 && sliceDur < m.Duration {
+			estSize = int64(float64(f.info.Size()) * (sliceDur / m.Duration))
+		}
+	}
+	shouldCache := !seek && s.cache.budget > 0 && estSize <= s.cache.budget
+	if shouldCache {
+		if err := os.MkdirAll(s.cache.dir, 0700); err == nil {
+			if tmp, err := os.CreateTemp(s.cache.dir, "pending-*"); err == nil {
+				tmpName = tmp.Name()
+				if err := tmp.Close(); err != nil {
+					_ = os.Remove(tmpName)
+					tmpName = ""
+				}
+			}
+		}
+	}
+	if tmpName != "" {
+		defer os.Remove(tmpName)
+	}
+
+	args := encodeArgs(f.path, m, opt, start, end)
+	if tmpName != "" {
+		pipeOpt := "f=" + mux
+		diskOpt := "f=" + mux
+		if mux == "mp4" {
+			pipeOpt += ":movflags=frag_keyframe+empty_moov+default_base_moof"
+			diskOpt += ":movflags=+faststart"
+		}
+		teeSpec := fmt.Sprintf("[%s]pipe:1|[%s]%s", pipeOpt, diskOpt, escapeTeePath(tmpName))
+		args = append(args, "-f", "tee", teeSpec)
+	} else {
+		if mux == "mp4" {
+			args = append(args, "-movflags", "frag_keyframe+empty_moov+default_base_moof")
+		}
+		args = append(args, "-f", mux, "pipe:1")
+	}
+
+	workCtx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	cmd := exec.CommandContext(workCtx, binary, args...)
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return err
+	}
+	if err := cmd.Start(); err != nil {
+		return fmt.Errorf("ffmpeg 启动失败：%w", err)
+	}
+
+	minHead := 1
+	if opt.Mode == "flac" {
+		minHead = 42
+	}
+	head, eof, readErr := readInitialChunk(stdout, minHead)
+	if readErr != nil || len(head) == 0 {
+		cancel()
+		waitErr := cmd.Wait()
+		if r.Context().Err() != nil {
+			return r.Context().Err()
+		}
+		if readErr != nil {
+			return readErr
+		}
+		if waitErr != nil {
+			return fmt.Errorf("ffmpeg 失败：%w", waitErr)
+		}
+		return errors.New("音频转码未输出数据")
+	}
+	if opt.Mode == "flac" {
+		if err := verifyFLACHeader(head, m); err != nil {
+			cancel()
+			_ = cmd.Wait()
+			return err
+		}
+	}
+
+	w.Header().Set("Content-Type", mime)
+	w.Header().Set("Accept-Ranges", "none")
+	w.Header().Set("X-Fily-Stream", "1")
+	w.WriteHeader(http.StatusOK)
+
+	flusher, _ := w.(http.Flusher)
+	if _, err := w.Write(head); err != nil {
+		cancel()
+		_ = cmd.Wait()
+		return nil
+	}
+	if flusher != nil {
+		flusher.Flush()
+	}
+
+	writeOK := true
+	if !eof {
+		buf := make([]byte, 32<<10)
+		for {
+			n, rerr := stdout.Read(buf)
+			if n > 0 {
+				if _, werr := w.Write(buf[:n]); werr != nil {
+					writeOK = false
+					cancel()
+					break
+				}
+				if flusher != nil {
+					flusher.Flush()
+				}
+			}
+			if rerr == io.EOF {
+				break
+			}
+			if rerr != nil {
+				writeOK = false
+				cancel()
+				break
+			}
+		}
+	}
+
+	waitErr := cmd.Wait()
+	if writeOK && waitErr == nil && tmpName != "" && r.Context().Err() == nil {
+		s.commitStreamCache(f, tmpName, target)
+	}
+	return nil
+}
+
+func (s *Service) commitStreamCache(f sourceFile, tmpName, target string) {
+	if fs.CheckBucketMarker(f.bucket.Location, f.bucket.MarkerID) != nil {
+		return
+	}
+	if fs.CheckFileVersion(f.path, f.info) != nil {
+		return
+	}
+	info, err := os.Stat(tmpName)
+	if err != nil || info.Size() <= 0 || info.Size() > s.cache.budget {
+		return
+	}
+	s.cache.mu.Lock()
+	defer s.cache.mu.Unlock()
+	if _, err := os.Stat(target); err == nil {
+		return
+	}
+	if os.Rename(tmpName, target) == nil {
+		s.cache.trimLocked(target)
+	}
 }
 func (s *Service) Cover(w http.ResponseWriter, r *http.Request, id int) error {
 	f, err := s.file(id)

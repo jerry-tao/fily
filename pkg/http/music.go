@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"math"
 	"mime"
 	"net/http"
 	"os"
@@ -276,6 +277,17 @@ func validCollection(data json.RawMessage) bool {
 	return true
 }
 
+func parseOptionalFloat(raw string) (float64, error) {
+	if raw == "" {
+		return 0, nil
+	}
+	v, err := strconv.ParseFloat(raw, 64)
+	if err != nil || math.IsNaN(v) || math.IsInf(v, 0) || v < 0 {
+		return 0, ErrInvalidParam
+	}
+	return v, nil
+}
+
 func MusicFiles(s *music.Service, files http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mode := r.URL.Query().Get("music")
@@ -291,10 +303,22 @@ func MusicFiles(s *music.Service, files http.Handler) http.Handler {
 			w.WriteHeader(405)
 			return
 		}
+		q := r.URL.Query()
+		start, err := parseOptionalFloat(q.Get("start"))
+		if err != nil {
+			ErrorResponse(ErrInvalidParam, w)
+			return
+		}
+		end, err := parseOptionalFloat(q.Get("end"))
+		if err != nil {
+			ErrorResponse(ErrInvalidParam, w)
+			return
+		}
+		seek := q.Get("seek") == "1"
 		bucket, p, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/"), "/")
 		id, err := s.FileID(bucket, "/"+p)
 		if err == nil {
-			err = s.ServeAudio(w, r, id, r.URL.Query().Get("version"), mode)
+			err = s.ServeAudioRange(w, r, id, q.Get("version"), mode, start, end, seek)
 		}
 		if err != nil {
 			musicResponse(w, nil, err)
