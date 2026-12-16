@@ -19,6 +19,7 @@ import {
   Music2,
   Play,
   Search,
+  Shuffle,
 } from "lucide-react";
 import { Dialog, Loading, QueryError } from "@/components/workspace";
 import { usePlayer } from "./player";
@@ -181,10 +182,12 @@ function MusicLibraryView({
   const prefix = group ? group + "/" : "";
   const childFolders = new Set<string>();
   const direct: Track[] = [];
+  const folderTracks: Track[] = [];
   if (folders)
     for (const t of songs) {
       const file = t.bucket + t.path;
       if (!file.startsWith(prefix)) continue;
+      folderTracks.push(t);
       const rest = file.slice(prefix.length),
         sep = rest.indexOf("/");
       if (sep < 0) direct.push(t);
@@ -232,6 +235,21 @@ function MusicLibraryView({
                 (t) => tab !== "待整理" || term || !t.album || !t.artist,
               );
   const showingGroups = !term && group === null && (grouped || tab === "歌单");
+  const playableTracks: Track[] = showingGroups
+    ? tab === "专辑"
+      ? Array.from(groups.values(), sortTracks)
+          .flat()
+          .filter((t) => !t.offline)
+      : tab === "艺术家"
+        ? Array.from(groups.values(), (items) =>
+            groupAlbums(items, tr("未归档专辑")).flatMap((a) => a.tracks),
+          )
+            .flat()
+            .filter((t) => !t.offline)
+        : []
+    : folders
+      ? folderTracks.filter((t) => !t.offline)
+      : rows.filter((t): t is Track => !!t && !t.offline);
   const title = inArtistAlbum
     ? selectedArtistAlbum.title
     : folders && group
@@ -444,16 +462,23 @@ function MusicLibraryView({
             {tr("整理专辑")}
           </button>
         )}
-        {!showingGroups && rows.some((t) => t && !t.offline) && (
-          <button
-            className="btn primary"
-            onClick={() =>
-              p.start(rows.filter((t): t is Track => !!t && !t.offline))
-            }
-          >
-            <Play size={14} />
-            {tr("播放全部")}
-          </button>
+        {playableTracks.length > 0 && (
+          <>
+            <button
+              className="btn primary"
+              onClick={() => p.start(playableTracks, 0, true, "顺序")}
+            >
+              <Play size={14} />
+              {tr("播放全部")}
+            </button>
+            <button
+              className="btn"
+              onClick={() => p.shuffle(playableTracks)}
+            >
+              <Shuffle size={14} />
+              {tr("随机播放")}
+            </button>
+          </>
         )}
       </header>
       {folders && childFolders.size > 0 && (

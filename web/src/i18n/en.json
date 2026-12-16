@@ -511,6 +511,7 @@
   "重命名": "Rename",
   "整理专辑": "Edit album",
   "播放全部": "Play all",
+  "随机播放": "Shuffle play",
   "{0} 首": "{0} {0:track:tracks}",
   "{0} 张专辑": "{0} {0:album:albums}",
   "已失效的曲目": "Unavailable track",

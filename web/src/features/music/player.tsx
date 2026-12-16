@@ -22,9 +22,10 @@ import {
   quality,
   libraryQuery,
 } from "./api";
+import { shuffleTracks } from "./shuffle";
 
 type Entry = { key: number; track: Track };
-type Mode = "顺序" | "随机" | "单曲循环";
+export type Mode = "顺序" | "随机" | "单曲循环";
 export function MusicProvider({ children }: { children: ReactNode }) {
   const tr = useTranslation();
   const audio = useRef<HTMLAudioElement>(null);
@@ -91,13 +92,18 @@ export function MusicProvider({ children }: { children: ReactNode }) {
   function makeEntry(track: Track) {
     return { key: ++serial.current, track };
   }
-  function start(tracks: Track[], at = 0, open = true) {
+  function start(tracks: Track[], at = 0, open = true, nextMode?: Mode) {
     if (!tracks[at]) return;
     reset();
+    if (nextMode) setMode(nextMode);
     const entries = tracks.map(makeEntry);
     setQueue(entries);
     setKey(entries[at].key);
     if (open) router.push("/music/player");
+  }
+  function shuffle(tracks: Track[], open = true) {
+    if (!tracks.length) return;
+    start(shuffleTracks(tracks), 0, open, "随机");
   }
   function enqueue(track: Track, next = false) {
     if (!entry) {
@@ -415,6 +421,7 @@ export function MusicProvider({ children }: { children: ReactNode }) {
     compat,
     confirm: () => allow.current(),
     start,
+    shuffle,
     enqueue,
     jump,
     step,
@@ -448,7 +455,8 @@ type Player = {
   output: string;
   compat: Option | null;
   confirm: () => void;
-  start: (tracks: Track[], at?: number, open?: boolean) => void;
+  start: (tracks: Track[], at?: number, open?: boolean, mode?: Mode) => void;
+  shuffle: (tracks: Track[], open?: boolean) => void;
   enqueue: (t: Track, next?: boolean) => void;
   jump: (key: number) => void;
   step: (delta: number, automatic?: boolean) => void;
