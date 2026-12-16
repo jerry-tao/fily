@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "next start --hostname 127.0.0.1",
     "lint": "eslint .",
-    "test": "tsc tests/i18n.test.ts tests/upload.test.ts tests/file-paths.test.ts tests/source-changes.test.ts tests/music-shuffle.test.ts tests/file-sort.test.ts --outDir .next/tests --target es2022 --module commonjs --resolveJsonModule --esModuleInterop --skipLibCheck && node --test .next/tests/tests/i18n.test.js .next/tests/tests/upload.test.js .next/tests/tests/file-paths.test.js .next/tests/tests/source-changes.test.js .next/tests/tests/music-shuffle.test.js .next/tests/tests/file-sort.test.js",
+    "test": "tsc tests/i18n.test.ts tests/upload.test.ts tests/file-paths.test.ts tests/source-changes.test.ts tests/music-shuffle.test.ts tests/file-sort.test.ts tests/next-rewrites.test.ts --outDir .next/tests --target es2022 --module commonjs --resolveJsonModule --esModuleInterop --skipLibCheck && node --test .next/tests/tests/i18n.test.js .next/tests/tests/upload.test.js .next/tests/tests/file-paths.test.js .next/tests/tests/source-changes.test.js .next/tests/tests/music-shuffle.test.js .next/tests/tests/file-sort.test.js .next/tests/tests/next-rewrites.test.js",
     "typecheck": "next typegen && tsc --noEmit"
   },
   "dependencies": {
