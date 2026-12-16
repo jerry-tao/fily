@@ -2,6 +2,7 @@ package http
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"io"
@@ -528,7 +529,9 @@ var (
 // ErrorResponse returns a Error response with the code 500
 func ErrorResponse(err error, writer http.ResponseWriter) {
 	var he *Error
-	if errors.Is(err, fs.ErrBucketOffline) || errors.Is(err, fs.ErrFileChanging) {
+	if errors.Is(err, sql.ErrNoRows) {
+		jsonResponse(http.StatusNotFound, ErrNotFound, writer)
+	} else if errors.Is(err, fs.ErrBucketOffline) || errors.Is(err, fs.ErrFileChanging) {
 		jsonResponse(http.StatusConflict, NewHTTPError(409, 409, err.Error()), writer)
 	} else if errors.As(err, &he) {
 		jsonResponse(he.httpCode, he, writer)

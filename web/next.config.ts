@@ -17,6 +17,7 @@ const config: NextConfig = staticExport ? {
   },
 } : {
   devIndicators: false,
+  skipTrailingSlashRedirect: true,
   experimental: { proxyTimeout: 3_600_000 },
   async redirects() {
     return [
@@ -91,6 +92,9 @@ const config: NextConfig = staticExport ? {
         source: "/api/buckets/:id(\\d+)/:action(file|backup|encryption|marker|scan|sync)",
         destination: `${backend}/api/buckets/:id/:action`,
       },
+      { source: "/file", destination: `${backend}/file/` },
+      { source: "/file/", destination: `${backend}/file/` },
+      { source: "/file/:path*", destination: `${backend}/file/:path*` },
     ];
   },
 };

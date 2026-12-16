@@ -4,8 +4,9 @@ import path from "node:path";
 import test from "node:test";
 import nextConfig from "../next.config";
 
-test("Next.js rewrites proxy every documented File API /api/* route to backend", async () => {
+test("Next.js rewrites proxy every documented File API route to backend", async () => {
   const cfg = nextConfig("phase-production-server");
+  assert.equal(cfg.skipTrailingSlashRedirect, true);
   assert.equal(typeof cfg.rewrites, "function");
   const raw = await cfg.rewrites!();
   const rewrites = Array.isArray(raw) ? raw : [];
@@ -15,10 +16,10 @@ test("Next.js rewrites proxy every documented File API /api/* route to backend",
     "utf8",
   );
   const documentedPaths = new Set<string>();
-  for (const match of docsSource.matchAll(/FullPath:\s*"(\/api\/[^"]+)"/g)) {
+  for (const match of docsSource.matchAll(/FullPath:\s*"(\/[^"]+)"/g)) {
     documentedPaths.add(match[1]);
   }
-  assert.ok(documentedPaths.size > 0, "expected documented /api/* paths in file_api_docs.go");
+  assert.ok(documentedPaths.size > 0, "expected documented paths in file_api_docs.go");
 
   // Also ensure public docs endpoints are proxied.
   for (const extra of ["/api/openapi.json", "/api/docs", "/api/docs.md"]) {
@@ -26,8 +27,11 @@ test("Next.js rewrites proxy every documented File API /api/* route to backend",
   }
 
   for (const docPath of documentedPaths) {
-    // Convert OpenAPI path templates (e.g. /api/files/{id}) to sample concrete paths (/api/files/1).
-    const samplePath = docPath.replace(/\{[^}]+\}/g, "1");
+    // Convert OpenAPI path templates (e.g. /api/files/{id}, /file/{bucket}/{path}) to concrete paths.
+    const samplePath = docPath
+      .replace(/\{bucket\}/g, "docs")
+      .replace(/\{path\}/g, "notes/readme.md")
+      .replace(/\{[^}]+\}/g, "1");
     const matched = rewrites.some((rule) => {
       const pattern = "^" + rule.source
         .replace(/:([a-zA-Z0-9_]+)\(([^)]+)\)/g, "($2)")

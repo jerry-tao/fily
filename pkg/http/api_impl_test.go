@@ -348,6 +348,17 @@ func TestFileBrowserRootDuringInitialIndex(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, root.Files, 1)
 	require.Equal(t, dir.ID, root.Files[0].ID)
+
+	// Trailing slash, missing leading slash, and Windows separators normalize cleanly.
+	for _, variant := range []string{"/2024", "/2024/", "2024", "\\2024\\"} {
+		got, gotErr := api.FileByPath(bucket.ID, variant)
+		require.NoError(t, gotErr, variant)
+		require.Equal(t, dir.ID, got.ID, variant)
+	}
+	emptyRoot, err := api.FileByPath(bucket.ID, "")
+	require.NoError(t, err)
+	require.Equal(t, "/", emptyRoot.Path)
+
 	_, err = api.FileByPath(bucket.ID+1, "/")
 	require.ErrorIs(t, err, sql.ErrNoRows)
 }

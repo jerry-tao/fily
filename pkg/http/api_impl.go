@@ -5,7 +5,9 @@ import (
 	"database/sql"
 	"errors"
 	"os"
+	pathpkg "path"
 	"path/filepath"
+	"strings"
 
 	"github.com/jerry-tao/fily/pkg/db"
 	"github.com/jerry-tao/fily/pkg/eventbus"
@@ -111,7 +113,20 @@ func sumFileSizes(files []*db.File) int64 {
 	return total
 }
 
+func normalizeBucketFilePath(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || trimmed == "/" {
+		return "/"
+	}
+	cleaned := pathpkg.Clean("/" + strings.ReplaceAll(trimmed, "\\", "/"))
+	if cleaned == "." || cleaned == "" {
+		return "/"
+	}
+	return cleaned
+}
+
 func (a *apiImpl) FileByPath(bucketID int, path string) (*db.File, error) {
+	path = normalizeBucketFilePath(path)
 	info, err := a.db.GetFile(bucketID, path)
 	if path == "/" && errors.Is(err, sql.ErrNoRows) {
 		// The bucket already exists while its root file is still being indexed.
