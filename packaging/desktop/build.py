@@ -8,6 +8,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 from pathlib import Path
 from zipfile import ZipFile
@@ -17,7 +18,16 @@ from media import SOURCE, VIPS_VERSION, VIPS_WINDOWS, digest, stage_ffmpeg, stag
 from opencv_sdk import build_sdk, compiler_env, link_sdk, stage_licenses, stage_windows_runtime
 from verify_face import verify_worker
 from verify_media import verify_media
-from vips_sdk import build_macos_vips, check_image_libraries, check_macos_vips, link_macos_vips
+from vips_sdk import (
+    build_macos_vips,
+    build_unix_vips,
+    bundle_linux_libs,
+    check_image_libraries,
+    check_linux_vips,
+    check_macos_vips,
+    link_macos_vips,
+    link_unix_vips,
+)
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
@@ -47,7 +57,7 @@ def linker_flags(version, commit):
     return f"-ldflags=-s -w -X {pkg}.Commit={commit} -X {pkg}.buildVersion={version}"
 
 
-def web_export(work, commit, version):
+def web_export(work, commit, version, desktop=True):
     web = work / "web"
     web.mkdir()
     for name in ("package.json", "package-lock.json", "next.config.ts", "tsconfig.json"):
@@ -60,22 +70,24 @@ def web_export(work, commit, version):
     if not npm:
         sys.exit("Install Node.js and npm first.")
     run(npm, "ci", "--no-audit", "--no-fund", cwd=web)
+    mode = "FILY_DESKTOP_EXPORT" if desktop else "FILY_STATIC_EXPORT"
     run(npm, "run", "build", cwd=web,
-        env={**os.environ, "FILY_DESKTOP_EXPORT": "1", "FILY_BUILD_COMMIT": commit,
+        env={**os.environ, mode: "1", "FILY_BUILD_COMMIT": commit,
              "FILY_BUILD_VERSION": version})
     return web / "out"
 
 
-def stage_notices(media, env):
+def stage_notices(media, env, package="./cmd/desktop"):
     for name in ("LICENSE", "NOTICE"):
         shutil.copyfile(ROOT / name, media.parent / name)
     notices = media / "licenses"
+    notices.mkdir(parents=True, exist_ok=True)
     for name in ("LICENSE-yunet", "LICENSE-sface"):
         shutil.copyfile(ROOT / "pkg/face/models" / name, notices / name)
     # Collect licenses of Go modules actually used by this platform and build.
     fmt = "{{with .Module}}{{if not .Main}}{{.Path}}@{{.Version}}\t{{.Dir}}{{end}}{{end}}"
     modules = subprocess.check_output(["go", "list", "-deps", "-tags=faceopencv,customenv",
-                                       "-f", fmt, "./cmd/desktop"], cwd=ROOT, env=env, text=True)
+                                       "-f", fmt, package], cwd=ROOT, env=env, text=True)
     goroot = subprocess.check_output(["go", "env", "GOROOT"], cwd=ROOT, env=env, text=True).strip()
     with (notices / "Go.txt").open("wb") as out:
         out.write((Path(goroot) / "LICENSE").read_bytes())
@@ -206,10 +218,65 @@ def windows(work, dist, version, commit, test):
     return work / name, media
 
 
+def linux(work, dist, version, commit, test):
+    arch = {"x86_64": "x64", "amd64": "x64", "aarch64": "arm64", "arm64": "arm64"}[platform.machine()]
+    stage = work / "fily"
+    stage.mkdir()
+    shutil.copytree(dist, stage / "dist")
+    media = stage / "media"
+    media.mkdir()
+    env = compiler_env("linux")
+    heif_lib = stage_heif(work / "heif", media, CACHE, env, target="linux")
+    vips, env = build_unix_vips(work, media, CACHE, heif_lib, env, target="linux")
+    sdk = build_sdk(CACHE, "linux", env)
+    if test:
+        test_env = link_unix_vips(env, vips)
+        runtime_dirs = [str(vips / "lib"), str(heif_lib)]
+        if test_env.get("LD_LIBRARY_PATH"):
+            runtime_dirs.append(test_env["LD_LIBRARY_PATH"])
+        test_env["LD_LIBRARY_PATH"] = os.pathsep.join(runtime_dirs)
+        test_native(test_env)
+    stage_licenses(sdk, media)
+    stage_notices(media, env, package="./cmd/server")
+    build_env = link_unix_vips(link_sdk(env, sdk, "linux"), vips)
+    run("go", "build", "-tags=faceopencv,customenv", "-trimpath",
+        linker_flags(version, commit),
+        "-o", stage / "fily", "./cmd/server", env=build_env)
+    # The face worker uses the vips CLI for formats outside OpenCV's codecs, including HEIC.
+    shutil.copyfile(vips / "bin/vips", stage / "vips")
+    (stage / "vips").chmod(0o755)
+    binaries = [stage / "fily", stage / "vips"]
+    check_linux_vips(binaries, vips, heif_lib, extra_search=[sdk / "lib"])
+    lib_dir = stage / "lib"
+    bundle_linux_libs(binaries, lib_dir, [sdk / "lib", vips / "lib", heif_lib])
+    for prefix in ("libvips.so", "libheif.so", "libde265.so", "libopencv_world.so"):
+        if not any(lib_dir.glob(prefix + "*")):
+            raise ValueError(f"Missing packaged {prefix} in {lib_dir}")
+    check_image_libraries(media, lib_dir)
+    # Verify with upstream Jellyfin FFmpeg in a temporary copy without shipping FFmpeg in the archive.
+    verify_dir = work / "verify-linux"
+    shutil.copytree(stage, verify_dir)
+    stage_ffmpeg(verify_dir / "media", f"linux-{arch}", CACHE)
+    verify_app(verify_dir / "fily", version, commit)
+    name = f"{installer_prefix(version, commit)}-Linux-{arch}.tar.gz"
+    archive = work / name
+    with tarfile.open(archive, "w:gz") as tar:
+        tar.add(stage, arcname="fily")
+    return archive, media
+
+
 def media_sources(installer, media, target):
-    path = installer.with_name(installer.stem.removesuffix("-Setup") + "-media-sources.zip")
+    base = installer.name
+    for suffix in (".tar.gz", "-Setup.exe", ".exe", ".dmg"):
+        if base.endswith(suffix):
+            base = base.removesuffix(suffix)
+            break
+    path = installer.with_name(base + "-media-sources.zip")
+    archives = [vips_source(CACHE), *source_archives(CACHE, target)]
+    if target != "linux":
+        archives.insert(0, CACHE / SOURCE)
     with ZipFile(path, "w") as bundle:
-        for archive in [CACHE / SOURCE, vips_source(CACHE), *source_archives(CACHE, target)]:
+        for archive in archives:
             bundle.write(archive, archive.name)
         for name in ("LICENSE", "NOTICE"):
             bundle.write(ROOT / name, name)
@@ -218,34 +285,51 @@ def media_sources(installer, media, target):
         for notice in [*media.glob("FFmpeg.*"), *media.glob("versions.json")]:
             bundle.write(notice, notice.name)
         vips = VIPS_WINDOWS if target == "windows" else f"{VIPS_VERSION} (Meson, see vips_sdk.py)"
+        if target == "linux":
+            details = (
+                "Includes libvips, libheif, libde265 and Fily build scripts.\n"
+                "FFmpeg and FFprobe are not distributed inside the Linux archive; "
+                "install.sh and Docker fetch upstream Jellyfin FFmpeg directly.\n"
+                "This archive is partial. External libraries linked by libvips are not all included.\n"
+            )
+        else:
+            details = (
+                "Includes Jellyfin FFmpeg and its builder directory, libheif, libde265 and Fily build scripts.\n"
+                "See FFmpeg.README for release details and build configuration.\n"
+                "This archive is partial. External libraries linked by FFmpeg and libvips are not all included.\n"
+            )
         bundle.writestr("README.txt",
             f"Media sources for {installer.name}\nlibvips: {vips}\n\n"
-            "Includes Jellyfin FFmpeg and its builder directory, libheif, libde265 and Fily build scripts.\n"
-            "See FFmpeg.README for release details and build configuration.\n"
-            "This archive is partial. External libraries linked by FFmpeg and libvips are not all included.\n"
+            + details +
             "Review the corresponding sources and third-party license terms before redistribution.\n")
     return path
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("target", choices=("macos", "windows"))
+    parser.add_argument("target", choices=("macos", "windows", "linux"))
     parser.add_argument("--test", action="store_true", help="Run native Go tests with the build SDK.")
+    parser.add_argument("--dist", type=Path, help="Use a pre-exported web/out directory instead of running npm.")
     args = parser.parse_args()
     if args.target == "macos" and sys.platform != "darwin":
         parser.error("Build the DMG on macOS.")
+    if args.target == "linux" and not sys.platform.startswith("linux"):
+        parser.error("Build the Linux archive on Linux.")
     if args.test and args.target == "windows" and os.name != "nt":
         parser.error("Run the Windows tests on Windows.")
+    if args.dist and not (args.dist / "index.html").is_file():
+        parser.error(f"Missing index.html in --dist directory: {args.dist}")
     BUILD.mkdir(exist_ok=True)
-    commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+    commit = os.environ.get("FILY_BUILD_COMMIT") or subprocess.check_output(
+        ["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
     base = re.search(r'^const Version = "(\d+\.\d+\.\d+)"$', (ROOT / "pkg/pkg.go").read_text(), re.M)[1]
     version = build_version(base, commit, os.environ.get("FILY_DEV_RUN"))
     print(f"Building Fily {version} from {commit}", flush=True)
     # Keep Go files in unpacked third-party sources out of go test ./... during builds.
     with tempfile.TemporaryDirectory(dir=BUILD, prefix="_package-") as tmp:
         work = Path(tmp)
-        dist = web_export(work, commit, version)
-        build = {"macos": macos, "windows": windows}[args.target]
+        dist = args.dist.resolve() if args.dist else web_export(work, commit, version, desktop=(args.target != "linux"))
+        build = {"macos": macos, "windows": windows, "linux": linux}[args.target]
         installer, media = build(work, dist, version, commit, args.test)
         sources = media_sources(installer, media, args.target)
         for artifact in (installer, sources):

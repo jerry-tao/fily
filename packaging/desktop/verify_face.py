@@ -24,7 +24,7 @@ def verify_worker(binary):
     # Resolve the fixture before hiding all developer and package-manager executables.
     fixture = Path(module) / "images/face.jpg"
     env = {**os.environ, "PATH": str(Path(os.environ["SystemRoot"]) / "System32") if os.name == "nt" else "/usr/bin:/bin"}
-    for key in ("VIPSHOME", "DYLD_LIBRARY_PATH", "DYLD_FALLBACK_LIBRARY_PATH"):
+    for key in ("VIPSHOME", "DYLD_LIBRARY_PATH", "DYLD_FALLBACK_LIBRARY_PATH", "LD_LIBRARY_PATH"):
         env.pop(key, None)
     with tempfile.TemporaryDirectory() as tmp:
         folder = Path(tmp)

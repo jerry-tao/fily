@@ -40,8 +40,37 @@ Download the latest stable release below. See [GitHub Releases](https://github.c
 | --- | --- |
 | [Download for Windows x64 (.exe)](https://github.com/jerry-tao/fily/releases/latest/download/Fily-Windows-x64-Setup.exe) | Run the installer, then open Fily from the Start menu. |
 | [Download for Apple silicon Macs (.dmg)](https://github.com/jerry-tao/fily/releases/latest/download/Fily-macOS-arm64.dmg) | Open the disk image, drag `Fily.app` to Applications, then launch it. |
+| [Download for Linux x64 (.tar.gz)](https://github.com/jerry-tao/fily/releases/latest/download/Fily-Linux-x64.tar.gz) | Portable archive requiring no `apt`/`dnf`. Use the install script below to fetch it alongside upstream FFmpeg. |
 
 You only need the installer for your platform. Windows may warn that the installer is unsigned. Apple hasn't notarized the macOS app, so macOS may also warn that it cannot verify the developer.
+
+### Run on Linux
+
+**Option 1: Install script (recommended — direct access to host drives, no distro package manager needed)**
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/jerry-tao/fily/main/packaging/linux/install.sh | bash
+```
+
+The script detects your architecture, downloads and verifies the portable Linux archive (including `fily`, static workspace, `libvips`/`libheif`, and OpenCV face recognition), and fetches `ffmpeg` and `ffprobe` directly from upstream Jellyfin FFmpeg releases. Pass `--systemd` (for example `bash -s -- --systemd --listen 0.0.0.0:8000`) to register and start a systemd service, or `--uninstall` to remove Fily while keeping your data directory.
+
+To start manually:
+
+```sh
+~/.local/share/fily/fily --path ~/.fily --listen 127.0.0.1:8000
+```
+
+**Option 2: Docker quick start**
+
+```sh
+docker run -d --name fily \
+  -p 8000:8000 \
+  -v ./fily-data:/data \
+  -v /mnt/photos:/mnt/photos \
+  ghcr.io/jerry-tao/fily:latest
+```
+
+You can also use [docker-compose.yml](docker-compose.yml) at the repository root (with examples for mounting host drives and `/dev/dri` hardware transcoding), or build locally with `docker compose up -d --build`. Open `http://127.0.0.1:8000/` in your browser to create the administrator account.
 
 On first launch, Fily picks a free port on `127.0.0.1` and opens the workspace in your default browser. If the browser fails to open, enter the address shown in the dialog. The interface supports English and Simplified Chinese.
 

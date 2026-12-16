@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
@@ -12,17 +13,21 @@ from samples import ROOT, generate_samples
 from vips_sdk import check_image_libraries
 
 
-def verify_media(executable):
+def verify_media(executable, *, require_ffmpeg_notices=None):
     executable = executable.resolve(strict=True)
     app_bin = executable.parent
     windows = os.name == "nt"
-    media = app_bin / "media" if windows else app_bin.parent / "Resources/media"
+    macos = sys.platform == "darwin"
+    if require_ffmpeg_notices is None:
+        require_ffmpeg_notices = windows or macos
+    media = app_bin.parent / "Resources/media" if macos else app_bin / "media"
+    frameworks = None if windows else (app_bin.parent / "Frameworks" if macos else app_bin / "lib")
     system_path = str(Path(os.environ["SystemRoot"]) / "System32") if windows else "/usr/bin:/bin"
     # Mirror prepareMedia without inheriting any tools from the build machine.
     # On Windows the MinGW runtime DLLs live beside Fily.exe.
     path = os.pathsep.join([str(media / "bin"), str(app_bin), system_path])
     env = {**os.environ, "PATH": path, "VIPSHOME": str(media)}
-    for key in ("DYLD_LIBRARY_PATH", "DYLD_FALLBACK_LIBRARY_PATH", "LIBHEIF_PLUGIN_PATH"):
+    for key in ("DYLD_LIBRARY_PATH", "DYLD_FALLBACK_LIBRARY_PATH", "LD_LIBRARY_PATH", "LIBHEIF_PLUGIN_PATH"):
         env.pop(key, None)
 
     def run(tool, *args):
@@ -31,7 +36,7 @@ def verify_media(executable):
             path = app_bin / "vips"
         return subprocess.check_output([path, *args], env=env, timeout=60)
 
-    check_image_libraries(media, None if windows else app_bin.parent / "Frameworks")
+    check_image_libraries(media, frameworks)
     for name in ("LICENSE", "NOTICE"):
         if (media.parent / name).read_bytes() != (ROOT / name).read_bytes():
             raise ValueError(f"Missing or incorrect Fily {name}")
@@ -50,10 +55,11 @@ def verify_media(executable):
         if (not version.startswith(f"{name} version {VERSION.split('-')[0]}-Jellyfin ")
                 or "--enable-nonfree" in version or "version 3 of the License" not in license_text):
             raise ValueError(f"Unexpected {name} build: {version}\n{license_text}")
-    if "GNU GENERAL PUBLIC LICENSE" not in (media / "FFmpeg.LICENSE").read_text(encoding="utf-8"):
-        raise ValueError("Missing GPL license")
-    if VERSION not in (media / "FFmpeg.README").read_text(encoding="utf-8"):
-        raise ValueError("Incorrect FFmpeg source notice")
+    if require_ffmpeg_notices or (media / "FFmpeg.LICENSE").is_file():
+        if "GNU GENERAL PUBLIC LICENSE" not in (media / "FFmpeg.LICENSE").read_text(encoding="utf-8"):
+            raise ValueError("Missing GPL license")
+        if VERSION not in (media / "FFmpeg.README").read_text(encoding="utf-8"):
+            raise ValueError("Incorrect FFmpeg source notice")
 
     def codecs(path):
         result = run("ffprobe", "-v", "error", "-show_entries", "stream=codec_name", "-of", "json", path)

@@ -183,9 +183,129 @@ jobs:
             build/*.sha256
           if-no-files-found: error
 
+  package-linux:
+    needs: version
+    if: needs.version.outputs.tag != ''
+    runs-on: ubuntu-latest
+    container: ubuntu:22.04
+    steps:
+      - name: Install Linux build dependencies
+        run: |
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            build-essential ca-certificates cmake curl git meson ninja-build patchelf pkg-config python3 xz-utils \
+            libaom-dev libexif-dev libexpat1-dev libglib2.0-dev libjpeg-dev liblcms2-dev \
+            libpng-dev librsvg2-dev libtiff-dev libwebp-dev zlib1g-dev
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Restore compiled OpenCV SDK
+        id: opencv
+        uses: actions/cache/restore@v5
+        with:
+          path: build/desktop-cache/opencv-*-linux-*
+          key: opencv-ubuntu22.04-${{ runner.arch }}-${{ hashFiles('packaging/desktop/opencv.cmake', 'packaging/desktop/opencv_sdk.py') }}
+      - name: Build Linux archive and run native Go tests
+        env:
+          FILY_BUILD_COMMIT: ${{ github.sha }}
+          FILY_DEV_RUN: ${{ github.event_name == 'workflow_dispatch' && !inputs.draft && github.run_number || '' }}
+        run: python3 packaging/desktop/build.py linux --test
+      - name: Save OpenCV even when a later packaging step failed
+        if: >-
+          !cancelled() && steps.opencv.outputs.cache-hit != 'true' &&
+          hashFiles('build/desktop-cache/opencv-*-*/OpenCV.LICENSE') != ''
+        uses: actions/cache/save@v5
+        with:
+          path: build/desktop-cache/opencv-*-linux-*
+          key: ${{ steps.opencv.outputs.cache-primary-key }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Fily-linux
+          compression-level: 0
+          path: |
+            build/*.tar.gz
+            build/*-media-sources.zip
+            build/*.sha256
+          if-no-files-found: error
+
+  verify-linux:
+    needs: [version, package-linux]
+    if: needs.version.outputs.tag != ''
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: Fily-linux
+          path: linux-artifact
+      - name: Test install.sh and cross-distro portability in clean containers
+        run: |
+          set -euo pipefail
+          archive=$(ls linux-artifact/Fily-*-Linux-x64.tar.gz)
+          bash packaging/linux/install.sh \
+            --archive "$archive" \
+            --dir "$RUNNER_TEMP/fily-install" \
+            --data-dir "$RUNNER_TEMP/fily-data"
+          for image in ubuntu:22.04 debian:12-slim fedora:41; do
+            echo "=== Smoke testing portable bundle in ${image} ==="
+            docker run --rm -v "$RUNNER_TEMP/fily-install:/opt/fily:ro" "$image" bash -c '
+              set -euo pipefail
+              /opt/fily/fily --version
+              /opt/fily/vips --version
+              /opt/fily/media/bin/ffmpeg -version | head -n 1
+              /opt/fily/fily --path /tmp/data --listen 127.0.0.1:8000 >/tmp/fily.log 2>&1 &
+              pid=$!
+              trap "kill $pid 2>/dev/null || true" EXIT
+              ready=0
+              for _ in $(seq 1 30); do
+                if (exec 3<>/dev/tcp/127.0.0.1/8000) 2>/dev/null; then
+                  ready=1
+                  break
+                fi
+                kill -0 "$pid" 2>/dev/null
+                sleep 1
+              done
+              test "$ready" -eq 1
+              exec 3<>/dev/tcp/127.0.0.1/8000
+              printf "GET /api/auth/status HTTP/1.0\r\nHost: localhost\r\n\r\n" >&3
+              cat <&3 | grep -q "\"needsSetup\":true"
+              exec 3<>/dev/tcp/127.0.0.1/8000
+              printf "GET / HTTP/1.0\r\nHost: localhost\r\n\r\n" >&3
+              head -n 1 <&3 | grep -q "200 OK"
+            '
+          done
+      - name: Build and smoke test Docker release image
+        run: |
+          set -euo pipefail
+          ctx="$(mktemp -d)"
+          trap 'docker rm -f fily-smoke >/dev/null 2>&1 || true; rm -rf "$ctx"' EXIT
+          cp Dockerfile "$ctx/Dockerfile"
+          cp linux-artifact/Fily-*-Linux-x64.tar.gz "$ctx/Fily-Linux-x64.tar.gz"
+          docker build --target release --build-arg ARCHIVE=Fily-Linux-x64.tar.gz -t fily:smoke "$ctx"
+          docker run -d --name fily-smoke -p 127.0.0.1:18000:8000 fily:smoke
+          for _ in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:18000/api/auth/status | grep -q '"needsSetup":true'; then
+              break
+            fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:18000/api/auth/status | grep -q '"needsSetup":true'
+          curl -fsS -o /dev/null http://127.0.0.1:18000/
+
   release:
     if: github.event_name == 'push' || inputs.draft
-    needs: [version, package]
+    needs: [version, package, package-linux, verify-linux]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -197,7 +317,7 @@ jobs:
         with:
           pattern: Fily-*
           path: artifacts
-      - name: Verify both builds and prepare stable download names
+      - name: Verify all builds and prepare stable download names
         run: |
           set -euo pipefail
           mkdir release
@@ -221,8 +341,10 @@ jobs:
           stage windows Windows-x64-media-sources.zip
           stage macos macOS-arm64.dmg
           stage macos macOS-arm64-media-sources.zip
+          stage linux Linux-x64.tar.gz
+          stage linux Linux-x64-media-sources.zip
           (cd release && sha256sum --check --strict SHA256SUMS)
-      - name: Create draft with verified installers
+      - name: Create draft with verified builds
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -255,9 +377,9 @@ jobs:
           cat > notes.md <<EOF
           Fily 可以把重要的文件夹备份到不同硬盘，也可以在本机加密后交给网盘客户端同步。支持通过 WebDAV 接收手机照片。
 
-          **[下载 Windows x64 安装包 (.exe)]($download/Fily-Windows-x64-Setup.exe)** · **[下载 Apple 芯片 Mac 安装包 (.dmg)]($download/Fily-macOS-arm64.dmg)**
+          **[下载 Windows x64 安装包 (.exe)]($download/Fily-Windows-x64-Setup.exe)** · **[下载 Apple 芯片 Mac 安装包 (.dmg)]($download/Fily-macOS-arm64.dmg)** · **[下载 Linux x64 便携包 (.tar.gz)]($download/Fily-Linux-x64.tar.gz)**
 
-          只需下载对应系统的安装包。Windows 安装包未签名，macOS 应用未经 Apple 公证。可用 [SHA256SUMS]($download/SHA256SUMS) 校验下载文件。
+          Linux 也可使用安装脚本自动拉取本包和上游 Jellyfin FFmpeg，或使用 Docker 快速启动（见使用指南）。Windows 安装包未签名，macOS 应用未经 Apple 公证。可用 [SHA256SUMS]($download/SHA256SUMS) 校验下载文件。
 
           [使用指南]($source/README.md) · [English]($source/README.en.md) · [媒体组件及源码范围]($source/packaging/desktop/README.md) · [构建提交 ${GITHUB_SHA:0:8}]($GITHUB_SERVER_URL/$GH_REPO/commit/$GITHUB_SHA)
           EOF
@@ -265,6 +387,47 @@ jobs:
             --notes-file notes.md release/*)
           echo "### [Review Fily $TAG draft]($draft)" >> "$GITHUB_STEP_SUMMARY"
           gh release view "$TAG" --json isDraft,assets > draft.json
-          jq -e '.isDraft and (.assets | length == 5) and all(.assets[]; .state == "uploaded")' draft.json
+          jq -e '.isDraft and (.assets | length == 7) and all(.assets[]; .state == "uploaded")' draft.json
           jq -r '.assets[] | "\(.digest)  \(.name)"' draft.json | sort > uploaded.txt
           (cd release && sha256sum *) | sed 's/^/sha256:/' | sort | diff -u uploaded.txt -
+
+  docker:
+    if: github.event_name == 'push'
+    needs: [version, package-linux, verify-linux]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    env:
+      TAG: ${{ needs.version.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: Fily-linux
+          path: linux-artifact
+      - name: Build and push GHCR Docker image
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          image="ghcr.io/$(echo "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')"
+          version="${TAG#v}"
+          ctx="$(mktemp -d)"
+          trap 'rm -rf "$ctx"' EXIT
+          cp Dockerfile "$ctx/Dockerfile"
+          cp linux-artifact/Fily-*-Linux-x64.tar.gz "$ctx/Fily-Linux-x64.tar.gz"
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker build \
+            --target release \
+            --build-arg ARCHIVE=Fily-Linux-x64.tar.gz \
+            --label "org.opencontainers.image.source=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \
+            --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
+            --label "org.opencontainers.image.version=${version}" \
+            -t "${image}:${version}" \
+            -t "${image}:latest" \
+            "$ctx"
+          docker push "${image}:${version}"
+          docker push "${image}:latest"

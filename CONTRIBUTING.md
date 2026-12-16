@@ -38,6 +38,8 @@ npm run dev
 | macOS，当前 CPU 架构 | Xcode 命令行工具和下方 Homebrew 依赖 | `python3 packaging/desktop/build.py macos` |
 | Windows x64 | curl、CMake、Ninja、NSIS 3、64 位 MinGW-w64，确保 `gcc`、`g++`、`windres` 在 PATH 中 | `python packaging/desktop/build.py windows` |
 | 在 macOS 上交叉构建 Windows x64 | `brew install mingw-w64 nsis cmake ninja` | `python3 packaging/desktop/build.py windows` |
+| Linux（便携 `.tar.gz`，当前架构） | `build-essential pkg-config cmake meson ninja-build patchelf curl xz-utils` 及下方 `libvips` 开发库（推荐在 Ubuntu 22.04 容器中构建以兼顾旧版 glibc） | `python3 packaging/desktop/build.py linux` |
+| Docker 镜像 | Docker BuildKit | `docker build -t fily .` |
 
 在 Mac 上构建 DMG 前，先安装构建工具和图片格式依赖。打包脚本会从固定版本的源码编译 libvips，无需安装 Homebrew 的 `vips`。
 
@@ -89,6 +91,8 @@ Local builds require Go 1.23+, Node.js 22.13+, and Python 3.9+. Run the command 
 | macOS, current CPU architecture | Xcode Command Line Tools and the Homebrew packages below | `python3 packaging/desktop/build.py macos` |
 | Windows x64 | curl, CMake, Ninja, NSIS 3, and 64-bit MinGW-w64 with `gcc`, `g++`, and `windres` on PATH | `python packaging/desktop/build.py windows` |
 | Windows x64 from macOS | `brew install mingw-w64 nsis cmake ninja` | `python3 packaging/desktop/build.py windows` |
+| Linux (portable `.tar.gz`, current architecture) | `build-essential pkg-config cmake meson ninja-build patchelf curl xz-utils` and libvips dev headers (build in an Ubuntu 22.04 container for broad glibc compatibility) | `python3 packaging/desktop/build.py linux` |
+| Docker image | Docker BuildKit | `docker build -t fily .` |
 
 Before building a DMG, install the build tools and image format dependencies on your Mac. The build script compiles libvips from a pinned source release, so you can skip installing the Homebrew `vips` package.
 

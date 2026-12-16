@@ -17,6 +17,8 @@ SOURCE_URL = f"{JELLYFIN}/archive/refs/tags/v{VERSION}.tar.gz"
 PACKAGES = {
     "darwin-arm64": f"jellyfin-ffmpeg_{VERSION}_portable_macarm64-gpl.tar.xz",
     "darwin-x64": f"jellyfin-ffmpeg_{VERSION}_portable_mac64-gpl.tar.xz",
+    "linux-arm64": f"jellyfin-ffmpeg_{VERSION}_portable_linuxarm64-gpl.tar.xz",
+    "linux-x64": f"jellyfin-ffmpeg_{VERSION}_portable_linux64-gpl.tar.xz",
     "win32-x64": f"jellyfin-ffmpeg_{VERSION}_portable_win64-clang-gpl.zip",
 }
 VIPS_VERSION = "8.18.0"
@@ -27,6 +29,8 @@ HASHES = {
     SOURCE: "f8fefe98e57cb02b884bc67b843712071b7c652822b86786fd64da7e015e4078",
     PACKAGES["darwin-arm64"]: "d898cc819e7c4e9219d6410ddbdaada0838f14bec6ff89e283639915394cb43f",
     PACKAGES["darwin-x64"]: "d394180f1155f84857544a48a99869f5741ccc50c5a1f73d2797429a2b326448",
+    PACKAGES["linux-arm64"]: "6522585818059cc886363fb1dee86ac9b8579fec3b914337fb92974ef9eb9884",
+    PACKAGES["linux-x64"]: "1df84d04c4322902dba81c290508cdf3d89524d210b9fe03154bea6c4e3bfbb6",
     PACKAGES["win32-x64"]: "b65dd5011a80b5abec08bd559489cf188217238c8e38b5bf553504c974f5694d",
     VIPS_SOURCE: "b85ab92280c30d22f5c8fe2f68b809cddb7eaac437d8c33474475dac84ddc574",
     VIPS_WINDOWS: "11c65f05ee371a4f610f551609c48cb402d9188f74b9084a6562e624fce43577",
@@ -70,12 +74,13 @@ def unpack_tools(archive, binary):
     pending = {"ffmpeg", "ffprobe"}
     with tarfile.open(archive, "r|xz") as tar:
         for entry in tar:
-            if entry.name in pending and entry.isfile():
-                dest = binary / entry.name
+            name = Path(entry.name).name
+            if name in pending and entry.isfile():
+                dest = binary / name
                 with tar.extractfile(entry) as src, dest.open("wb") as out:
                     shutil.copyfileobj(src, out)
                 dest.chmod(0o755)
-                pending.remove(entry.name)
+                pending.remove(name)
     if pending:
         raise ValueError(f"Missing {sorted(pending)} in {archive.name}")
 

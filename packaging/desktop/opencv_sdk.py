@@ -65,6 +65,9 @@ def compiler_env(target):
         env.setdefault("CC", prefix + "gcc")
         env.setdefault("CXX", prefix + "g++")
         env.setdefault("WINDRES", prefix + "windres")
+    elif target == "linux":
+        env.setdefault("CC", "gcc")
+        env.setdefault("CXX", "g++")
     else:
         env.setdefault("CC", "clang")
         env.setdefault("CXX", "clang++")

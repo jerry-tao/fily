@@ -74,17 +74,40 @@ func AddLocalTools(dir string) error {
 	})
 }
 
+func bundledDir(name, bin, appDir string) string {
+	if name == "vips" && runtime.GOOS != "windows" {
+		return appDir
+	}
+	return bin
+}
+
 // UseBundled pins desktop tools to the installation even when the parent
 // process has set its own FFmpeg or vips paths.
 func UseBundled(bin, appDir string) error {
 	for _, name := range mediaTools() {
-		dir := bin
-		if name == "vips" && runtime.GOOS == "darwin" {
-			dir = appDir
-		}
+		dir := bundledDir(name, bin, appDir)
 		path, err := exec.LookPath(filepath.Join(dir, filename(name)))
 		if err != nil {
 			return err
+		}
+		if err := os.Setenv(variable(name), path); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// UseOptionalBundled wires any bundled media tools found beside a standalone
+// binary without overriding explicit *_PATH variables or failing if absent.
+func UseOptionalBundled(bin, appDir string) error {
+	for _, name := range mediaTools() {
+		if os.Getenv(variable(name)) != "" {
+			continue
+		}
+		dir := bundledDir(name, bin, appDir)
+		path, err := exec.LookPath(filepath.Join(dir, filename(name)))
+		if err != nil {
+			continue
 		}
 		if err := os.Setenv(variable(name), path); err != nil {
 			return err

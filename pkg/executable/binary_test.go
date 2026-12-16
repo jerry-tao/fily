@@ -45,7 +45,7 @@ func TestDesktopToolsIgnoreOverrides(t *testing.T) {
 	for _, name := range mediaTools() {
 		t.Setenv(variable(name), "unavailable")
 		dir := bin
-		if runtime.GOOS == "darwin" && name == "vips" {
+		if runtime.GOOS != "windows" && name == "vips" {
 			dir = app
 		}
 		want[name] = toolFile(t, dir, name)
@@ -57,4 +57,25 @@ func TestDesktopToolsIgnoreOverrides(t *testing.T) {
 	}
 	require.NoError(t, os.Remove(want["ffmpeg"]))
 	require.Error(t, UseBundled(bin, app))
+}
+
+func TestOptionalBundledTools(t *testing.T) {
+	app := t.TempDir()
+	bin := filepath.Join(app, "media", "bin")
+	for _, name := range mediaTools() {
+		t.Setenv(variable(name), "")
+	}
+	customFFmpeg := toolFile(t, t.TempDir(), "ffmpeg")
+	t.Setenv("FFMPEG_PATH", customFFmpeg)
+	toolFile(t, bin, "ffmpeg")
+	vipsDir := bin
+	if runtime.GOOS != "windows" {
+		vipsDir = app
+	}
+	bundledVips := toolFile(t, vipsDir, "vips")
+
+	require.NoError(t, UseOptionalBundled(bin, app))
+	require.Equal(t, customFFmpeg, Find("ffmpeg"))
+	require.Equal(t, bundledVips, Find("vips"))
+	require.Empty(t, os.Getenv("FFPROBE_PATH"))
 }

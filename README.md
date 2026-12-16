@@ -42,8 +42,37 @@ Fily 直接使用已有的文件夹，无需移动原文件。原件和未加密
 | --- | --- |
 | [下载 Windows x64（.exe）](https://github.com/jerry-tao/fily/releases/latest/download/Fily-Windows-x64-Setup.exe) | 运行安装程序，安装后从开始菜单启动。 |
 | [下载 macOS Apple 芯片版（.dmg）](https://github.com/jerry-tao/fily/releases/latest/download/Fily-macOS-arm64.dmg) | 打开磁盘映像，将 `Fily.app` 拖入「应用程序」后启动。 |
+| [下载 Linux x64 便携包（.tar.gz）](https://github.com/jerry-tao/fily/releases/latest/download/Fily-Linux-x64.tar.gz) | 免安装便携版，无需 `apt`/`dnf`，推荐用下方安装脚本自动下载本包与上游 FFmpeg。 |
 
 Windows 安装包尚未签名，macOS 应用未经 Apple 公证，系统可能会提示无法验证开发者。安装只需下载对应平台的一个文件。
+
+### 在 Linux 上安装与运行
+
+**方式一：安装脚本（推荐，直接访问宿主机任意硬盘，不依赖系统包管理器）**
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/jerry-tao/fily/main/packaging/linux/install.sh | bash
+```
+
+脚本会自动识别架构、下载并校验最新 Linux 便携包（含 `fily`、静态工作空间、`libvips`/`libheif` 和 OpenCV 人脸识别），并直接从上游 Jellyfin FFmpeg 拉取 `ffmpeg` 和 `ffprobe`。如需同时注册并启动 `systemd` 服务，可传 `--systemd`（如 `bash -s -- --systemd --listen 0.0.0.0:8000`）；卸载运行 `--uninstall`（不会删除数据目录）。
+
+安装后手动启动：
+
+```sh
+~/.local/share/fily/fily --path ~/.fily --listen 127.0.0.1:8000
+```
+
+**方式二：Docker 快速启动**
+
+```sh
+docker run -d --name fily \
+  -p 8000:8000 \
+  -v ./fily-data:/data \
+  -v /mnt/photos:/mnt/photos \
+  ghcr.io/jerry-tao/fily:latest
+```
+
+也可以直接使用仓库根目录的 [docker-compose.yml](docker-compose.yml)（支持挂载多块硬盘目录和 `/dev/dri` 核显转码），或从源码本地执行 `docker compose up -d --build`。启动后在浏览器打开 `http://127.0.0.1:8000/` 创建管理员账户。
 
 首次启动时，Fily 会在 `127.0.0.1` 上随机选择一个空闲端口，用默认浏览器打开工作空间。如果浏览器无法启动，请手动打开弹窗中的地址。界面支持简体中文和英文。
 

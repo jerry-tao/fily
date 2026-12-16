@@ -1,0 +1,17 @@
+services:
+  fily:
+    image: ghcr.io/jerry-tao/fily:latest
+    # 如需直接从当前仓库本地构建，取消下面注释并运行: docker compose up -d --build
+    # build: .
+    container_name: fily
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./fily-data:/data
+      # 按需挂载需要管理的宿主机硬盘或目录（左侧宿主机路径，右侧容器内路径）：
+      # - /mnt/photos:/mnt/photos
+      # - /mnt/backup:/mnt/backup
+    # 如需在 Linux 上使用 Intel / AMD 核显 VAAPI / QSV 硬件转码，取消下面注释：
+    # devices:
+    #   - /dev/dri:/dev/dri

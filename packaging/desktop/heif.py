@@ -28,13 +28,13 @@ SOURCES = {
 
 def source_archives(cache, target):
     for name, (base, sha) in SOURCES.items():
-        if target == "macos" and name in (AOM, WEBP):
-            continue  # Use the same dependencies as Homebrew libvips.
+        if target in ("macos", "linux") and name in (AOM, WEBP):
+            continue  # Use the build host's system libaom and libwebp.
         yield download(base, name + ".tar.gz", cache, sha256=sha)
 
 
-def stage_heif(work, media, cache, env, vips_archive=None):
-    target = "windows" if vips_archive else "macos"
+def stage_heif(work, media, cache, env, vips_archive=None, target=None):
+    target = target or ("windows" if vips_archive else "macos")
     work.mkdir()
     for archive in source_archives(cache, target):
         subprocess.run(["tar", "-xzf", archive, "-C", work], check=True)
@@ -43,10 +43,12 @@ def stage_heif(work, media, cache, env, vips_archive=None):
     if target == "macos":
         shared.extend([f"-DCMAKE_INSTALL_NAME_DIR={install / 'lib'}",
                        "-DCMAKE_SHARED_LINKER_FLAGS=-Wl,-headerpad_max_install_names"])
+    elif target == "linux":
+        shared.extend(["-DCMAKE_INSTALL_LIBDIR=lib", "-DCMAKE_INSTALL_RPATH=$ORIGIN"])
     # ENABLE_DECODER controls the standalone dec265 tool. The library always includes the decoder.
     cmake_install(work / DE265, work / "build-de265", install, target, env,
                   [*shared, "-DENABLE_DECODER=OFF", "-DENABLE_ENCODER=OFF", "-DENABLE_SDL=OFF"])
-    de265 = "libde265.dll.a" if vips_archive else "libde265.dylib"
+    de265 = {"windows": "libde265.dll.a", "macos": "libde265.dylib", "linux": "libde265.so"}[target]
     options = [
         *shared, "-DBUILD_TESTING=OFF", "-DWITH_EXAMPLES=OFF", "-DWITH_GDK_PIXBUF=OFF",
         "-DENABLE_PLUGIN_LOADING=OFF", "-DWITH_LIBDE265=ON", "-DWITH_X265=OFF",
@@ -54,6 +56,12 @@ def stage_heif(work, media, cache, env, vips_archive=None):
         "-DLIBDE265_INCLUDE_DIR=" + (install / "include").as_posix(),
         "-DLIBDE265_LIBRARY=" + (install / "lib" / de265).as_posix(),
     ]
+    if target == "linux":
+        options.extend([
+            "-DWITH_DAV1D=OFF", "-DWITH_SvtEnc=OFF", "-DWITH_RAV1E=OFF",
+            "-DWITH_FFMPEG_DECODER=OFF", "-DWITH_OpenJPEG_DECODER=OFF",
+            "-DWITH_OpenJPEG_ENCODER=OFF",
+        ])
     if vips_archive:
         with ZipFile(vips_archive) as archive:
             for name in ("libaom.lib", "libsharpyuv.lib"):

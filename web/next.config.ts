@@ -4,13 +4,17 @@ import { execFileSync } from "node:child_process";
 import { backend } from "./src/lib/backend";
 
 const desktop = process.env.FILY_DESKTOP_EXPORT === "1";
+const staticExport = desktop || process.env.FILY_STATIC_EXPORT === "1";
 
-const config: NextConfig = desktop ? {
+const config: NextConfig = staticExport ? {
   output: "export",
   trailingSlash: true,
-  // The Go service handles APIs and transfers in the installed application.
+  // The Go service handles APIs and transfers in packaged builds.
   pageExtensions: ["tsx"],
-  env: { NEXT_PUBLIC_FILY_DESKTOP: "1" },
+  env: {
+    NEXT_PUBLIC_FILY_STATIC: "1",
+    ...(desktop ? { NEXT_PUBLIC_FILY_DESKTOP: "1" } : {}),
+  },
 } : {
   devIndicators: false,
   experimental: { proxyTimeout: 3_600_000 },
