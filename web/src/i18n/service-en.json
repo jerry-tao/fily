@@ -230,6 +230,9 @@
   "上传解密失败（HTTP %d）": "Upload for decryption failed (HTTP {0})",
   "正在准备 %s": "Preparing {0}",
   "「%s」：%w": "“{0}”: {1}",
+  "文件已不存在": "File no longer exists",
+  "没有删除此文件的权限": "Permission denied to delete this file",
+  "删除文件失败": "Failed to delete file",
   "第 %d 季": "Season {0}",
   "第 %d 首": "Track {0}"
 }

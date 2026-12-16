@@ -498,6 +498,47 @@ func TestBucketFileLifecycle(t *testing.T) {
 		require.Contains(t, download.Header().Get("Content-Disposition"), "attachment")
 		require.Equal(t, data, download.Body.Bytes())
 	})
+
+	t.Run("delete file, folder, and error responses", func(t *testing.T) {
+		require.Equal(t, http.StatusOK, upload("folder/child.txt", []byte("nested"), false).Code)
+		require.Equal(t, http.StatusOK, upload("keep.txt", []byte("keep"), false).Code)
+
+		// Reject bucket root and protected paths.
+		rootResp := request(http.MethodDelete, "/file/docs", "", nil)
+		require.Equal(t, http.StatusBadRequest, rootResp.Code, rootResp.Body.String())
+		markerResp := request(http.MethodDelete, "/file/docs/"+fs.BucketMarkerName, "", nil)
+		require.Equal(t, http.StatusForbidden, markerResp.Code, markerResp.Body.String())
+		tmpResp := request(http.MethodDelete, "/file/docs/.tmp/staged", "", nil)
+		require.Equal(t, http.StatusForbidden, tmpResp.Code, tmpResp.Body.String())
+
+		// Delete a regular file.
+		delFile := request(http.MethodDelete, "/file/docs/notes.txt", "", nil)
+		require.Equal(t, http.StatusOK, delFile.Code, delFile.Body.String())
+		_, err := os.Stat(filepath.Join(location, "notes.txt"))
+		require.ErrorIs(t, err, os.ErrNotExist)
+
+		// Deleting again returns 404 with a JSON error payload.
+		missing := request(http.MethodDelete, "/file/docs/notes.txt", "", nil)
+		require.Equal(t, http.StatusNotFound, missing.Code, missing.Body.String())
+		var errBody Error
+		require.NoError(t, json.Unmarshal(missing.Body.Bytes(), &errBody))
+		require.Equal(t, "文件已不存在", errBody.Err)
+
+		// Delete a non-empty folder and verify descendants are removed while siblings remain.
+		delDir := request(http.MethodDelete, "/file/docs/folder", "", nil)
+		require.Equal(t, http.StatusOK, delDir.Code, delDir.Body.String())
+		_, err = os.Stat(filepath.Join(location, "folder"))
+		require.ErrorIs(t, err, os.ErrNotExist)
+		_, err = database.GetFile(bucket.ID, "/folder/child.txt")
+		require.Error(t, err)
+		require.FileExists(t, filepath.Join(location, "keep.txt"))
+
+		// Offline bucket returns 409 Conflict.
+		require.NoError(t, os.Remove(filepath.Join(location, fs.BucketMarkerName)))
+		offline := request(http.MethodDelete, "/file/docs/keep.txt", "", nil)
+		require.Equal(t, http.StatusConflict, offline.Code, offline.Body.String())
+		require.FileExists(t, filepath.Join(location, "keep.txt"))
+	})
 }
 
 func TestVideoPreviewServesRanges(t *testing.T) {

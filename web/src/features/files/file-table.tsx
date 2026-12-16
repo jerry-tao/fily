@@ -1,16 +1,83 @@
-import { ChevronRight, Download, Eye, FileSearch, Folder, FolderOpen, Music2 } from "lucide-react";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { ChevronRight, Download, Eye, FileSearch, Folder, FolderOpen, Music2, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
-import type { Bucket } from "@/features/buckets/api";
+import { Dialog } from "@/components/workspace";
+import { bucketsQuery, type Bucket } from "@/features/buckets/api";
 import { fileTrack } from "@/features/music/api";
 import { usePlayer } from "@/features/music/player";
 import { useTranslation } from "@/i18n/provider";
+import { RequestError } from "@/lib/api-client";
 import { formatBytes, formatTime } from "@/lib/format";
-import { transferUrl, type FileEntry } from "./api";
+import { deleteFile, transferUrl, type FileEntry } from "./api";
 import { FilePreview } from "./file-preview";
 
 export function directoryUrl(id: number, path: string) {
   return "/files?" + new URLSearchParams({ bucket: String(id), path });
+}
+
+function DeleteFileDialog({
+  file,
+  bucket,
+  close,
+  onDeleted,
+}: {
+  file: FileEntry;
+  bucket: Bucket;
+  close: () => void;
+  onDeleted: () => void;
+}) {
+  const tr = useTranslation();
+  const client = useQueryClient();
+  const invalidate = () =>
+    Promise.all([
+      client.invalidateQueries({ queryKey: ["directory", bucket.id] }),
+      client.invalidateQueries({ queryKey: ["file-search"] }),
+      client.invalidateQueries({ queryKey: bucketsQuery.queryKey }),
+      client.invalidateQueries({ queryKey: ["photo-library"] }),
+      client.invalidateQueries({ queryKey: ["people"] }),
+      client.invalidateQueries({ queryKey: ["media"] }),
+      client.invalidateQueries({ queryKey: ["music-library"] }),
+    ]);
+  const remove = useMutation({
+    mutationFn: () => deleteFile(bucket.name, file.path),
+    onSuccess: async () => {
+      await invalidate();
+      onDeleted();
+      close();
+    },
+    onError: (error) => {
+      if (error instanceof RequestError && error.status === 404) {
+        void invalidate();
+      }
+    },
+  });
+  return (
+    <Dialog title={file.isDir ? tr("删除文件夹") : tr("删除文件")} close={close} busy={remove.isPending}>
+      <p>
+        {file.isDir
+          ? tr("将从磁盘和 Fily 索引中永久删除文件夹「{0}」及其中的所有内容，此操作无法恢复。", file.name)
+          : tr("将从磁盘和 Fily 索引中永久删除「{0}」，此操作无法恢复。", file.name)}
+      </p>
+      <p className="path-cell">{bucket.name}{file.path}</p>
+      {Boolean(bucket.backups?.length) && (
+        <p>{tr("下次同步时，此更改也会同步到已配置的备份目标。")}</p>
+      )}
+      {remove.error && (
+        <p role="alert" className="error-text">
+          {tr.message(remove.error.message)}
+        </p>
+      )}
+      <div className="actions">
+        <button type="button" className="btn" onClick={close} disabled={remove.isPending}>
+          {tr("取消")}
+        </button>
+        <button type="button" className="btn danger" disabled={remove.isPending} onClick={() => remove.mutate()}>
+          {remove.isPending ? tr("正在删除…") : tr("永久删除")}
+        </button>
+      </div>
+    </Dialog>
+  );
 }
 
 export function FileTable({ entries, buckets, closeSearch }: {
@@ -20,7 +87,8 @@ export function FileTable({ entries, buckets, closeSearch }: {
 }) {
   const tr = useTranslation();
   const music = usePlayer();
-  const [preview, setPreview] = useState<{ file: FileEntry; bucket: string } | null>(null);
+  const [preview, setPreview] = useState<{ file: FileEntry; bucket: Bucket } | null>(null);
+  const [deleting, setDeleting] = useState<{ file: FileEntry; bucket: Bucket } | null>(null);
   const byId = new Map(buckets.map((bucket) => [bucket.id, bucket]));
   function availableBucket(file: FileEntry) {
     const bucket = byId.get(file.bucketId);
@@ -51,6 +119,7 @@ export function FileTable({ entries, buckets, closeSearch }: {
           <tbody>
             {entries.map((entry) => {
               const bucket = availableBucket(entry);
+              const offline = Boolean(bucket?.markerStatus && bucket.markerStatus !== "ready");
               const Icon = entry.isDir ? Folder : entry.playableAudio ? Music2 : entry.previewType ? Eye : FileSearch;
               const name = (
                 <>
@@ -69,15 +138,15 @@ export function FileTable({ entries, buckets, closeSearch }: {
                         {name}<ChevronRight size={13} />
                       </Link>
                     ) : entry.playableAudio ? (
-                      <button className="item-link file-preview-link" aria-label={tr("播放 {0}", entry.name)}
+                      <button type="button" className="item-link file-preview-link" aria-label={tr("播放 {0}", entry.name)}
                         onClick={() => play(entry)}>
                         {name}
                       </button>
                     ) : (
-                      <button className="item-link file-preview-link"
+                      <button type="button" className="item-link file-preview-link"
                         title={entry.previewType ? tr("预览") : tr("尝试以纯文本预览")}
                         aria-label={tr("预览 {0}", entry.name)}
-                        onClick={() => setPreview({ file: entry, bucket: bucket.name })}>
+                        onClick={() => setPreview({ file: entry, bucket })}>
                         {name}
                       </button>
                     )}
@@ -91,11 +160,25 @@ export function FileTable({ entries, buckets, closeSearch }: {
                   <td className="numeric">{entry.isDir ? "—" : formatBytes(entry.size)}</td>
                   <td className="numeric">{formatTime(entry.modTime, tr.locale)}</td>
                   <td>
-                    {!bucket ? <small>{tr("来源离线")}</small> : entry.isDir ? "—" : (
-                      <a className="icon-btn" title={tr("下载")} aria-label={tr("下载 {0}", entry.name)}
-                        download={entry.name} href={transferUrl(bucket.name, entry.path)}>
-                        <Download size={17} />
-                      </a>
+                    {!bucket ? <small>{tr("来源离线")}</small> : (
+                      <div className="row-actions">
+                        {!entry.isDir && (
+                          <a className="icon-btn" title={tr("下载")} aria-label={tr("下载 {0}", entry.name)}
+                            download={entry.name} href={transferUrl(bucket.name, entry.path)}>
+                            <Download size={17} />
+                          </a>
+                        )}
+                        <button
+                          type="button"
+                          className="icon-btn"
+                          title={offline ? tr("请先连接并核对存储桶目录") : tr("删除")}
+                          aria-label={tr("删除 {0}", entry.name)}
+                          disabled={offline}
+                          onClick={() => setDeleting({ file: entry, bucket })}
+                        >
+                          <Trash2 size={16} />
+                        </button>
+                      </div>
                     )}
                   </td>
                 </tr>
@@ -104,7 +187,27 @@ export function FileTable({ entries, buckets, closeSearch }: {
           </tbody>
         </table>
       </div>
-      {preview && <FilePreview {...preview} close={() => setPreview(null)} />}
+      {preview && (
+        <FilePreview
+          file={preview.file}
+          bucket={preview.bucket.name}
+          close={() => setPreview(null)}
+          onDelete={
+            preview.bucket.markerStatus && preview.bucket.markerStatus !== "ready"
+              ? undefined
+              : () => setDeleting(preview)
+          }
+        />
+      )}
+      {deleting && (
+        <DeleteFileDialog
+          {...deleting}
+          close={() => setDeleting(null)}
+          onDeleted={() => {
+            if (preview?.file.id === deleting.file.id) setPreview(null);
+          }}
+        />
+      )}
     </>
   );
 }

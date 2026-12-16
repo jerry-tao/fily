@@ -23,7 +23,9 @@ async function transfer(request: NextRequest, { params }: Params) {
     return Response.json({ error: "文件路径无效" }, { status: 400 });
   }
   const upload = request.method === "POST";
-  if (upload && request.headers.get("sec-fetch-site") === "cross-site") {
+  const read = request.method === "GET" || request.method === "HEAD";
+  const site = request.headers.get("sec-fetch-site");
+  if (!read && (site === "cross-site" || site === "same-site")) {
     return Response.json({ error: "请求来源无效" }, { status: 403 });
   }
   const target = new URL("/file/" + parts.map(encodeURIComponent).join("/"), backend);
@@ -31,13 +33,13 @@ async function transfer(request: NextRequest, { params }: Params) {
     target.searchParams.set("file", "/" + parts.join("/"));
     if (request.nextUrl.searchParams.get("overwrite") === "1") target.searchParams.set("overwrite", "1");
   }
-  if (!upload && request.nextUrl.searchParams.has("preview")) {
+  if (read && request.nextUrl.searchParams.has("preview")) {
     for (const key of ["preview", "track", "start"]) {
       const value = request.nextUrl.searchParams.get(key);
       if (value !== null) target.searchParams.set(key, value);
     }
   }
-  if (!upload && request.nextUrl.searchParams.has("music")) {
+  if (read && request.nextUrl.searchParams.has("music")) {
     for (const key of ["music", "version"]) target.searchParams.set(key, request.nextUrl.searchParams.get(key) || "");
   }
   const headers = sessionHeaders(request);
@@ -74,4 +76,4 @@ async function transfer(request: NextRequest, { params }: Params) {
   return new Response(request.method === "HEAD" ? null : upstream.body, { status: upstream.status, headers: resultHeaders });
 }
 
-export { transfer as GET, transfer as HEAD, transfer as POST };
+export { transfer as GET, transfer as HEAD, transfer as POST, transfer as DELETE };

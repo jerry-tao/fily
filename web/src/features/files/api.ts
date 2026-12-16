@@ -1,5 +1,5 @@
 import { queryOptions } from "@tanstack/react-query";
-import { request } from "@/lib/api-client";
+import { fetchResponse, request } from "@/lib/api-client";
 
 export type FileEntry = {
   id: number;
@@ -30,6 +30,13 @@ export function directoryQuery(bucketId: number, path: string) {
 export function transferUrl(bucket: string, path: string) {
   const parts = [bucket, ...path.split("/").filter(Boolean)].map(encodeURIComponent).join("/");
   return (process.env.NEXT_PUBLIC_FILY_DESKTOP === "1" ? "/file/" : "/transfers/") + parts;
+}
+
+export async function deleteFile(bucket: string, path: string) {
+  if (!path.split("/").filter(Boolean).length) {
+    throw new Error("文件路径无效");
+  }
+  await fetchResponse(transferUrl(bucket, path), { method: "DELETE" });
 }
 
 export function uploadFile(

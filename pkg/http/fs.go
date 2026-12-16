@@ -1,6 +1,7 @@
 package http
 
 import (
+	"database/sql"
 	"encoding/hex"
 	"errors"
 	"io"
@@ -123,17 +124,27 @@ func (s *FileService) PostFile(writer http.ResponseWriter, request *http.Request
 	s.handleUpload(request, writer)
 }
 
-// TODO why do we need a db anyway
-// TODO 返回的err不是404，而是500
 func (s *FileService) DeleteFile(writer http.ResponseWriter, request *http.Request) {
 	file := request.URL.Path
 	if file == "" || file == "/" {
-		writer.WriteHeader(http.StatusBadRequest)
+		jsonResponse(http.StatusBadRequest, Error{Code: http.StatusBadRequest, Err: "文件路径无效"}, writer)
 		return
 	}
 	err := fs.WithActor(s.fs, fileActor(request, "web")).RemoveAll(file)
 	if err != nil {
-		writer.WriteHeader(http.StatusInternalServerError)
+		switch {
+		case errors.Is(err, os.ErrNotExist), errors.Is(err, sql.ErrNoRows):
+			jsonResponse(http.StatusNotFound, Error{Code: http.StatusNotFound, Err: "文件已不存在"}, writer)
+		case errors.Is(err, fs.ErrBucketOffline):
+			jsonResponse(http.StatusConflict, Error{Code: http.StatusConflict, Err: err.Error()}, writer)
+		case errors.Is(err, os.ErrInvalid), errors.Is(err, fs.ErrInvalidPath):
+			jsonResponse(http.StatusBadRequest, Error{Code: http.StatusBadRequest, Err: "文件路径无效"}, writer)
+		case errors.Is(err, os.ErrPermission):
+			jsonResponse(http.StatusForbidden, Error{Code: http.StatusForbidden, Err: "没有删除此文件的权限"}, writer)
+		default:
+			log.Error("delete file: ", err)
+			jsonResponse(http.StatusInternalServerError, Error{Code: http.StatusInternalServerError, Err: "删除文件失败"}, writer)
+		}
 		return
 	}
 

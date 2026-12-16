@@ -1,6 +1,6 @@
 import { useTranslation } from "@/i18n/provider";
 import { useQuery } from "@tanstack/react-query";
-import { Download, FileQuestion, FileText } from "lucide-react";
+import { Download, FileQuestion, FileText, Trash2 } from "lucide-react";
 import Image from "next/image";
 import { useState } from "react";
 import { Dialog, Loading } from "@/components/workspace";
@@ -73,7 +73,17 @@ function FileTextPreview({ src, name }: { src: string; name: string }) {
   return <TextPreview query={query} name={name} />;
 }
 
-export function FilePreview({ file, bucket, close }: { file: FileEntry; bucket: string; close: () => void }) {
+export function FilePreview({
+  file,
+  bucket,
+  close,
+  onDelete,
+}: {
+  file: FileEntry;
+  bucket: string;
+  close: () => void;
+  onDelete?: () => void;
+}) {
   const tr = useTranslation();
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
   const original = transferUrl(bucket, file.path);
@@ -106,6 +116,11 @@ export function FilePreview({ file, bucket, close }: { file: FileEntry; bucket: 
         </div>
       )}
       <div className="actions">
+        {onDelete && (
+          <button type="button" className="btn" onClick={onDelete}>
+            <Trash2 size={16} />{tr("删除")}
+          </button>
+        )}
         <a className="btn" href={original} download={file.name}><Download size={16} />{tr("下载原文件")}</a>
       </div>
     </Dialog>

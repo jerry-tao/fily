@@ -59,7 +59,7 @@ func TestAuditWebAndDAV(t *testing.T) {
 		send(dav, r, 9, 201)
 	}
 	send(web, httptest.NewRequest("DELETE", "/docs/sub", nil), 7, 200)
-	send(web, httptest.NewRequest("DELETE", "/docs/sub", nil), 7, 500)
+	send(web, httptest.NewRequest("DELETE", "/docs/sub", nil), 7, 404)
 
 	data, err := os.ReadFile(filepath.Join(root, "logs", "audit.log"))
 	require.NoError(t, err)
