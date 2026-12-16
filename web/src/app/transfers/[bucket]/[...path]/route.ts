@@ -22,16 +22,30 @@ async function transfer(request: NextRequest, { params }: Params) {
   ) {
     return Response.json({ error: "文件路径无效" }, { status: 400 });
   }
-  const upload = request.method === "POST";
+  const isRename = request.method === "POST" && request.nextUrl.searchParams.has("rename");
+  const isMove = request.method === "POST" && request.nextUrl.searchParams.has("move");
+  const isDir = request.method === "POST" && request.nextUrl.searchParams.has("dir");
+  const upload = request.method === "POST" && !isRename && !isMove && !isDir;
   const read = request.method === "GET" || request.method === "HEAD";
   const site = request.headers.get("sec-fetch-site");
   if (!read && (site === "cross-site" || site === "same-site")) {
     return Response.json({ error: "请求来源无效" }, { status: 403 });
   }
-  const target = new URL("/file/" + parts.map(encodeURIComponent).join("/"), backend);
+  const target = new URL(
+    isRename || isMove || isDir ? "/file/" : "/file/" + parts.map(encodeURIComponent).join("/"),
+    backend,
+  );
   if (upload) {
     target.searchParams.set("file", "/" + parts.join("/"));
     if (request.nextUrl.searchParams.get("overwrite") === "1") target.searchParams.set("overwrite", "1");
+  } else if (isRename || isMove) {
+    target.searchParams.set(isRename ? "rename" : "move", "1");
+    target.searchParams.set("source", "/" + parts.join("/"));
+    const dest = request.nextUrl.searchParams.get("file");
+    if (dest !== null) target.searchParams.set("file", dest);
+  } else if (isDir) {
+    target.searchParams.set("dir", "1");
+    target.searchParams.set("file", "/" + parts.join("/"));
   }
   if (read && request.nextUrl.searchParams.has("preview")) {
     for (const key of ["preview", "track", "start"]) {
@@ -47,7 +61,7 @@ async function transfer(request: NextRequest, { params }: Params) {
   }
   const headers = sessionHeaders(request);
   headers.set("Accept-Encoding", "identity");
-  for (const name of ["content-type", "content-length", "range", "if-range"]) {
+  for (const name of upload ? ["content-type", "content-length"] : read ? ["range", "if-range"] : []) {
     const value = request.headers.get(name);
     if (value) headers.set(name, value);
   }

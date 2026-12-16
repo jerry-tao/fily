@@ -200,7 +200,7 @@ export function FilesPage() {
   const path = useSearchParams().get("path") || "/";
   return (
     <>
-      <PageHeading title={tr("文件浏览")} description={tr("浏览存储桶目录，预览、上传、下载或删除文件。")} />
+      <PageHeading title={tr("文件浏览")} description={tr("浏览存储桶目录，预览、上传、下载、重命名、移动或删除文件。")} />
       <BucketWorkspace>
         {(bucket) => <Directory key={bucket.id + ":" + path} bucket={bucket} path={path} />}
       </BucketWorkspace>

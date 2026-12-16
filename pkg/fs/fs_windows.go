@@ -107,3 +107,7 @@ func openStableFile(filename string) (*os.File, error) {
 	}
 	return os.NewFile(uintptr(handle), filename), nil
 }
+
+func isCrossDeviceError(err error) bool {
+	return errors.Is(err, windows.ERROR_NOT_SAME_DEVICE)
+}

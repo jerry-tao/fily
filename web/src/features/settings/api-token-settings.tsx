@@ -370,7 +370,7 @@ export function APITokenSettings() {
                 <div>
                   <strong>{tr("写入接口（仅 write）")}</strong>
                   <code>
-                    POST /file/?file=/&#123;bucket&#125;/&#123;path&#125; · POST /file/?dir&amp;file=... · POST /file/?copy|move&amp;source=...&amp;file=... · DELETE /file/&#123;bucket&#125;/&#123;path&#125;
+                    POST /file/?file=/&#123;bucket&#125;/&#123;path&#125; · POST /file/?dir&amp;file=... · POST /file/?copy|move|rename&amp;source=...&amp;file=... · DELETE /file/&#123;bucket&#125;/&#123;path&#125;
                   </code>
                 </div>
               </div>

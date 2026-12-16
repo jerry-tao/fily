@@ -1,6 +1,6 @@
 import { useTranslation } from "@/i18n/provider";
 import { useQuery } from "@tanstack/react-query";
-import { Download, FileQuestion, FileText, Trash2 } from "lucide-react";
+import { Download, FileQuestion, FileText, FolderInput, Pencil, Trash2 } from "lucide-react";
 import Image from "next/image";
 import { useState } from "react";
 import { Dialog, Loading } from "@/components/workspace";
@@ -77,11 +77,15 @@ export function FilePreview({
   file,
   bucket,
   close,
+  onRename,
+  onMove,
   onDelete,
 }: {
   file: FileEntry;
   bucket: string;
   close: () => void;
+  onRename?: () => void;
+  onMove?: () => void;
   onDelete?: () => void;
 }) {
   const tr = useTranslation();
@@ -116,6 +120,16 @@ export function FilePreview({
         </div>
       )}
       <div className="actions">
+        {onRename && (
+          <button type="button" className="btn" onClick={onRename}>
+            <Pencil size={16} />{tr("重命名")}
+          </button>
+        )}
+        {onMove && (
+          <button type="button" className="btn" onClick={onMove}>
+            <FolderInput size={16} />{tr("移动到")}
+          </button>
+        )}
         {onDelete && (
           <button type="button" className="btn" onClick={onDelete}>
             <Trash2 size={16} />{tr("删除")}

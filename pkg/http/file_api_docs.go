@@ -266,22 +266,23 @@ func buildFileAPISpec() []fileAPIRoute {
 			FullPath:    "/file/",
 			OperationID: "mutateFile",
 			Tag:         "Files",
-			Summary:     "Upload file, create directory, copy, or move",
-			Description: "Performs file write operations under a bucket. By default uploads a multipart file (`file` form field) to the target virtual path `/{bucket}/{path}`. Pass `dir` to create a directory, or `copy` / `move` with `source` to copy or move an entry.",
+			Summary:     "Upload file, create directory, copy, move, or rename",
+			Description: "Performs file write operations under a bucket. By default uploads a multipart file (`file` form field) to the target virtual path `/{bucket}/{path}`. Pass `dir` to create a directory, `copy` with `source` to copy, `move` with `source` to move into an existing target directory, or `rename` with `source` to rename within the same directory.",
 			Permission:  db.TokenPermWrite,
 			Params: []docParam{
-				{Name: "file", In: "query", Required: true, Type: "string", Description: "Target virtual path `/{bucket}/{path}`", Example: "/docs/notes/new.txt"},
+				{Name: "file", In: "query", Required: true, Type: "string", Description: "Target virtual path `/{bucket}/{path}` (for `move`, the existing destination directory `/{bucket}` or `/{bucket}/{dir}`)", Example: "/docs/notes/new.txt"},
 				{Name: "overwrite", In: "query", Required: false, Type: "string", Enum: []string{"1"}, Description: "Upload only: set to `1` to overwrite an existing file (otherwise returns `409`)"},
 				{Name: "dir", In: "query", Required: false, Type: "string", Description: "Present to create directory at `file` instead of uploading"},
 				{Name: "copy", In: "query", Required: false, Type: "string", Description: "Present to copy `source` to `file`"},
-				{Name: "move", In: "query", Required: false, Type: "string", Description: "Present to move/rename `source` to `file`"},
-				{Name: "source", In: "query", Required: false, Type: "string", Description: "Source virtual path `/{bucket}/{path}` (required for `copy` and `move`)"},
+				{Name: "move", In: "query", Required: false, Type: "string", Description: "Present to move `source` into existing destination directory `file`"},
+				{Name: "rename", In: "query", Required: false, Type: "string", Description: "Present to rename `source` to exact target path `file` within the same directory"},
+				{Name: "source", In: "query", Required: false, Type: "string", Description: "Source virtual path `/{bucket}/{path}` (required for `copy`, `move`, and `rename`)"},
 				{Name: "Content-Checksum", In: "header", Required: false, Type: "string", Description: "Optional hex-encoded checksum to verify uploaded content"},
 			},
 			RequestBody: &docRequestBody{
 				Required:    false,
 				ContentType: "multipart/form-data",
-				Description: "Required for file uploads (omit when using `dir`, `copy`, or `move`).",
+				Description: "Required for file uploads (omit when using `dir`, `copy`, `move`, or `rename`).",
 				Schema: map[string]any{
 					"type": "object",
 					"properties": map[string]any{
@@ -296,10 +297,11 @@ func buildFileAPISpec() []fileAPIRoute {
 			},
 			Responses: []docResponse{
 				{Status: "200", Description: "Operation succeeded"},
-				{Status: "400", Description: "Invalid or incomplete multipart upload"},
+				{Status: "400", Description: "Invalid path, name, or incomplete multipart upload", ContentType: "application/json", Model: Error{}},
 				{Status: "401", Description: "Missing or invalid API key", ContentType: "application/json", Model: Error{}},
-				{Status: "403", Description: "API key is read-only", ContentType: "application/json", Model: Error{}},
-				{Status: "409", Description: "Target file already exists (when `overwrite` is not `1`)"},
+				{Status: "403", Description: "API key is read-only or path is protected", ContentType: "application/json", Model: Error{}},
+				{Status: "404", Description: "Source entry or target directory not found", ContentType: "application/json", Model: Error{}},
+				{Status: "409", Description: "Target already exists or bucket is offline", ContentType: "application/json", Model: Error{}},
 			},
 			Example: `curl -X POST -H "Authorization: Bearer <TOKEN>" -F "file=@local.txt" "{base}/file/?file=/docs/local.txt&overwrite=1"`,
 		},
@@ -308,7 +310,7 @@ func buildFileAPISpec() []fileAPIRoute {
 			FullPath:    "/file/",
 			OperationID: "mutateFilePut",
 			Tag:         "Files",
-			Summary:     "Upload file, create directory, copy, or move (PUT alias)",
+			Summary:     "Upload file, create directory, copy, move, or rename (PUT alias)",
 			Description: "Identical to `POST /file/`.",
 			Permission:  db.TokenPermWrite,
 			Params: []docParam{
@@ -589,7 +591,7 @@ func renderFileAPIMarkdown(serverURL string) string {
 	fmt.Fprintf(&b, "- **Base URL**: `%s`\n", serverURL)
 	fmt.Fprintf(&b, "- **OpenAPI 3.1**: `%s/api/openapi.json`\n", serverURL)
 	fmt.Fprintf(&b, "- **Authentication**: `Authorization: Bearer <API_TOKEN>`\n")
-	fmt.Fprintf(&b, "- **Permissions**: `read` (buckets, listings, search, events, download/preview) · `write` (includes `read` plus upload, mkdir, copy, move, delete)\n")
+	fmt.Fprintf(&b, "- **Permissions**: `read` (buckets, listings, search, events, download/preview) · `write` (includes `read` plus upload, mkdir, copy, move, rename, delete)\n")
 	fmt.Fprintf(&b, "- **Scope**: File APIs only. System settings, sync keys, audit logs, token management, WebDAV, and media libraries are not accessible with API keys.\n\n")
 
 	fmt.Fprintf(&b, "## Endpoints\n\n")

@@ -2,6 +2,7 @@ package http
 
 import (
 	"bytes"
+	"context"
 	"encoding/hex"
 	"encoding/json"
 	"image/jpeg"
@@ -10,6 +11,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -652,4 +654,179 @@ func TestUploadStreamsDirectlyToBucketTmp(t *testing.T) {
 	osTmpEntries, err = os.ReadDir(osTmp)
 	require.NoError(t, err)
 	require.Empty(t, osTmpEntries)
+}
+
+func TestFileRenameAndMoveHTTP(t *testing.T) {
+	database, err := db.Initialize(t.TempDir())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, database.Close()) })
+	filesystem := fs.NewFS(database)
+	service := New()
+	service.Register("/api/", NewAPIService(NewAPIImpl(database)))
+	service.Register("/file/", NewFileService(filesystem))
+
+	doReq := func(method, target string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(method, target, nil)
+		resp := httptest.NewRecorder()
+		service.router.ServeHTTP(resp, req)
+		return resp
+	}
+	createBucket := func(name string) db.Bucket {
+		t.Helper()
+		loc := filepath.Join(t.TempDir(), name)
+		raw, err := json.Marshal(db.Bucket{Name: name, Location: loc})
+		require.NoError(t, err)
+		req := httptest.NewRequest(http.MethodPost, "/api/buckets", bytes.NewReader(raw))
+		req.Header.Set("Content-Type", "application/json")
+		resp := httptest.NewRecorder()
+		service.router.ServeHTTP(resp, req)
+		require.Equal(t, http.StatusOK, resp.Code, resp.Body.String())
+		var b db.Bucket
+		require.NoError(t, json.Unmarshal(resp.Body.Bytes(), &b))
+		require.NoError(t, filesystem.IndexBucket(b.Name))
+		return b
+	}
+	docs := createBucket("docs")
+	archive := createBucket("archive")
+
+	writeFile := func(vpath, content string) {
+		t.Helper()
+		f, err := filesystem.Create(vpath)
+		require.NoError(t, err)
+		_, err = f.Write([]byte(content))
+		require.NoError(t, err)
+		require.NoError(t, f.Close())
+	}
+
+	writeFile("/docs/notes.txt", "hello")
+	writeFile("/docs/conflict.txt", "keep")
+	require.NoError(t, filesystem.MkdirAll("/docs/folder/sub", 0o755))
+	writeFile("/docs/folder/sub/item.txt", "nested")
+
+	notesOrig, err := database.GetFile(docs.ID, "/notes.txt")
+	require.NoError(t, err)
+
+	renameURL := func(src, dst string) string {
+		q := url.Values{}
+		q.Set("rename", "1")
+		q.Set("source", src)
+		q.Set("file", dst)
+		return "/file/?" + q.Encode()
+	}
+	moveURL := func(src, dst string) string {
+		q := url.Values{}
+		q.Set("move", "1")
+		q.Set("source", src)
+		q.Set("file", dst)
+		return "/file/?" + q.Encode()
+	}
+	parseErr := func(resp *httptest.ResponseRecorder) Error {
+		t.Helper()
+		var e Error
+		require.NoError(t, json.Unmarshal(resp.Body.Bytes(), &e), resp.Body.String())
+		return e
+	}
+
+	// Rename validation errors.
+	r := doReq(http.MethodPost, renameURL("/docs/notes.txt", "/docs/folder/notes.txt"))
+	require.Equal(t, http.StatusBadRequest, r.Code)
+	require.Equal(t, "重命名只能在同一目录内进行", parseErr(r).Err)
+
+	r = doReq(http.MethodPost, renameURL("/docs/notes.txt", "/docs/bad:name.txt"))
+	require.Equal(t, http.StatusBadRequest, r.Code)
+	require.Equal(t, "请输入有效的文件或文件夹名称", parseErr(r).Err)
+
+	r = doReq(http.MethodPost, renameURL("/docs/notes.txt", "/docs/notes.txt"))
+	require.Equal(t, http.StatusBadRequest, r.Code)
+	require.Equal(t, "新名称与原名称相同", parseErr(r).Err)
+
+	r = doReq(http.MethodPost, renameURL("/docs/missing.txt", "/docs/new.txt"))
+	require.Equal(t, http.StatusNotFound, r.Code)
+	require.Equal(t, "源文件或文件夹已不存在", parseErr(r).Err)
+
+	// Rename conflicts (both existing file and existing folder must return 409).
+	r = doReq(http.MethodPost, renameURL("/docs/notes.txt", "/docs/conflict.txt"))
+	require.Equal(t, http.StatusConflict, r.Code)
+	require.Equal(t, "当前目录已存在同名文件或文件夹", parseErr(r).Err)
+
+	r = doReq(http.MethodPost, renameURL("/docs/notes.txt", "/docs/folder"))
+	require.Equal(t, http.StatusConflict, r.Code)
+	require.Equal(t, "当前目录已存在同名文件或文件夹", parseErr(r).Err)
+	require.FileExists(t, filepath.Join(docs.Location, "notes.txt"))
+
+	// Rename file succeeds and preserves file ID.
+	r = doReq(http.MethodPost, renameURL("/docs/notes.txt", "/docs/renamed.md"))
+	require.Equal(t, http.StatusOK, r.Code, r.Body.String())
+	renamedRow, err := database.GetFile(docs.ID, "/renamed.md")
+	require.NoError(t, err)
+	require.Equal(t, notesOrig.ID, renamedRow.ID)
+	require.Equal(t, ".md", renamedRow.Ext)
+
+	// Case-only rename succeeds.
+	r = doReq(http.MethodPost, renameURL("/docs/renamed.md", "/docs/Renamed.md"))
+	require.Equal(t, http.StatusOK, r.Code, r.Body.String())
+	renamedRow, err = database.GetFile(docs.ID, "/Renamed.md")
+	require.NoError(t, err)
+	require.Equal(t, notesOrig.ID, renamedRow.ID)
+
+	// Move error cases.
+	r = doReq(http.MethodPost, moveURL("/docs/folder", "/docs/folder/sub"))
+	require.Equal(t, http.StatusBadRequest, r.Code)
+	require.Equal(t, "不能将文件夹移动到自身或其子目录中", parseErr(r).Err)
+
+	r = doReq(http.MethodPost, moveURL("/docs/Renamed.md", "/docs"))
+	require.Equal(t, http.StatusBadRequest, r.Code)
+	require.Equal(t, "目标目录与当前位置相同", parseErr(r).Err)
+
+	r = doReq(http.MethodPost, moveURL("/docs/Renamed.md", "/docs/nonexistent"))
+	require.Equal(t, http.StatusNotFound, r.Code)
+	require.Equal(t, "目标目录已不存在", parseErr(r).Err)
+
+	r = doReq(http.MethodPost, moveURL("/docs/Renamed.md", "/docs/conflict.txt"))
+	require.Equal(t, http.StatusBadRequest, r.Code)
+	require.Equal(t, "目标路径不是文件夹", parseErr(r).Err)
+
+	// Move file into subfolder, then back to bucket root.
+	r = doReq(http.MethodPost, moveURL("/docs/Renamed.md", "/docs/folder"))
+	require.Equal(t, http.StatusOK, r.Code, r.Body.String())
+	movedRow, err := database.GetFile(docs.ID, "/folder/Renamed.md")
+	require.NoError(t, err)
+	require.Equal(t, notesOrig.ID, movedRow.ID)
+
+	// Move conflict when target directory already has an entry with the same name.
+	writeFile("/docs/Renamed.md", "existing")
+	r = doReq(http.MethodPost, moveURL("/docs/folder/Renamed.md", "/docs"))
+	require.Equal(t, http.StatusConflict, r.Code)
+	require.Equal(t, "目标目录中已存在同名文件或文件夹", parseErr(r).Err)
+
+	// Move folder across buckets to archive root.
+	itemOrig, err := database.GetFile(docs.ID, "/folder/sub/item.txt")
+	require.NoError(t, err)
+	r = doReq(http.MethodPost, moveURL("/docs/folder", "/archive"))
+	require.Equal(t, http.StatusOK, r.Code, r.Body.String())
+	movedItem, err := database.GetFile(archive.ID, "/folder/sub/item.txt")
+	require.NoError(t, err)
+	require.Equal(t, itemOrig.ID, movedItem.ID)
+	require.Equal(t, archive.ID, movedItem.BucketID)
+	require.FileExists(t, filepath.Join(archive.Location, "folder", "sub", "item.txt"))
+
+	// File event records cross-bucket move.
+	events, err := database.ListFileEvents(context.Background(), db.FileEventQuery{
+		After: 0,
+		Types: []string{db.FileEventMoved},
+	})
+	require.NoError(t, err)
+	require.NotEmpty(t, events.Events)
+	last := events.Events[len(events.Events)-1]
+	require.Equal(t, "docs", last.FromBucket)
+	require.Equal(t, "/folder", last.FromPath)
+	require.Equal(t, "archive", last.Bucket)
+	require.Equal(t, "/folder", last.Path)
+
+	// Offline destination bucket returns 409 Conflict.
+	require.NoError(t, os.Remove(filepath.Join(archive.Location, fs.BucketMarkerName)))
+	r = doReq(http.MethodPost, moveURL("/docs/conflict.txt", "/archive"))
+	require.Equal(t, http.StatusConflict, r.Code)
+	require.FileExists(t, filepath.Join(docs.Location, "conflict.txt"))
 }

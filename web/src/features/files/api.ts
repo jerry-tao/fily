@@ -1,5 +1,8 @@
 import { queryOptions } from "@tanstack/react-query";
 import { fetchResponse, request } from "@/lib/api-client";
+import { joinDirectoryPath, parentBucketPath, validateEntryName, virtualPath } from "./file-paths";
+
+export { joinDirectoryPath, parentBucketPath, validateEntryName, virtualPath };
 
 export type FileEntry = {
   id: number;
@@ -27,9 +30,12 @@ export function directoryQuery(bucketId: number, path: string) {
   });
 }
 
+const directTransfer =
+  process.env.NEXT_PUBLIC_FILY_STATIC === "1" || process.env.NEXT_PUBLIC_FILY_DESKTOP === "1";
+
 export function transferUrl(bucket: string, path: string) {
   const parts = [bucket, ...path.split("/").filter(Boolean)].map(encodeURIComponent).join("/");
-  return (process.env.NEXT_PUBLIC_FILY_DESKTOP === "1" ? "/file/" : "/transfers/") + parts;
+  return (directTransfer ? "/file/" : "/transfers/") + parts;
 }
 
 export async function deleteFile(bucket: string, path: string) {
@@ -37,6 +43,58 @@ export async function deleteFile(bucket: string, path: string) {
     throw new Error("文件路径无效");
   }
   await fetchResponse(transferUrl(bucket, path), { method: "DELETE" });
+}
+
+export async function renameFile(bucket: string, sourcePath: string, newName: string) {
+  const segments = sourcePath.split("/").filter(Boolean);
+  if (!segments.length) {
+    throw new Error("文件路径无效");
+  }
+  const trimmed = newName.trim();
+  const invalid = validateEntryName(trimmed);
+  if (invalid) {
+    throw new Error(invalid);
+  }
+  const directory = parentBucketPath(sourcePath);
+  const nextPath = joinDirectoryPath(directory, trimmed);
+  const target = virtualPath(bucket, nextPath);
+  const url = directTransfer
+    ? "/file/?" + new URLSearchParams({ rename: "1", source: virtualPath(bucket, sourcePath), file: target })
+    : transferUrl(bucket, sourcePath) + "?" + new URLSearchParams({ rename: "1", file: target });
+  await fetchResponse(url, { method: "POST" });
+  return nextPath;
+}
+
+export async function moveFile(
+  sourceBucket: string,
+  sourcePath: string,
+  targetBucket: string,
+  targetDirectory: string,
+) {
+  const segments = sourcePath.split("/").filter(Boolean);
+  if (!segments.length) {
+    throw new Error("文件路径无效");
+  }
+  const target = virtualPath(targetBucket, targetDirectory);
+  const url = directTransfer
+    ? "/file/?" + new URLSearchParams({ move: "1", source: virtualPath(sourceBucket, sourcePath), file: target })
+    : transferUrl(sourceBucket, sourcePath) + "?" + new URLSearchParams({ move: "1", file: target });
+  await fetchResponse(url, { method: "POST" });
+  return joinDirectoryPath(targetDirectory, segments[segments.length - 1]);
+}
+
+export async function createBucketFolder(bucket: string, parentDirectory: string, name: string) {
+  const trimmed = name.trim();
+  const invalid = validateEntryName(trimmed);
+  if (invalid) {
+    throw new Error(invalid);
+  }
+  const nextPath = joinDirectoryPath(parentDirectory, trimmed);
+  const url = directTransfer
+    ? "/file/?" + new URLSearchParams({ dir: "1", file: virtualPath(bucket, nextPath) })
+    : transferUrl(bucket, nextPath) + "?dir=1";
+  await fetchResponse(url, { method: "POST" });
+  return nextPath;
 }
 
 export function uploadFile(
@@ -50,7 +108,7 @@ export function uploadFile(
   body.append("file", file);
   const url = new URL(transferUrl(bucket, directory + "/" + file.name), window.location.origin);
   if (overwrite) url.searchParams.set("overwrite", "1");
-  if (process.env.NEXT_PUBLIC_FILY_DESKTOP === "1") {
+  if (directTransfer) {
     url.searchParams.set("file", decodeURIComponent(url.pathname.slice("/file".length)));
   }
   return new Promise<void>((resolve, reject) => {

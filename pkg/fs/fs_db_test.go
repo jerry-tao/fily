@@ -6,7 +6,9 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -625,4 +627,142 @@ func TestCopyHandlesInvalidTargetPath(t *testing.T) {
 	sourceFile.Close()
 	err = tf.Copy(source, target)
 	assert.Error(t, err)
+}
+
+func TestRenameExactFileFolderAndCaseOnly(t *testing.T) {
+	tf, root := newTestFS(t)
+	store := tf.(*fsDB).db
+	renamer := tf.(StrictRenamer)
+	b, err := store.GetBucketByName("test")
+	require.NoError(t, err)
+
+	// Create files and nested folder.
+	f, err := tf.Create("/test/notes.txt")
+	require.NoError(t, err)
+	_, err = f.Write([]byte("hello"))
+	require.NoError(t, err)
+	require.NoError(t, f.Close())
+
+	f2, err := tf.Create("/test/other.txt")
+	require.NoError(t, err)
+	_, err = f2.Write([]byte("keep"))
+	require.NoError(t, err)
+	require.NoError(t, f2.Close())
+
+	require.NoError(t, tf.MkdirAll("/test/folder", 0o755))
+	cf, err := tf.Create("/test/folder/child.txt")
+	require.NoError(t, err)
+	_, err = cf.Write([]byte("nested"))
+	require.NoError(t, err)
+	require.NoError(t, cf.Close())
+
+	origFile, err := store.GetFile(b.ID, "/notes.txt")
+	require.NoError(t, err)
+	origDir, err := store.GetFile(b.ID, "/folder")
+	require.NoError(t, err)
+	origChild, err := store.GetFile(b.ID, "/folder/child.txt")
+	require.NoError(t, err)
+
+	// Cannot overwrite existing file or descend into existing directory.
+	require.ErrorIs(t, renamer.RenameExact("/test/notes.txt", "/test/other.txt"), os.ErrExist)
+	require.ErrorIs(t, renamer.RenameExact("/test/notes.txt", "/test/folder"), os.ErrExist)
+	require.ErrorIs(t, renamer.RenameExact("/test/notes.txt", "/test/notes.txt"), ErrSamePath)
+
+	// Rename file preserves file ID and updates extension.
+	require.NoError(t, renamer.RenameExact("/test/notes.txt", "/test/readme.md"))
+	renamed, err := store.GetFile(b.ID, "/readme.md")
+	require.NoError(t, err)
+	require.Equal(t, origFile.ID, renamed.ID)
+	require.Equal(t, "readme.md", renamed.Name)
+	require.Equal(t, ".md", renamed.Ext)
+	data, err := os.ReadFile(filepath.Join(root, "readme.md"))
+	require.NoError(t, err)
+	require.Equal(t, "hello", string(data))
+
+	// Case-only rename of a file succeeds on both case-sensitive and case-insensitive filesystems.
+	require.NoError(t, renamer.RenameExact("/test/readme.md", "/test/Readme.MD"))
+	cased, err := store.GetFile(b.ID, "/Readme.MD")
+	require.NoError(t, err)
+	require.Equal(t, origFile.ID, cased.ID)
+	require.Equal(t, "Readme.MD", cased.Name)
+	require.Equal(t, ".md", cased.Ext)
+
+	// Rename folder updates descendants and preserves IDs.
+	require.NoError(t, renamer.RenameExact("/test/folder", "/test/archive"))
+	renamedDir, err := store.GetFile(b.ID, "/archive")
+	require.NoError(t, err)
+	require.Equal(t, origDir.ID, renamedDir.ID)
+	renamedChild, err := store.GetFile(b.ID, "/archive/child.txt")
+	require.NoError(t, err)
+	require.Equal(t, origChild.ID, renamedChild.ID)
+	require.Equal(t, "/archive", renamedChild.Directory)
+
+	// Case-only rename of a folder updates folder and children.
+	require.NoError(t, renamer.RenameExact("/test/archive", "/test/Archive"))
+	casedDir, err := store.GetFile(b.ID, "/Archive")
+	require.NoError(t, err)
+	require.Equal(t, origDir.ID, casedDir.ID)
+	casedChild, err := store.GetFile(b.ID, "/Archive/child.txt")
+	require.NoError(t, err)
+	require.Equal(t, origChild.ID, casedChild.ID)
+	require.Equal(t, "/Archive", casedChild.Directory)
+}
+
+func TestMoveCrossBucketProtectionAndCrossDeviceFallback(t *testing.T) {
+	tf, root1 := newTestFS(t)
+	store := tf.(*fsDB).db
+	b1, err := store.GetBucketByName("test")
+	require.NoError(t, err)
+	b2, err := store.GetBucketByName("test2")
+	require.NoError(t, err)
+
+	require.NoError(t, tf.MkdirAll("/test/sub/deep", 0o755))
+	f, err := tf.Create("/test/sub/deep/doc.txt")
+	require.NoError(t, err)
+	_, err = f.Write([]byte("cross-bucket-content"))
+	require.NoError(t, err)
+	require.NoError(t, f.Close())
+
+	origDir, err := store.GetFile(b1.ID, "/sub")
+	require.NoError(t, err)
+	origFile, err := store.GetFile(b1.ID, "/sub/deep/doc.txt")
+	require.NoError(t, err)
+
+	// Cannot move folder into itself or its descendant, or into its current directory.
+	require.ErrorIs(t, tf.Move("/test/sub", "/test/sub"), ErrMoveIntoSelf)
+	require.ErrorIs(t, tf.Move("/test/sub", "/test/sub/deep"), ErrMoveIntoSelf)
+	require.ErrorIs(t, tf.Move("/test/sub", "/test"), ErrSamePath)
+
+	// Simulate EXDEV on cross-bucket direct rename (Unix only; Windows uses ERROR_NOT_SAME_DEVICE).
+	if runtime.GOOS != "windows" {
+		origRename := renameFile
+		t.Cleanup(func() { renameFile = origRename })
+		renameFile = func(oldpath, newpath string) error {
+			if strings.HasPrefix(oldpath, root1) && strings.HasPrefix(newpath, b2.Location) {
+				return &os.LinkError{Op: "rename", Old: oldpath, New: newpath, Err: syscall.EXDEV}
+			}
+			return origRename(oldpath, newpath)
+		}
+	}
+
+	// Move directory tree across buckets to bucket2 root.
+	require.NoError(t, tf.Move("/test/sub", "/test2"))
+	movedDir, err := store.GetFile(b2.ID, "/sub")
+	require.NoError(t, err)
+	require.Equal(t, origDir.ID, movedDir.ID)
+	movedFile, err := store.GetFile(b2.ID, "/sub/deep/doc.txt")
+	require.NoError(t, err)
+	require.Equal(t, origFile.ID, movedFile.ID)
+	require.Equal(t, b2.ID, movedFile.BucketID)
+	require.Equal(t, "/sub/deep", movedFile.Directory)
+
+	_, err = os.Stat(filepath.Join(root1, "sub"))
+	require.ErrorIs(t, err, os.ErrNotExist)
+	got, err := os.ReadFile(filepath.Join(b2.Location, "sub", "deep", "doc.txt"))
+	require.NoError(t, err)
+	require.Equal(t, "cross-bucket-content", string(got))
+
+	// Conflict check when destination already exists.
+	require.NoError(t, tf.MkdirAll("/test/sub", 0o755))
+	require.ErrorIs(t, tf.Move("/test/sub", "/test2"), os.ErrExist)
 }

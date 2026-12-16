@@ -1,7 +1,9 @@
 package fs
 
 import (
+	"database/sql"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path"
@@ -47,7 +49,12 @@ func WithActor(files FileSystem, actor audit.Actor) FileSystem {
 	return files
 }
 
-var ErrInvalidPath = errors.New("invalid path")
+var (
+	ErrInvalidPath    = errors.New("invalid path")
+	ErrSamePath       = fmt.Errorf("source and target are identical: %w", os.ErrInvalid)
+	ErrMoveIntoSelf   = fmt.Errorf("cannot move a directory into itself: %w", os.ErrInvalid)
+	ErrTargetNotExist = fmt.Errorf("target directory does not exist: %w", os.ErrNotExist)
+)
 
 func (fs *fsDB) Rename(source, target string) error {
 	// Other filesystem callers can pass an existing directory as a container.
@@ -55,6 +62,10 @@ func (fs *fsDB) Rename(source, target string) error {
 		target = path.Join(target, path.Base(source))
 	}
 	return fs.renameTree(source, target, true, false)
+}
+
+func (fs *fsDB) RenameExact(source, target string) error {
+	return fs.renameTree(source, target, false, false)
 }
 
 func (fs *fsDB) OpenFile(name string, flag int, perm os.FileMode) (File, error) {
@@ -228,77 +239,51 @@ func (fs *fsDB) Copy(source string, target string) (err error) {
 	return out.Close()
 }
 
-// If move target MUST exists and must be a directory.
-// It's not rename.
-func (fs *fsDB) Move(source string, target string) (err error) {
-	event := audit.File(fs.actor, "move", path.Join(target, path.Base(source)))
-	event.From = source
-	defer func() { event.Record(err) }()
-	sourceBucket, err := fs.bucket(source)
+// Move moves source (file or directory) into an existing target directory.
+// It does not rename the moved entry or overwrite an existing destination.
+func (fs *fsDB) Move(source string, target string) error {
+	src, err := fs.transferTarget(source, false)
 	if err != nil {
+		event := audit.File(fs.actor, "move", target)
+		event.From = source
+		event.Record(err)
 		return err
 	}
-	sourceFile, err := sourceBucket.Stat(source)
+	dstDir, err := fs.transferTarget(target, true)
 	if err != nil {
+		if errors.Is(err, os.ErrNotExist) || errors.Is(err, sql.ErrNoRows) {
+			err = ErrTargetNotExist
+		}
+		event := audit.File(fs.actor, "move", target)
+		event.From = source
+		event.Record(err)
 		return err
 	}
-	targetBucket, err := fs.bucket(target)
+	targetStat, err := os.Stat(dstDir.disk)
 	if err != nil {
+		if os.IsNotExist(err) {
+			err = ErrTargetNotExist
+		}
+		event := audit.File(fs.actor, "move", target)
+		event.BucketID = dstDir.bucket.bucket.ID
+		event.From = source
+		event.Record(err)
 		return err
 	}
-	targetFile, err := targetBucket.Stat(target)
-	if err != nil {
-		return err
-	}
-
-	if !targetFile.IsDir() {
-		return &os.PathError{
+	if !targetStat.IsDir() {
+		err = &os.PathError{
 			Op:   "move",
 			Path: target,
 			Err:  syscall.ENOTDIR,
 		}
-	}
-	dst := filepath.Join(targetFile.AbsPath(), sourceFile.Name())
-	event.BucketID = targetBucket.bucket.ID
-	if IsBucketMarker(targetBucket.bucket.Location, dst) {
-		return os.ErrPermission
-	}
-	err = os.Rename(sourceFile.AbsPath(), dst)
-	if err != nil {
+		event := audit.File(fs.actor, "move", target)
+		event.BucketID = dstDir.bucket.bucket.ID
+		event.From = source
+		event.Record(err)
 		return err
 	}
-	if audit.Enabled() {
-		event.After = indexedState(sourceFile.(*dbs).file)
-	}
-	event.Status = "index_failed"
-
-	files, _, err := fs.db.ListFile(targetBucket.bucket.ID, "", sourceBucket.cleanName(source), 0, 0)
-	if err != nil {
-		return err
-	}
-
-	for _, file := range files {
-		// f.Path = "/source.txt"
-		// /
-		//
-		file.Path = strings.Replace(file.Path, path.Dir(sourceBucket.cleanName(source)), sourceBucket.cleanName(target)+Sep, 1)
-		file.Directory = path.Dir(file.Path)
-		file.BucketID = targetBucket.bucket.ID
-		err = fs.db.UpdateFile(file)
-		if err != nil {
-			return err
-		}
-	}
-
-	event.Status = "success"
-	srcFile := sourceFile.(*dbs).file
-	moved := fileEventFromIndexed(db.FileEventMoved, fs.actor.Source, targetBucket.bucket, srcFile)
-	moved.Path = normalizeEventPath(targetBucket.cleanName(path.Join(target, path.Base(source))))
-	moved.FromBucketID = sourceBucket.bucket.ID
-	moved.FromBucket = sourceBucket.bucket.Name
-	moved.FromPath = normalizeEventPath(sourceBucket.cleanName(source))
-	recordFileEvents(fs.db, moved)
-	return nil
+	dstPath := "/" + dstDir.bucket.bucket.Name + path.Join(dstDir.index.Path, path.Base(src.index.Path))
+	return fs.renameTree(source, dstPath, false, false)
 }
 
 func (fs *fsDB) WalkFile(root string, walkFn filepath.WalkFunc) error {
@@ -451,7 +436,7 @@ func (fs *fsDB) trackUpload(name string, f File, err error) {
 
 func (fs *fsDB) bucket(name string) (*dbb, error) {
 	paths := strings.Split(strings.TrimPrefix(name, "/"), Sep)
-	if len(paths) == 0 {
+	if len(paths) == 0 || paths[0] == "" {
 		return nil, ErrInvalidPath
 	}
 	b, err := fs.db.GetBucketByName(paths[0])

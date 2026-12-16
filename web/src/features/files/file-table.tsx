@@ -1,15 +1,16 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { ChevronRight, Download, Eye, FileSearch, Folder, FolderOpen, Music2, Trash2 } from "lucide-react";
+import { ChevronRight, Download, Eye, FileSearch, Folder, FolderInput, FolderOpen, Music2, Pencil, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 import { Dialog } from "@/components/workspace";
-import { bucketsQuery, type Bucket } from "@/features/buckets/api";
+import type { Bucket } from "@/features/buckets/api";
 import { fileTrack } from "@/features/music/api";
 import { usePlayer } from "@/features/music/player";
 import { useTranslation } from "@/i18n/provider";
 import { RequestError } from "@/lib/api-client";
 import { formatBytes, formatTime } from "@/lib/format";
 import { deleteFile, transferUrl, type FileEntry } from "./api";
+import { invalidateFileQueries, MoveFileDialog, RenameFileDialog } from "./file-dialogs";
 import { FilePreview } from "./file-preview";
 
 export function directoryUrl(id: number, path: string) {
@@ -29,16 +30,7 @@ function DeleteFileDialog({
 }) {
   const tr = useTranslation();
   const client = useQueryClient();
-  const invalidate = () =>
-    Promise.all([
-      client.invalidateQueries({ queryKey: ["directory", bucket.id] }),
-      client.invalidateQueries({ queryKey: ["file-search"] }),
-      client.invalidateQueries({ queryKey: bucketsQuery.queryKey }),
-      client.invalidateQueries({ queryKey: ["photo-library"] }),
-      client.invalidateQueries({ queryKey: ["people"] }),
-      client.invalidateQueries({ queryKey: ["media"] }),
-      client.invalidateQueries({ queryKey: ["music-library"] }),
-    ]);
+  const invalidate = () => invalidateFileQueries(client);
   const remove = useMutation({
     mutationFn: () => deleteFile(bucket.name, file.path),
     onSuccess: async () => {
@@ -88,6 +80,8 @@ export function FileTable({ entries, buckets, closeSearch }: {
   const tr = useTranslation();
   const music = usePlayer();
   const [preview, setPreview] = useState<{ file: FileEntry; bucket: Bucket } | null>(null);
+  const [renaming, setRenaming] = useState<{ file: FileEntry; bucket: Bucket } | null>(null);
+  const [moving, setMoving] = useState<{ file: FileEntry; bucket: Bucket } | null>(null);
   const [deleting, setDeleting] = useState<{ file: FileEntry; bucket: Bucket } | null>(null);
   const byId = new Map(buckets.map((bucket) => [bucket.id, bucket]));
   function availableBucket(file: FileEntry) {
@@ -171,6 +165,26 @@ export function FileTable({ entries, buckets, closeSearch }: {
                         <button
                           type="button"
                           className="icon-btn"
+                          title={offline ? tr("请先连接并核对存储桶目录") : tr("重命名")}
+                          aria-label={tr("重命名 {0}", entry.name)}
+                          disabled={offline}
+                          onClick={() => setRenaming({ file: entry, bucket })}
+                        >
+                          <Pencil size={16} />
+                        </button>
+                        <button
+                          type="button"
+                          className="icon-btn"
+                          title={offline ? tr("请先连接并核对存储桶目录") : tr("移动到")}
+                          aria-label={tr("移动 {0}", entry.name)}
+                          disabled={offline}
+                          onClick={() => setMoving({ file: entry, bucket })}
+                        >
+                          <FolderInput size={16} />
+                        </button>
+                        <button
+                          type="button"
+                          className="icon-btn"
                           title={offline ? tr("请先连接并核对存储桶目录") : tr("删除")}
                           aria-label={tr("删除 {0}", entry.name)}
                           disabled={offline}
@@ -192,11 +206,47 @@ export function FileTable({ entries, buckets, closeSearch }: {
           file={preview.file}
           bucket={preview.bucket.name}
           close={() => setPreview(null)}
+          onRename={
+            preview.bucket.markerStatus && preview.bucket.markerStatus !== "ready"
+              ? undefined
+              : () => setRenaming(preview)
+          }
+          onMove={
+            preview.bucket.markerStatus && preview.bucket.markerStatus !== "ready"
+              ? undefined
+              : () => setMoving(preview)
+          }
           onDelete={
             preview.bucket.markerStatus && preview.bucket.markerStatus !== "ready"
               ? undefined
               : () => setDeleting(preview)
           }
+        />
+      )}
+      {renaming && (
+        <RenameFileDialog
+          {...renaming}
+          close={() => setRenaming(null)}
+          onRenamed={({ name, path }) => {
+            if (preview?.file.id !== renaming.file.id) return;
+            const prevExt = preview.file.name.includes(".") ? preview.file.name.slice(preview.file.name.lastIndexOf(".")).toLowerCase() : "";
+            const nextExt = name.includes(".") ? name.slice(name.lastIndexOf(".")).toLowerCase() : "";
+            if (prevExt === nextExt) {
+              setPreview({ ...preview, file: { ...preview.file, name, path } });
+            } else {
+              setPreview(null);
+            }
+          }}
+        />
+      )}
+      {moving && (
+        <MoveFileDialog
+          {...moving}
+          buckets={buckets}
+          close={() => setMoving(null)}
+          onMoved={() => {
+            if (preview?.file.id === moving.file.id) setPreview(null);
+          }}
         />
       )}
       {deleting && (

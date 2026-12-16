@@ -3,6 +3,7 @@ package fs
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/jerry-tao/fily/pkg/audit"
 	"github.com/jerry-tao/fily/pkg/db"
+	"github.com/jerry-tao/fily/pkg/log"
 	"golang.org/x/net/webdav"
 )
 
@@ -77,15 +79,20 @@ func (fs *fsDB) transferTarget(name string, allowRoot bool) (davTarget, error) {
 // must wait for the compensating disk rename before they can replace a path.
 var publishMu sync.Mutex
 var treeRevision atomic.Uint64
+var renameFile = os.Rename
 
 // Keep the old tree on the same volume until both the disk rename and SQLite
 // commit succeed. If recovery itself fails, retain the backup for recovery.
 func (dst davTarget) publish(incoming string, movedFrom *db.FileTreePath, files []*db.File, overwrite, replaceTree bool, event *audit.Event, onCommit func(existed bool)) error {
-	return dst.bucket.install(incoming, dst.disk, overwrite, replaceTree, event, func(publish func() error) error {
+	return dst.publishEntry(incoming, nil, "", movedFrom, files, overwrite, replaceTree, false, event, onCommit)
+}
+
+func (dst davTarget) publishEntry(incoming string, srcBucket *dbb, srcOriginal string, movedFrom *db.FileTreePath, files []*db.File, overwrite, replaceTree, sameEntry bool, event *audit.Event, onCommit func(existed bool)) error {
+	return dst.bucket.installEntry(incoming, dst.disk, srcBucket, srcOriginal, overwrite, replaceTree, sameEntry, event, func(publish func() error) error {
 		if err := dst.bucket.db.PublishFileTree(dst.index, movedFrom, files, publish); err != nil {
 			return err
 		}
-		if audit.Enabled() {
+		if audit.Enabled() && event != nil {
 			if current, err := dst.bucket.db.GetFile(dst.index.BucketID, dst.index.Path); err == nil {
 				event.After = indexedState(current)
 			}
@@ -95,6 +102,10 @@ func (dst davTarget) publish(incoming string, movedFrom *db.FileTreePath, files 
 }
 
 func (b *dbb) install(incoming, target string, overwrite, replaceTree bool, event *audit.Event, store func(func() error) error, onCommit func(existed bool)) error {
+	return b.installEntry(incoming, target, nil, "", overwrite, replaceTree, false, event, store, onCommit)
+}
+
+func (b *dbb) installEntry(incoming, target string, srcBucket *dbb, srcOriginal string, overwrite, replaceTree, sameEntry bool, event *audit.Event, store func(func() error) error, onCommit func(existed bool)) error {
 	if err := b.makeSureTmpDirExist(); err != nil {
 		return err
 	}
@@ -111,28 +122,46 @@ func (b *dbb) install(incoming, target string, overwrite, replaceTree bool, even
 		if err := CheckBucketMarker(b.bucket.Location, b.bucket.MarkerID); err != nil {
 			return err
 		}
-		if info, err := os.Lstat(target); err == nil {
-			existed = true
-			if event != nil && audit.Enabled() {
-				event.Before = audit.Snapshot(info)
-				if overwrite && event.Action == "upload" {
-					event.Action = "modify"
-				}
-			}
-			if !replaceTree && info.IsDir() {
-				return os.ErrInvalid
-			}
-			if !overwrite {
-				return os.ErrExist
-			}
-			if err := os.Rename(target, backup); err != nil {
+		if srcBucket != nil && srcBucket != b {
+			if err := CheckBucketMarker(srcBucket.bucket.Location, srcBucket.bucket.MarkerID); err != nil {
 				return err
 			}
-			displaced = true
+		}
+		if srcOriginal != "" {
+			if _, err := os.Lstat(srcOriginal); err != nil {
+				return err
+			}
+		}
+		if info, err := os.Lstat(target); err == nil {
+			inPlaceCaseRename := false
+			if sameEntry {
+				if inInfo, inErr := os.Lstat(incoming); inErr == nil && os.SameFile(inInfo, info) {
+					inPlaceCaseRename = true
+				}
+			}
+			if !inPlaceCaseRename {
+				existed = true
+				if event != nil && audit.Enabled() {
+					event.Before = audit.Snapshot(info)
+					if overwrite && event.Action == "upload" {
+						event.Action = "modify"
+					}
+				}
+				if !overwrite {
+					return os.ErrExist
+				}
+				if !replaceTree && info.IsDir() {
+					return os.ErrInvalid
+				}
+				if err := renameFile(target, backup); err != nil {
+					return err
+				}
+				displaced = true
+			}
 		} else if !os.IsNotExist(err) {
 			return err
 		}
-		if err := os.Rename(incoming, target); err != nil {
+		if err := renameFile(incoming, target); err != nil {
 			return err
 		}
 		installed = true
@@ -150,12 +179,12 @@ func (b *dbb) install(incoming, target string, overwrite, replaceTree bool, even
 	}
 	if err != nil {
 		if installed {
-			if undo := os.Rename(target, incoming); undo != nil {
+			if undo := renameFile(target, incoming); undo != nil {
 				return errors.Join(err, undo)
 			}
 		}
 		if displaced {
-			if undo := os.Rename(backup, target); undo != nil {
+			if undo := renameFile(backup, target); undo != nil {
 				return errors.Join(err, undo)
 			}
 		}
@@ -178,13 +207,32 @@ func (fs *fsDB) renameTree(source, target string, overwrite, replaceTree bool) (
 	}
 	dst, err := fs.transferTarget(target, false)
 	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return ErrTargetNotExist
+		}
 		return err
 	}
-	if treeContains(src.disk, dst.disk) || treeContains(dst.disk, src.disk) {
-		return os.ErrInvalid
+	if src.index == dst.index {
+		return ErrSamePath
+	}
+	srcInfo, err := os.Lstat(src.disk)
+	if err != nil {
+		return err
+	}
+	dstInfo, dstErr := os.Lstat(dst.disk)
+	if dstErr != nil && !os.IsNotExist(dstErr) {
+		return dstErr
+	}
+	sameEntry := dstErr == nil &&
+		os.SameFile(srcInfo, dstInfo) &&
+		src.index.BucketID == dst.index.BucketID &&
+		path.Dir(src.index.Path) == path.Dir(dst.index.Path) &&
+		strings.EqualFold(path.Base(src.index.Path), path.Base(dst.index.Path))
+	if treeContains(src.disk, filepath.Dir(dst.disk)) || (!sameEntry && treeContains(dst.disk, src.disk)) {
+		return ErrMoveIntoSelf
 	}
 	event.BucketID = dst.index.BucketID
-	return dst.publish(src.disk, &src.index, nil, overwrite, replaceTree, &event, func(bool) {
+	onCommit := func(bool) {
 		if current, err := dst.bucket.db.GetFile(dst.index.BucketID, dst.index.Path); err == nil {
 			moved := fileEventFromIndexed(db.FileEventMoved, fs.actor.Source, dst.bucket.bucket, current)
 			moved.FromBucketID = src.bucket.bucket.ID
@@ -192,7 +240,86 @@ func (fs *fsDB) renameTree(source, target string, overwrite, replaceTree bool) (
 			moved.FromPath = normalizeEventPath(src.index.Path)
 			recordFileEvents(dst.bucket.db, moved)
 		}
-	})
+	}
+	err = dst.publishEntry(src.disk, src.bucket, "", &src.index, nil, overwrite, replaceTree, sameEntry, &event, onCommit)
+	if isCrossDeviceError(err) {
+		return fs.crossDeviceMove(src, dst, overwrite, replaceTree, &event, onCommit)
+	}
+	return err
+}
+
+func (fs *fsDB) crossDeviceMove(src, dst davTarget, overwrite, replaceTree bool, event *audit.Event, onCommit func(bool)) error {
+	if err := dst.bucket.makeSureTmpDirExist(); err != nil {
+		return err
+	}
+	stageDir, err := os.MkdirTemp(dst.bucket.TmpDir(), "move-stage-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(stageDir)
+
+	staged := filepath.Join(stageDir, "content")
+	if err := copyDiskTree(src.disk, staged); err != nil {
+		return err
+	}
+	if err := dst.publishEntry(staged, src.bucket, src.disk, &src.index, nil, overwrite, replaceTree, false, event, onCommit); err != nil {
+		return err
+	}
+	if rmErr := os.RemoveAll(src.disk); rmErr != nil {
+		log.Error("remove cross-device move source: ", rmErr)
+	}
+	return nil
+}
+
+func copyDiskTree(src, dst string) error {
+	info, err := os.Lstat(src)
+	if err != nil {
+		return err
+	}
+	switch {
+	case info.Mode()&os.ModeSymlink != 0:
+		target, err := os.Readlink(src)
+		if err != nil {
+			return err
+		}
+		return os.Symlink(target, dst)
+	case info.IsDir():
+		if err := os.Mkdir(dst, info.Mode().Perm()); err != nil {
+			return err
+		}
+		entries, err := os.ReadDir(src)
+		if err != nil {
+			return err
+		}
+		for _, entry := range entries {
+			if err := copyDiskTree(filepath.Join(src, entry.Name()), filepath.Join(dst, entry.Name())); err != nil {
+				return err
+			}
+		}
+		_ = os.Chtimes(dst, info.ModTime(), info.ModTime())
+		return nil
+	case info.Mode().IsRegular():
+		in, err := os.Open(src)
+		if err != nil {
+			return err
+		}
+		defer in.Close()
+		out, err := os.OpenFile(dst, os.O_CREATE|os.O_EXCL|os.O_WRONLY, info.Mode().Perm())
+		if err != nil {
+			return err
+		}
+		if _, err := io.Copy(out, in); err != nil {
+			_ = out.Close()
+			return err
+		}
+		if err := out.Close(); err != nil {
+			return err
+		}
+		_ = os.Chtimes(dst, info.ModTime(), info.ModTime())
+		return nil
+	default:
+		return os.ErrPermission
+	}
 }
 
 // DAVTransfer keeps x/net/webdav's protocol and lock checks, while isolating

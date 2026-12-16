@@ -3,9 +3,11 @@
 package fs
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 )
 
 func IsHidden(name string) bool {
@@ -75,4 +77,8 @@ func MakeHidden(path string) error {
 
 func openStableFile(filename string) (*os.File, error) {
 	return os.Open(filename)
+}
+
+func isCrossDeviceError(err error) bool {
+	return errors.Is(err, syscall.EXDEV)
 }

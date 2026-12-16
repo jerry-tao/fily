@@ -18,6 +18,12 @@ type IndexedFileSystem interface {
 	IndexBucketChanges(bucket string) (IndexChanges, error)
 }
 
+// StrictRenamer renames an entry to an exact target path without overwriting
+// existing entries or descending into an existing target directory.
+type StrictRenamer interface {
+	RenameExact(source, target string) error
+}
+
 // FileSystem is the interface that wraps the basic file system methods.
 type FileSystem interface {
 	Open(name string) (File, error) // open the name, if not exist, return error.

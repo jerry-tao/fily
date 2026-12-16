@@ -178,10 +178,19 @@ textarea { resize: vertical; }
 .directory-list ul { list-style: none; margin: 0; padding: 4px; }
 .directory-list button:not(.btn) { display: flex; align-items: center; gap: 10px; width: 100%; padding: 9px 10px; text-align: left; color: var(--green); background: transparent; border: 0; border-radius: 5px; }
 .directory-list button:not(.btn):hover { background: var(--pale); }
+.directory-list button:not(.btn):disabled { opacity: 0.55; cursor: not-allowed; }
+.directory-list button:not(.btn):disabled:hover { background: transparent; }
 .directory-list button span { flex: 1; min-width: 0; color: var(--ink); overflow-wrap: anywhere; }
 .directory-list > p { margin: 22px; text-align: center; color: var(--muted); }
 .directory-actions { flex-wrap: wrap; }
 .directory-manual { margin-right: auto; border: 0; background: transparent; padding: 6px 0; color: var(--green); font-size: 13px; }
+.move-summary { margin-bottom: 12px; display: grid; gap: 4px; }
+.move-summary p { color: var(--muted); }
+.move-bucket-bar { margin-bottom: 10px; }
+.move-bucket-bar .bucket-picker { width: 100%; }
+.move-bucket-bar .bucket-picker select { flex: 1; max-width: none; }
+.move-self-tag { font-size: 12px; color: var(--muted); flex: none; }
+.move-note { margin-top: 10px; font-size: 13px; color: var(--muted); }
 .bucket-backups { display: grid; gap: 12px; border-top: 1px solid var(--line); padding-top: 16px; }
 .bucket-backups-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .bucket-backups p { font-size: 13px; }
