@@ -98,6 +98,8 @@ func TestFileAPIDocsParityAndEndpoints(t *testing.T) {
 	require.Contains(t, fileSchema.Properties, "checksum")
 	require.NotContains(t, fileSchema.Properties, "HasImageFingerprint")
 	require.Contains(t, doc.Components.Schemas, "FileSearchPage")
+	require.Contains(t, doc.Components.Schemas, "FileEventPage")
+	require.Contains(t, doc.Components.Schemas, "FileEvent")
 	require.Contains(t, doc.Components.Schemas, "Error")
 
 	// 4. HTML docs endpoint works without authentication.

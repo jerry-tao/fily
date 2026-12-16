@@ -217,6 +217,7 @@ func (fs *fsDB) Copy(source string, target string) (err error) {
 		return err
 	}
 	staged = true
+	out.(*dbf).source = eventSource(fs.actor.Source)
 	if audit.Enabled() {
 		out.(*dbf).event = &event
 	}
@@ -290,6 +291,13 @@ func (fs *fsDB) Move(source string, target string) (err error) {
 	}
 
 	event.Status = "success"
+	srcFile := sourceFile.(*dbs).file
+	moved := fileEventFromIndexed(db.FileEventMoved, fs.actor.Source, targetBucket.bucket, srcFile)
+	moved.Path = normalizeEventPath(targetBucket.cleanName(path.Join(target, path.Base(source))))
+	moved.FromBucketID = sourceBucket.bucket.ID
+	moved.FromBucket = sourceBucket.bucket.Name
+	moved.FromPath = normalizeEventPath(sourceBucket.cleanName(source))
+	recordFileEvents(fs.db, moved)
 	return nil
 }
 
@@ -341,7 +349,7 @@ func (fs *fsDB) MkdirAll(name string, perm fs.FileMode) (err error) {
 	}
 
 	event.BucketID = b.bucket.ID
-	return b.MkdirAll(name, perm)
+	return b.mkdirAll(name, perm, eventSource(fs.actor.Source))
 }
 
 func (fs *fsDB) RemoveAll(file string) error {
@@ -425,6 +433,9 @@ func (fs *fsDB) Create(name string) (File, error) {
 
 // Only Close knows whether the staged write reached both disk and index.
 func (fs *fsDB) trackUpload(name string, f File, err error) {
+	if err == nil {
+		f.(*dbf).source = eventSource(fs.actor.Source)
+	}
 	if !audit.Enabled() {
 		return
 	}

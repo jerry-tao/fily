@@ -87,6 +87,7 @@ func (d *dbs) AbsPath() string {
 type dbb struct {
 	changes     *IndexChanges
 	incremental bool
+	skipEvents  bool
 	hashAll     bool
 	db          db.Database
 	bucket      *db.Bucket
@@ -94,6 +95,7 @@ type dbb struct {
 
 type dbf struct {
 	event         *audit.Event
+	source        string
 	db            db.Database
 	f             *os.File
 	file          *db.File
@@ -299,6 +301,12 @@ func (d *dbb) storeFile(file *dbf, target string, overwrite bool) error {
 			file.event.After = indexedState(file.file)
 		}
 		return nil
+	}, func(existed bool) {
+		evType := db.FileEventCreated
+		if existed {
+			evType = db.FileEventModified
+		}
+		recordFileEvents(d.db, fileEventFromIndexed(evType, file.source, d.bucket, file.file))
 	})
 }
 
@@ -330,6 +338,10 @@ func (d *dbb) Stat(name string) (FileInfo, error) {
 
 // Not allowed to create "/"
 func (d *dbb) MkdirAll(name string, perm fs.FileMode) error {
+	return d.mkdirAll(name, perm, db.FileEventSourceSystem)
+}
+
+func (d *dbb) mkdirAll(name string, perm fs.FileMode, source string) error {
 	publishMu.Lock()
 	defer publishMu.Unlock()
 	defer treeRevision.Add(1)
@@ -340,33 +352,37 @@ func (d *dbb) MkdirAll(name string, perm fs.FileMode) error {
 	}
 	paths := strings.Split(strings.TrimPrefix(name, Sep), Sep)
 
-	var path string
+	var dirPath string
+	var created []db.FileEvent
 	for i := range paths {
-		path = path + Sep + paths[i]
-		dir := filepath.Join(d.bucket.Location, path)
+		dirPath = dirPath + Sep + paths[i]
+		dir := filepath.Join(d.bucket.Location, dirPath)
 		stat, err := os.Stat(dir)
 		if err != nil {
 			// TODO it should not be nil at all
 			return err
 		}
 		// if it's already exist, we ignore it.
-		f, err := d.db.GetFile(d.bucket.ID, path)
+		f, err := d.db.GetFile(d.bucket.ID, dirPath)
 		if err == nil && f.IsDir {
 			continue
 		}
-		err = d.db.CreateFile(&db.File{
+		entry := &db.File{
 			BucketID:  d.bucket.ID,
 			Name:      paths[i],
 			ModTime:   stat.ModTime(),
-			Directory: filepath.Dir(path),
-			Path:      path,
+			Directory: filepath.Dir(dirPath),
+			Path:      dirPath,
 			Mod:       stat.Mode(),
 			IsDir:     true,
-		})
+		}
+		err = d.db.CreateFile(entry)
 		if err != nil {
 			return err
 		}
+		created = append(created, fileEventFromIndexed(db.FileEventCreated, source, d.bucket, entry))
 	}
+	recordFileEvents(d.db, created...)
 
 	return nil
 }
@@ -386,22 +402,22 @@ func (d *dbb) removeAll(file string, event audit.Event) (err error) {
 	if err != nil {
 		return err
 	}
+	current := info.(*dbs)
 	var children []*db.File
+	if info.IsDir() {
+		// The index is gone after deletion. Snapshot descendants before deleting
+		// so both audit records and file events cover removed children.
+		children, err = d.db.IndexedSubtree(d.bucket.ID, event.Path)
+		if err != nil {
+			log.Error("snapshot deleted subtree: ", err)
+		}
+	}
 	if audit.Enabled() {
-		current := info.(*dbs)
 		event.Before = indexedState(current.file)
 		if current.stat.Size() != current.file.Size || !current.stat.ModTime().Equal(current.file.ModTime) {
 			// An external edit may still be waiting for the next scan.
 			event.Before = audit.Snapshot(current.stat)
 			event.Before.FileID = current.file.ID
-		}
-		if info.IsDir() {
-			// The index is gone after deletion. Snapshot descendants only for
-			// audited recursive deletes, without making an audit failure fatal.
-			children, err = d.db.IndexedSubtree(d.bucket.ID, event.Path)
-			if err != nil {
-				log.Error("audit deleted subtree: ", err)
-			}
 		}
 	}
 	if err := CheckBucketMarker(d.bucket.Location, d.bucket.MarkerID); err != nil {
@@ -414,13 +430,25 @@ func (d *dbb) removeAll(file string, event audit.Event) (err error) {
 		event.Status = "index_failed"
 		return err
 	}
+	deleted := make([]db.FileEvent, 0, 1+len(children))
+	rootEvent := fileEventFromIndexed(db.FileEventDeleted, event.Actor.Source, d.bucket, current.file)
+	if current.stat != nil && (current.stat.Size() != current.file.Size || !current.stat.ModTime().Equal(current.file.ModTime)) {
+		rootEvent.Size = current.stat.Size()
+		t := current.stat.ModTime().UTC()
+		rootEvent.ModTime = &t
+	}
+	deleted = append(deleted, rootEvent)
 	for _, file := range children {
 		if file.Path != event.Path {
-			child := event
-			child.Path, child.Before = file.Path, indexedState(file)
-			child.Record(nil)
+			deleted = append(deleted, fileEventFromIndexed(db.FileEventDeleted, event.Actor.Source, d.bucket, file))
+			if audit.Enabled() {
+				child := event
+				child.Path, child.Before = file.Path, indexedState(file)
+				child.Record(nil)
+			}
 		}
 	}
+	recordFileEvents(d.db, deleted...)
 	return nil
 }
 
@@ -518,6 +546,8 @@ func (d *dbb) Index() (err error) {
 		log.Println(err)
 		return err
 	}
+	// Avoid flooding the event log with pre-existing files during a bucket's first index.
+	d.skipEvents = !slices.ContainsFunc(files, func(f *db.File) bool { return f.Path == "/" })
 	_, retry, err := d.reconcile(indexes, files, revision, scan)
 	if len(retry) > 0 {
 		return errors.Join(err, DeferredPaths(retry))
@@ -528,10 +558,12 @@ func (d *dbb) Index() (err error) {
 // Reconcile a complete snapshot of the selected paths. Only changed regular
 // files need a second observation; all of them share one quiet interval.
 func (d *dbb) reconcile(indexes map[string]os.FileInfo, files []*db.File, revision uint64, scan *scanAudit) (indexed, retry []string, err error) {
+	var events []db.FileEvent
+	defer func() { recordFileEvents(d.db, events...) }()
 	dbfiles := make(map[string]*db.File, len(files))
 	for _, file := range files {
 		if _, ok := indexes[file.Path]; !ok {
-			if err := d.removeMissingIndexEntry(file, revision, scan); err != nil {
+			if err := d.removeMissingIndexEntry(file, revision, scan, &events); err != nil {
 				scan.entry(file.Path, file, nil, err)
 				return nil, nil, err
 			}
@@ -559,7 +591,7 @@ func (d *dbb) reconcile(indexes map[string]os.FileInfo, files []*db.File, revisi
 			if info.IsDir() != dirs {
 				continue
 			}
-			if err := d.indexEntry(file, info, dbfiles[file], scan); err != nil {
+			if err := d.indexEntry(file, info, dbfiles[file], scan, &events); err != nil {
 				scan.entry(file, dbfiles[file], nil, err)
 				if errors.Is(err, ErrFileChanging) {
 					retry = append(retry, file)
@@ -578,8 +610,15 @@ func (d *dbb) reconcile(indexes map[string]os.FileInfo, files []*db.File, revisi
 	return indexed, retry, nil
 }
 
+func (d *dbb) reconcileEventSource() string {
+	if d.incremental {
+		return db.FileEventSourceWatch
+	}
+	return db.FileEventSourceScan
+}
+
 // A transfer may have published or moved this row since the directory walk.
-func (d *dbb) removeMissingIndexEntry(file *db.File, revision uint64, scan *scanAudit) error {
+func (d *dbb) removeMissingIndexEntry(file *db.File, revision uint64, scan *scanAudit, events *[]db.FileEvent) error {
 	publishMu.Lock()
 	defer publishMu.Unlock()
 	if err := CheckBucketMarker(d.bucket.Location, d.bucket.MarkerID); err != nil {
@@ -602,6 +641,9 @@ func (d *dbb) removeMissingIndexEntry(file *db.File, revision uint64, scan *scan
 	}
 	scan.entry(file.Path, file, nil, nil)
 	d.changes.record(file.Path, file, nil)
+	if !d.skipEvents && file.Path != "/" {
+		*events = append(*events, fileEventFromIndexed(db.FileEventDeleted, d.reconcileEventSource(), d.bucket, file))
+	}
 	return nil
 }
 
@@ -645,7 +687,7 @@ func (d *dbb) indexCurrent(info os.FileInfo, existing *db.File) bool {
 		(info.IsDir() || (existing.Size == info.Size() && (!d.hashAll || len(existing.Checksum) == 8)))
 }
 
-func (d *dbb) indexEntry(file string, info os.FileInfo, existing *db.File, scan *scanAudit) error {
+func (d *dbb) indexEntry(file string, info os.FileInfo, existing *db.File, scan *scanAudit, events *[]db.FileEvent) error {
 	if d.indexCurrent(info, existing) {
 		scan.entry(file, existing, existing, nil)
 		return nil
@@ -712,6 +754,13 @@ func (d *dbb) indexEntry(file string, info os.FileInfo, existing *db.File, scan 
 	if err == nil {
 		scan.entry(file, existing, entry, nil)
 		d.changes.record(file, existing, entry)
+		if !d.skipEvents && file != "/" {
+			if existing == nil {
+				*events = append(*events, fileEventFromIndexed(db.FileEventCreated, d.reconcileEventSource(), d.bucket, entry))
+			} else if !sameIndexedVersion(existing, entry) {
+				*events = append(*events, fileEventFromIndexed(db.FileEventModified, d.reconcileEventSource(), d.bucket, entry))
+			}
+		}
 	}
 	return err
 }

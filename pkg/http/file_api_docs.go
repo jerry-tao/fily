@@ -197,6 +197,31 @@ func buildFileAPISpec() []fileAPIRoute {
 		},
 		{
 			Method:      http.MethodGet,
+			Path:        "/events",
+			FullPath:    "/api/events",
+			OperationID: "listFileEvents",
+			Tag:         "Events",
+			Summary:     "Poll file change events by cursor",
+			Description: "Returns persisted file lifecycle events (`created`, `modified`, `deleted`, `moved`) across all sources (`web`, `api`, `webdav`, `watch`, `scan`, `music`, `duplicates`) in ascending cursor order. Pass `after=latest` on startup to obtain the current cursor without replaying older history; pass the returned `nextCursor` on subsequent polls. When `truncated` is `true`, older events before `after` were pruned and the client should resync.",
+			Permission:  db.TokenPermRead,
+			Params: []docParam{
+				{Name: "after", In: "query", Required: false, Type: "string", Description: "Event cursor (`0` or integer ID to read events with `id > after`, or `latest` to return the latest cursor with an empty `events` list)", Example: "0"},
+				{Name: "bucketId", In: "query", Required: false, Type: "integer", Description: "Restrict events to a single bucket ID (matches destination or source bucket on `moved`)", Example: "1"},
+				{Name: "dir", In: "query", Required: false, Type: "string", Description: "Restrict events to a directory subtree (requires `bucketId`)", Example: "/inbox"},
+				{Name: "type", In: "query", Required: false, Type: "string", Description: "Comma-separated event types: `created`, `modified`, `deleted`, `moved`", Example: "created,modified"},
+				{Name: "source", In: "query", Required: false, Type: "string", Description: "Comma-separated event sources: `web`, `api`, `webdav`, `watch`, `scan`, `music`, `duplicates`, `system`", Example: "api,watch"},
+				{Name: "limit", In: "query", Required: false, Type: "integer", Description: "Maximum events to return, 1–500 (default `100`)", Example: "100"},
+			},
+			Responses: []docResponse{
+				{Status: "200", Description: "Cursor-paginated file change events", ContentType: "application/json", Model: db.FileEventPage{}},
+				{Status: "400", Description: "Invalid query parameter", ContentType: "application/json", Model: Error{}},
+				{Status: "401", Description: "Missing or invalid API key", ContentType: "application/json", Model: Error{}},
+			},
+			Example: `curl -H "Authorization: Bearer <TOKEN>" "{base}/api/events?after=0&bucketId=1&type=created,modified"`,
+			Handler: func(s *APIService) http.HandlerFunc { return s.listFileEvents },
+		},
+		{
+			Method:      http.MethodGet,
 			FullPath:    "/file/{bucket}/{path}",
 			OperationID: "downloadFile",
 			Tag:         "Files",
@@ -564,7 +589,7 @@ func renderFileAPIMarkdown(serverURL string) string {
 	fmt.Fprintf(&b, "- **Base URL**: `%s`\n", serverURL)
 	fmt.Fprintf(&b, "- **OpenAPI 3.1**: `%s/api/openapi.json`\n", serverURL)
 	fmt.Fprintf(&b, "- **Authentication**: `Authorization: Bearer <API_TOKEN>`\n")
-	fmt.Fprintf(&b, "- **Permissions**: `read` (buckets, listings, search, download/preview) · `write` (includes `read` plus upload, mkdir, copy, move, delete)\n")
+	fmt.Fprintf(&b, "- **Permissions**: `read` (buckets, listings, search, events, download/preview) · `write` (includes `read` plus upload, mkdir, copy, move, delete)\n")
 	fmt.Fprintf(&b, "- **Scope**: File APIs only. System settings, sync keys, audit logs, token management, WebDAV, and media libraries are not accessible with API keys.\n\n")
 
 	fmt.Fprintf(&b, "## Endpoints\n\n")

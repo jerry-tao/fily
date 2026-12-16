@@ -54,6 +54,10 @@ func (m mockImpl) SearchFiles(context.Context, db.FileSearch) (db.FileSearchPage
 	panic("unexpected SearchFiles")
 }
 
+func (m mockImpl) ListFileEvents(context.Context, db.FileEventQuery) (db.FileEventPage, error) {
+	panic("unexpected ListFileEvents")
+}
+
 func (m mockImpl) Search(key string) ([]*db.File, error) {
 	res := []*db.File{}
 	for _, f := range m.files {

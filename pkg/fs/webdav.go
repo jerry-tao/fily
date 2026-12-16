@@ -80,6 +80,15 @@ func (w *bucketDAV) Mkdir(ctx context.Context, name string, perm os.FileMode) (e
 		return errors.Join(err, os.Remove(target.disk))
 	}
 	treeRevision.Add(1)
+	recordFileEvents(target.bucket.db, fileEventFromInfo(
+		db.FileEventCreated,
+		w.buckets.actor.Source,
+		target.index.BucketID,
+		target.bucket.bucket.Name,
+		target.index.Path,
+		info,
+		nil,
+	))
 	return nil
 }
 

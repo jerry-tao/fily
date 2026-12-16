@@ -63,6 +63,10 @@ func (a *apiImpl) SearchFiles(ctx context.Context, search db.FileSearch) (db.Fil
 	return a.db.SearchFiles(ctx, search)
 }
 
+func (a *apiImpl) ListFileEvents(ctx context.Context, query db.FileEventQuery) (db.FileEventPage, error) {
+	return a.db.ListFileEvents(ctx, query)
+}
+
 func (a *apiImpl) GetSettings() ([]settings.Setting, error) {
 	return settings.All(), nil
 }

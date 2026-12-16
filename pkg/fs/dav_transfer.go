@@ -80,7 +80,7 @@ var treeRevision atomic.Uint64
 
 // Keep the old tree on the same volume until both the disk rename and SQLite
 // commit succeed. If recovery itself fails, retain the backup for recovery.
-func (dst davTarget) publish(incoming string, movedFrom *db.FileTreePath, files []*db.File, overwrite, replaceTree bool, event *audit.Event) error {
+func (dst davTarget) publish(incoming string, movedFrom *db.FileTreePath, files []*db.File, overwrite, replaceTree bool, event *audit.Event, onCommit func(existed bool)) error {
 	return dst.bucket.install(incoming, dst.disk, overwrite, replaceTree, event, func(publish func() error) error {
 		if err := dst.bucket.db.PublishFileTree(dst.index, movedFrom, files, publish); err != nil {
 			return err
@@ -91,10 +91,10 @@ func (dst davTarget) publish(incoming string, movedFrom *db.FileTreePath, files 
 			}
 		}
 		return nil
-	})
+	}, onCommit)
 }
 
-func (b *dbb) install(incoming, target string, overwrite, replaceTree bool, event *audit.Event, store func(func() error) error) error {
+func (b *dbb) install(incoming, target string, overwrite, replaceTree bool, event *audit.Event, store func(func() error) error, onCommit func(existed bool)) error {
 	if err := b.makeSureTmpDirExist(); err != nil {
 		return err
 	}
@@ -103,7 +103,7 @@ func (b *dbb) install(incoming, target string, overwrite, replaceTree bool, even
 		return err
 	}
 	backup := filepath.Join(recovery, "previous")
-	var displaced, installed bool
+	var existed, displaced, installed bool
 	publishMu.Lock()
 	defer publishMu.Unlock()
 	defer treeRevision.Add(1)
@@ -112,6 +112,7 @@ func (b *dbb) install(incoming, target string, overwrite, replaceTree bool, even
 			return err
 		}
 		if info, err := os.Lstat(target); err == nil {
+			existed = true
 			if event != nil && audit.Enabled() {
 				event.Before = audit.Snapshot(info)
 				if overwrite && event.Action == "upload" {
@@ -137,10 +138,15 @@ func (b *dbb) install(incoming, target string, overwrite, replaceTree bool, even
 		installed = true
 		return nil
 	})
-	if err == nil && event != nil {
-		// Record only committed writes, before a concurrent replacement or
-		// deletion can publish another version of this path.
-		event.Record(nil)
+	if err == nil {
+		if event != nil {
+			// Record only committed writes, before a concurrent replacement or
+			// deletion can publish another version of this path.
+			event.Record(nil)
+		}
+		if onCommit != nil {
+			onCommit(existed)
+		}
 	}
 	if err != nil {
 		if installed {
@@ -178,7 +184,15 @@ func (fs *fsDB) renameTree(source, target string, overwrite, replaceTree bool) (
 		return os.ErrInvalid
 	}
 	event.BucketID = dst.index.BucketID
-	return dst.publish(src.disk, &src.index, nil, overwrite, replaceTree, &event)
+	return dst.publish(src.disk, &src.index, nil, overwrite, replaceTree, &event, func(bool) {
+		if current, err := dst.bucket.db.GetFile(dst.index.BucketID, dst.index.Path); err == nil {
+			moved := fileEventFromIndexed(db.FileEventMoved, fs.actor.Source, dst.bucket.bucket, current)
+			moved.FromBucketID = src.bucket.bucket.ID
+			moved.FromBucket = src.bucket.bucket.Name
+			moved.FromPath = normalizeEventPath(src.index.Path)
+			recordFileEvents(dst.bucket.db, moved)
+		}
+	})
 }
 
 // DAVTransfer keeps x/net/webdav's protocol and lock checks, while isolating
@@ -339,5 +353,15 @@ func (t *DAVTransfer) CommitCopy(ctx context.Context) (err error) {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	return t.dst.publish(content, nil, files, t.overwrite, true, &event)
+	return t.dst.publish(content, nil, files, t.overwrite, true, &event, func(existed bool) {
+		events := make([]db.FileEvent, 0, len(files))
+		for _, f := range files {
+			evType := db.FileEventCreated
+			if existed && f.Path == t.dst.index.Path && !f.IsDir {
+				evType = db.FileEventModified
+			}
+			events = append(events, fileEventFromIndexed(evType, t.fs.actor.Source, t.dst.bucket.bucket, f))
+		}
+		recordFileEvents(t.dst.bucket.db, events...)
+	})
 }

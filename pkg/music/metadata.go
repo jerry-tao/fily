@@ -23,6 +23,7 @@ import (
 	"github.com/jerry-tao/fily/pkg/audit"
 	"github.com/jerry-tao/fily/pkg/db"
 	"github.com/jerry-tao/fily/pkg/fs"
+	"github.com/jerry-tao/fily/pkg/log"
 )
 
 type EditPreview struct {
@@ -442,6 +443,21 @@ func (s *Service) applyOne(ctx context.Context, account int, item EditItem, r *E
 				event.After.Checksum = hex.EncodeToString(t.checksum)
 			}
 			event.Record(err)
+		}
+		if err == nil {
+			modTime := t.info.ModTime().UTC()
+			if recErr := s.database.RecordFileEvents(db.FileEvent{
+				Type:     db.FileEventModified,
+				Source:   db.FileEventSourceMusic,
+				BucketID: t.target.BucketID,
+				Bucket:   t.audio.bucket.Name,
+				Path:     t.target.Path,
+				Size:     t.info.Size(),
+				ModTime:  &modTime,
+				Checksum: hex.EncodeToString(t.checksum),
+			}); recErr != nil {
+				log.Error("record file event: ", recErr)
+			}
 		}
 		if err != nil {
 			return err

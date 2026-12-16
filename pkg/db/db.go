@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"errors"
+	"time"
 )
 
 type PhotoType int
@@ -82,6 +83,9 @@ type Database interface {
 	DeleteFileTree(bucketID int, path string) error
 	SearchFile(key, ext string) ([]*File, error)
 	SearchFiles(ctx context.Context, search FileSearch) (FileSearchPage, error)
+	RecordFileEvents(events ...FileEvent) error
+	ListFileEvents(ctx context.Context, query FileEventQuery) (FileEventPage, error)
+	PruneFileEvents(maxRows int, maxAge time.Duration) (int64, error)
 
 	CreatePhoto(photo *Photo) error
 	OutdatedPhotos(offset, limit uint64) ([]ID, int64, error)

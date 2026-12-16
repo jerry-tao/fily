@@ -33,6 +33,7 @@ type APIImpl interface {
 	DirInfo(root string) ([]fs.Dir, error)
 	Search(key string) ([]*db.File, error)
 	SearchFiles(ctx context.Context, search db.FileSearch) (db.FileSearchPage, error)
+	ListFileEvents(ctx context.Context, query db.FileEventQuery) (db.FileEventPage, error)
 	GetSettings() ([]settings.Setting, error)
 	UpdateSetting(setting *settings.Setting) error
 }

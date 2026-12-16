@@ -227,6 +227,15 @@ func (c *DuplicateCleaner) CleanAs(id int64, accountID int) (db.DuplicateReport,
 				if err == nil {
 					file.Result = "已删除"
 					event.Record(nil)
+					recordFileEvents(c.DB, fileEventFromInfo(
+						db.FileEventDeleted,
+						db.FileEventSourceDuplicates,
+						file.BucketID,
+						file.Bucket,
+						file.Path,
+						copy.info,
+						group.Checksum,
+					))
 					continue
 				}
 				file.Result = "已跳过，" + err.Error()

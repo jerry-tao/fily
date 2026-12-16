@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/jerry-tao/fily/pkg/db"
 	"github.com/jerry-tao/fily/pkg/settings"
@@ -143,6 +144,16 @@ func (m *mockDB) DeleteFile(id int) error {
 
 func (m *mockDB) SearchFiles(context.Context, db.FileSearch) (db.FileSearchPage, error) {
 	panic("unexpected SearchFiles")
+}
+
+func (m *mockDB) RecordFileEvents(...db.FileEvent) error { return nil }
+
+func (m *mockDB) ListFileEvents(context.Context, db.FileEventQuery) (db.FileEventPage, error) {
+	panic("unexpected ListFileEvents")
+}
+
+func (m *mockDB) PruneFileEvents(int, time.Duration) (int64, error) {
+	panic("unexpected PruneFileEvents")
 }
 
 func (m *mockDB) SearchFile(key, ext string) ([]*db.File, error) {
