@@ -21,11 +21,16 @@ import (
 )
 
 func NewFileService(fs fs.FileSystem) *FileService {
-	return &FileService{fs: fs}
+	return &FileService{fs: fs, transfers: NewFileTransferManager()}
 }
 
 type FileService struct {
-	fs fs.FileSystem
+	fs        fs.FileSystem
+	transfers *FileTransferManager
+}
+
+func (s *FileService) Transfers() *FileTransferManager {
+	return s.transfers
 }
 
 func fileActor(r *http.Request, source string) audit.Actor {
@@ -95,7 +100,7 @@ func (s *FileService) GetFile(writer http.ResponseWriter, request *http.Request)
 }
 
 func (s *FileService) PostFile(writer http.ResponseWriter, request *http.Request) {
-	s = NewFileService(fs.WithActor(s.fs, fileActor(request, "web")))
+	s = &FileService{fs: fs.WithActor(s.fs, fileActor(request, "web")), transfers: s.transfers}
 	// If it's dir, we used query param to create dir.
 	q := request.URL.Query()
 	isCopy := q.Has("copy")
@@ -116,6 +121,10 @@ func (s *FileService) PostFile(writer http.ResponseWriter, request *http.Request
 		return
 	}
 	if isRename {
+		if err := s.transfers.CheckActiveSource(source); err != nil {
+			writeFileMutationError("rename", err, writer)
+			return
+		}
 		if err := s.handleRename(source, fileName); err != nil {
 			writeFileMutationError("rename", err, writer)
 			return
@@ -126,6 +135,30 @@ func (s *FileService) PostFile(writer http.ResponseWriter, request *http.Request
 		return
 	}
 	if isMove {
+		if err := s.transfers.CheckActiveSource(source); err != nil {
+			writeFileMutationError("move", err, writer)
+			return
+		}
+		if q.Get("async") == "1" {
+			if mover, ok := s.fs.(fs.AsyncMover); ok {
+				pending, err := mover.StartMove(source, fileName)
+				if err != nil {
+					writeFileMutationError("move", err, writer)
+					return
+				}
+				if pending == nil {
+					writer.WriteHeader(http.StatusOK)
+					return
+				}
+				task, err := s.transfers.Start(pending)
+				if err != nil {
+					writeFileMutationError("move", err, writer)
+					return
+				}
+				jsonResponse(http.StatusAccepted, map[string]any{"task": task}, writer)
+				return
+			}
+		}
 		if err := s.handleMove(source, fileName); err != nil {
 			writeFileMutationError("move", err, writer)
 			return
@@ -153,6 +186,10 @@ func (s *FileService) DeleteFile(writer http.ResponseWriter, request *http.Reque
 	file := request.URL.Path
 	if file == "" || file == "/" {
 		jsonResponse(http.StatusBadRequest, Error{Code: http.StatusBadRequest, Err: "文件路径无效"}, writer)
+		return
+	}
+	if err := s.transfers.CheckActiveSource(file); err != nil {
+		writeFileMutationError("move", err, writer)
 		return
 	}
 	err := fs.WithActor(s.fs, fileActor(request, "web")).RemoveAll(file)
@@ -243,53 +280,58 @@ func validEntryName(name string) bool {
 	return true
 }
 
+func fileMutationError(action string, err error) (int, string) {
+	var he *Error
+	if errors.As(err, &he) {
+		return he.httpCode, he.Err
+	}
+	switch {
+	case errors.Is(err, fs.ErrMoveIntoSelf):
+		return http.StatusBadRequest, "不能将文件夹移动到自身或其子目录中"
+	case errors.Is(err, fs.ErrSamePath):
+		if action == "rename" {
+			return http.StatusBadRequest, "新名称与原名称相同"
+		}
+		return http.StatusBadRequest, "目标目录与当前位置相同"
+	case errors.Is(err, fs.ErrTargetNotExist):
+		return http.StatusNotFound, "目标目录已不存在"
+	case errors.Is(err, os.ErrNotExist), errors.Is(err, sql.ErrNoRows):
+		return http.StatusNotFound, "源文件或文件夹已不存在"
+	case errors.Is(err, os.ErrExist):
+		if action == "rename" {
+			return http.StatusConflict, "当前目录已存在同名文件或文件夹"
+		}
+		return http.StatusConflict, "目标目录中已存在同名文件或文件夹"
+	case errors.Is(err, fs.ErrBucketOffline):
+		return http.StatusConflict, err.Error()
+	case errors.Is(err, syscall.ENOTDIR):
+		return http.StatusBadRequest, "目标路径不是文件夹"
+	case errors.Is(err, syscall.ENAMETOOLONG):
+		return http.StatusBadRequest, "名称或路径过长，请缩短名称"
+	case errors.Is(err, os.ErrInvalid), errors.Is(err, fs.ErrInvalidPath):
+		return http.StatusBadRequest, "文件路径无效"
+	case errors.Is(err, os.ErrPermission), errors.Is(err, syscall.EROFS):
+		if action == "rename" {
+			return http.StatusForbidden, "没有重命名此项目的权限"
+		}
+		return http.StatusForbidden, "没有移动此项目的权限"
+	default:
+		log.Errorf("%s file: %v", action, err)
+		if action == "rename" {
+			return http.StatusInternalServerError, "重命名失败"
+		}
+		return http.StatusInternalServerError, "移动失败"
+	}
+}
+
 func writeFileMutationError(action string, err error, writer http.ResponseWriter) {
 	var he *Error
 	if errors.As(err, &he) {
 		jsonResponse(he.httpCode, he, writer)
 		return
 	}
-	switch {
-	case errors.Is(err, fs.ErrMoveIntoSelf):
-		jsonResponse(http.StatusBadRequest, Error{Code: http.StatusBadRequest, Err: "不能将文件夹移动到自身或其子目录中"}, writer)
-	case errors.Is(err, fs.ErrSamePath):
-		msg := "目标目录与当前位置相同"
-		if action == "rename" {
-			msg = "新名称与原名称相同"
-		}
-		jsonResponse(http.StatusBadRequest, Error{Code: http.StatusBadRequest, Err: msg}, writer)
-	case errors.Is(err, fs.ErrTargetNotExist):
-		jsonResponse(http.StatusNotFound, Error{Code: http.StatusNotFound, Err: "目标目录已不存在"}, writer)
-	case errors.Is(err, os.ErrNotExist), errors.Is(err, sql.ErrNoRows):
-		jsonResponse(http.StatusNotFound, Error{Code: http.StatusNotFound, Err: "源文件或文件夹已不存在"}, writer)
-	case errors.Is(err, os.ErrExist):
-		msg := "目标目录中已存在同名文件或文件夹"
-		if action == "rename" {
-			msg = "当前目录已存在同名文件或文件夹"
-		}
-		jsonResponse(http.StatusConflict, Error{Code: http.StatusConflict, Err: msg}, writer)
-	case errors.Is(err, fs.ErrBucketOffline):
-		jsonResponse(http.StatusConflict, Error{Code: http.StatusConflict, Err: err.Error()}, writer)
-	case errors.Is(err, syscall.ENOTDIR):
-		jsonResponse(http.StatusBadRequest, Error{Code: http.StatusBadRequest, Err: "目标路径不是文件夹"}, writer)
-	case errors.Is(err, syscall.ENAMETOOLONG):
-		jsonResponse(http.StatusBadRequest, Error{Code: http.StatusBadRequest, Err: "名称或路径过长，请缩短名称"}, writer)
-	case errors.Is(err, os.ErrInvalid), errors.Is(err, fs.ErrInvalidPath):
-		jsonResponse(http.StatusBadRequest, Error{Code: http.StatusBadRequest, Err: "文件路径无效"}, writer)
-	case errors.Is(err, os.ErrPermission), errors.Is(err, syscall.EROFS):
-		msg := "没有移动此项目的权限"
-		if action == "rename" {
-			msg = "没有重命名此项目的权限"
-		}
-		jsonResponse(http.StatusForbidden, Error{Code: http.StatusForbidden, Err: msg}, writer)
-	default:
-		log.Errorf("%s file: %v", action, err)
-		msg := "移动失败"
-		if action == "rename" {
-			msg = "重命名失败"
-		}
-		jsonResponse(http.StatusInternalServerError, Error{Code: http.StatusInternalServerError, Err: msg}, writer)
-	}
+	code, msg := fileMutationError(action, err)
+	jsonResponse(code, Error{Code: code, Err: msg}, writer)
 }
 
 func (s *FileService) handleDir(dir string) error {

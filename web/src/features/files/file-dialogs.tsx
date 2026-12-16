@@ -10,11 +10,13 @@ import { RequestError } from "@/lib/api-client";
 import {
   createBucketFolder,
   directoryQuery,
+  fileTransfersQuery,
   moveFile,
   parentBucketPath,
   renameFile,
   validateEntryName,
   type FileEntry,
+  type FileTransferTask,
 } from "./api";
 
 export function invalidateFileQueries(client: QueryClient) {
@@ -184,7 +186,15 @@ export function MoveFileDialog({
 
   const move = useMutation({
     mutationFn: () => moveFile(bucket.name, file.path, targetBucket.name, targetPath),
-    onSuccess: async () => {
+    onSuccess: async (result) => {
+      if (result.async) {
+        client.setQueryData<{ tasks: FileTransferTask[] }>(fileTransfersQuery.queryKey, (prev) => ({
+          tasks: [result.task, ...(prev?.tasks ?? []).filter((t) => t.id !== result.task.id)],
+        }));
+        void client.invalidateQueries({ queryKey: fileTransfersQuery.queryKey });
+        close();
+        return;
+      }
       await invalidateFileQueries(client);
       onMoved();
       close();

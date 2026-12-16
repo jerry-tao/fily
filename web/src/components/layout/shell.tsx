@@ -28,6 +28,7 @@ import { fetchResponse, jsonBody } from "@/lib/api-client";
 import { SystemInfoDialog } from "./system-info";
 
 import { FileSearchButton } from "@/features/files/file-search";
+import { FileTransferBar } from "@/features/files/file-transfers";
 import { MusicProvider } from "@/features/music/player";
 import { MiniPlayer } from "@/features/music/listening-room";
 import "@/features/music/music.css";
@@ -156,7 +157,10 @@ export function Shell({ username, children }: { username: string; children: Reac
           </header>
           {logout.isError && <p className="error-box" role="alert">{tr.message(logout.error.message)}</p>}
           <main>{children}</main>
-          <MiniPlayer />
+          <div className="workspace-dock">
+            <FileTransferBar />
+            <MiniPlayer />
+          </div>
         </MusicProvider>
       </div>
     </div>

@@ -24,6 +24,12 @@ type StrictRenamer interface {
 	RenameExact(source, target string) error
 }
 
+// AsyncMover performs an instant same-volume move when possible, or returns a
+// PendingMove that runs a cancellable cross-device copy-and-commit with progress.
+type AsyncMover interface {
+	StartMove(source, target string) (*PendingMove, error)
+}
+
 // FileSystem is the interface that wraps the basic file system methods.
 type FileSystem interface {
 	Open(name string) (File, error) // open the name, if not exist, return error.

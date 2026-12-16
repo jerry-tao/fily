@@ -1,6 +1,7 @@
 package fs
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -242,12 +243,22 @@ func (fs *fsDB) Copy(source string, target string) (err error) {
 // Move moves source (file or directory) into an existing target directory.
 // It does not rename the moved entry or overwrite an existing destination.
 func (fs *fsDB) Move(source string, target string) error {
+	pending, err := fs.StartMove(source, target)
+	if err != nil || pending == nil {
+		return err
+	}
+	return pending.Run(context.Background(), nil)
+}
+
+// StartMove moves source immediately when on the same volume, or returns a
+// PendingMove for cross-device copy-and-commit with progress and cancellation.
+func (fs *fsDB) StartMove(source string, target string) (*PendingMove, error) {
 	src, err := fs.transferTarget(source, false)
 	if err != nil {
 		event := audit.File(fs.actor, "move", target)
 		event.From = source
 		event.Record(err)
-		return err
+		return nil, err
 	}
 	dstDir, err := fs.transferTarget(target, true)
 	if err != nil {
@@ -257,7 +268,7 @@ func (fs *fsDB) Move(source string, target string) error {
 		event := audit.File(fs.actor, "move", target)
 		event.From = source
 		event.Record(err)
-		return err
+		return nil, err
 	}
 	targetStat, err := os.Stat(dstDir.disk)
 	if err != nil {
@@ -268,7 +279,7 @@ func (fs *fsDB) Move(source string, target string) error {
 		event.BucketID = dstDir.bucket.bucket.ID
 		event.From = source
 		event.Record(err)
-		return err
+		return nil, err
 	}
 	if !targetStat.IsDir() {
 		err = &os.PathError{
@@ -280,10 +291,14 @@ func (fs *fsDB) Move(source string, target string) error {
 		event.BucketID = dstDir.bucket.bucket.ID
 		event.From = source
 		event.Record(err)
-		return err
+		return nil, err
+	}
+	targetDirPath := "/" + dstDir.bucket.bucket.Name
+	if dstDir.index.Path != "/" {
+		targetDirPath += dstDir.index.Path
 	}
 	dstPath := "/" + dstDir.bucket.bucket.Name + path.Join(dstDir.index.Path, path.Base(src.index.Path))
-	return fs.renameTree(source, dstPath, false, false)
+	return fs.startRenameTree(source, dstPath, false, false, targetDirPath)
 }
 
 func (fs *fsDB) WalkFile(root string, walkFn filepath.WalkFunc) error {

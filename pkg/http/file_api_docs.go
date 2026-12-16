@@ -275,6 +275,7 @@ func buildFileAPISpec() []fileAPIRoute {
 				{Name: "dir", In: "query", Required: false, Type: "string", Description: "Present to create directory at `file` instead of uploading"},
 				{Name: "copy", In: "query", Required: false, Type: "string", Description: "Present to copy `source` to `file`"},
 				{Name: "move", In: "query", Required: false, Type: "string", Description: "Present to move `source` into existing destination directory `file`"},
+				{Name: "async", In: "query", Required: false, Type: "string", Enum: []string{"1"}, Description: "Move only: set to `1` to return `202` with a background transfer task when moving across filesystems"},
 				{Name: "rename", In: "query", Required: false, Type: "string", Description: "Present to rename `source` to exact target path `file` within the same directory"},
 				{Name: "source", In: "query", Required: false, Type: "string", Description: "Source virtual path `/{bucket}/{path}` (required for `copy`, `move`, and `rename`)"},
 				{Name: "Content-Checksum", In: "header", Required: false, Type: "string", Description: "Optional hex-encoded checksum to verify uploaded content"},
@@ -297,6 +298,7 @@ func buildFileAPISpec() []fileAPIRoute {
 			},
 			Responses: []docResponse{
 				{Status: "200", Description: "Operation succeeded"},
+				{Status: "202", Description: "Cross-device move started in background (when `move` and `async=1` are set)"},
 				{Status: "400", Description: "Invalid path, name, or incomplete multipart upload", ContentType: "application/json", Model: Error{}},
 				{Status: "401", Description: "Missing or invalid API key", ContentType: "application/json", Model: Error{}},
 				{Status: "403", Description: "API key is read-only or path is protected", ContentType: "application/json", Model: Error{}},
@@ -334,6 +336,7 @@ func buildFileAPISpec() []fileAPIRoute {
 			},
 			Responses: []docResponse{
 				{Status: "200", Description: "Operation succeeded"},
+				{Status: "202", Description: "Cross-device move started in background (when `move` and `async=1` are set)"},
 				{Status: "401", Description: "Missing or invalid API key", ContentType: "application/json", Model: Error{}},
 				{Status: "403", Description: "API key is read-only", ContentType: "application/json", Model: Error{}},
 				{Status: "409", Description: "Target file already exists"},

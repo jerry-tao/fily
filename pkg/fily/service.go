@@ -249,6 +249,8 @@ func (s *Service) startHTTPServer(addr string, staticFS iofs.FS, needsSetup bool
 	if err != nil {
 		return err
 	}
+	file := http.NewFileService(s.fs)
+	api.RegisterFileTransfers(file.Transfers())
 	httpService.Register("/api/music/", s.auth.Protect(http.NewMusicAPI(s.music, s.db.Music())))
 	httpService.Register("/api/auth/", s.auth.Routes())
 	httpService.Register("/api/media/", s.auth.Protect(http.NewMediaAPI(s.media, s.bucketIndexing)))
@@ -258,7 +260,6 @@ func (s *Service) startHTTPServer(addr string, staticFS iofs.FS, needsSetup bool
 	httpService.RegisterFileAPIDocs()
 	httpService.Register("/api/", s.auth.ProtectAPI(api))
 
-	file := http.NewFileService(s.fs)
 	httpService.Register("/file/", s.auth.ProtectFileAPI(http.MusicFiles(s.music, file)))
 	httpService.RegisterHandler("/webdav/", s.auth.Protect(http.NewWebDAVServer("/webdav", fs.ToWebDAVFileSystem(s.fs))))
 	if staticFS != nil {

@@ -43,6 +43,9 @@ async function transfer(request: NextRequest, { params }: Params) {
     target.searchParams.set("source", "/" + parts.join("/"));
     const dest = request.nextUrl.searchParams.get("file");
     if (dest !== null) target.searchParams.set("file", dest);
+    if (isMove && request.nextUrl.searchParams.get("async") === "1") {
+      target.searchParams.set("async", "1");
+    }
   } else if (isDir) {
     target.searchParams.set("dir", "1");
     target.searchParams.set("file", "/" + parts.join("/"));

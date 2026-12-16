@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/jerry-tao/fily/pkg/audit"
 	"github.com/jerry-tao/fily/pkg/db"
@@ -193,7 +194,72 @@ func (b *dbb) installEntry(incoming, target string, srcBucket *dbb, srcOriginal 
 	return err
 }
 
-func (fs *fsDB) renameTree(source, target string, overwrite, replaceTree bool) (err error) {
+// MovePhase describes the lifecycle phase of a cross-device move.
+type MovePhase string
+
+const (
+	MovePhaseCopying    MovePhase = "copying"
+	MovePhaseCommitting MovePhase = "committing"
+)
+
+// MoveProgress reports byte and file progress for an in-flight cross-device move.
+type MoveProgress struct {
+	Phase       MovePhase
+	BytesCopied int64
+	BytesTotal  int64
+	FilesCopied int
+	FilesTotal  int
+}
+
+// PendingMove is a validated cross-device move ready to copy into the target
+// bucket's staging area, commit atomically, and clean up the source.
+type PendingMove struct {
+	Name       string
+	IsDir      bool
+	SourcePath string
+	TargetDir  string
+	TargetPath string
+	BytesTotal int64
+	FilesTotal int
+	run        func(ctx context.Context, onProgress func(MoveProgress)) error
+}
+
+// NewPendingMove constructs a PendingMove with a custom runner (used by tests and custom FileSystem implementations).
+func NewPendingMove(
+	name string,
+	isDir bool,
+	sourcePath, targetDir, targetPath string,
+	bytesTotal int64,
+	filesTotal int,
+	run func(ctx context.Context, onProgress func(MoveProgress)) error,
+) *PendingMove {
+	return &PendingMove{
+		Name:       name,
+		IsDir:      isDir,
+		SourcePath: sourcePath,
+		TargetDir:  targetDir,
+		TargetPath: targetPath,
+		BytesTotal: bytesTotal,
+		FilesTotal: filesTotal,
+		run:        run,
+	}
+}
+
+// Run executes the staged cross-device move, reporting progress and cleaning up
+// temporary files if ctx is cancelled or an error occurs before commit.
+func (p *PendingMove) Run(ctx context.Context, onProgress func(MoveProgress)) error {
+	return p.run(ctx, onProgress)
+}
+
+func (fs *fsDB) renameTree(source, target string, overwrite, replaceTree bool) error {
+	pending, err := fs.startRenameTree(source, target, overwrite, replaceTree, "")
+	if err != nil || pending == nil {
+		return err
+	}
+	return pending.Run(context.Background(), nil)
+}
+
+func (fs *fsDB) startRenameTree(source, target string, overwrite, replaceTree bool, targetDir string) (pending *PendingMove, err error) {
 	event := audit.File(fs.actor, "move", target)
 	event.From = source
 	defer func() {
@@ -203,25 +269,25 @@ func (fs *fsDB) renameTree(source, target string, overwrite, replaceTree bool) (
 	}()
 	src, err := fs.transferTarget(source, false)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	dst, err := fs.transferTarget(target, false)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return ErrTargetNotExist
+			return nil, ErrTargetNotExist
 		}
-		return err
+		return nil, err
 	}
 	if src.index == dst.index {
-		return ErrSamePath
+		return nil, ErrSamePath
 	}
 	srcInfo, err := os.Lstat(src.disk)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	dstInfo, dstErr := os.Lstat(dst.disk)
 	if dstErr != nil && !os.IsNotExist(dstErr) {
-		return dstErr
+		return nil, dstErr
 	}
 	sameEntry := dstErr == nil &&
 		os.SameFile(srcInfo, dstInfo) &&
@@ -229,7 +295,7 @@ func (fs *fsDB) renameTree(source, target string, overwrite, replaceTree bool) (
 		path.Dir(src.index.Path) == path.Dir(dst.index.Path) &&
 		strings.EqualFold(path.Base(src.index.Path), path.Base(dst.index.Path))
 	if treeContains(src.disk, filepath.Dir(dst.disk)) || (!sameEntry && treeContains(dst.disk, src.disk)) {
-		return ErrMoveIntoSelf
+		return nil, ErrMoveIntoSelf
 	}
 	event.BucketID = dst.index.BucketID
 	onCommit := func(bool) {
@@ -242,13 +308,68 @@ func (fs *fsDB) renameTree(source, target string, overwrite, replaceTree bool) (
 		}
 	}
 	err = dst.publishEntry(src.disk, src.bucket, "", &src.index, nil, overwrite, replaceTree, sameEntry, &event, onCommit)
-	if isCrossDeviceError(err) {
-		return fs.crossDeviceMove(src, dst, overwrite, replaceTree, &event, onCommit)
+	if !isCrossDeviceError(err) {
+		return nil, err
 	}
-	return err
+	err = nil
+
+	var bytesTotal int64
+	var filesTotal int
+	if !srcInfo.IsDir() {
+		bytesTotal = srcInfo.Size()
+		filesTotal = 1
+	}
+	if targetDir == "" {
+		targetDir = "/" + dst.bucket.bucket.Name
+		if dir := path.Dir(dst.index.Path); dir != "/" {
+			targetDir += dir
+		}
+	}
+	return &PendingMove{
+		Name:       path.Base(src.index.Path),
+		IsDir:      srcInfo.IsDir(),
+		SourcePath: "/" + src.bucket.bucket.Name + src.index.Path,
+		TargetDir:  targetDir,
+		TargetPath: "/" + dst.bucket.bucket.Name + dst.index.Path,
+		BytesTotal: bytesTotal,
+		FilesTotal: filesTotal,
+		run: func(ctx context.Context, onProgress func(MoveProgress)) error {
+			return fs.crossDeviceMove(ctx, src, dst, srcInfo, overwrite, replaceTree, &event, onCommit, onProgress)
+		},
+	}, nil
 }
 
-func (fs *fsDB) crossDeviceMove(src, dst davTarget, overwrite, replaceTree bool, event *audit.Event, onCommit func(bool)) error {
+func (fs *fsDB) crossDeviceMove(
+	ctx context.Context,
+	src, dst davTarget,
+	srcInfo os.FileInfo,
+	overwrite, replaceTree bool,
+	event *audit.Event,
+	onCommit func(bool),
+	onProgress func(MoveProgress),
+) (err error) {
+	defer func() {
+		if err != nil {
+			event.Record(err)
+		}
+	}()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	tracker := &copyProgressTracker{onProgress: onProgress}
+	if srcInfo.IsDir() {
+		bytesTotal, filesTotal, err := measureDiskTree(ctx, src.disk)
+		if err != nil {
+			return err
+		}
+		tracker.bytesTotal = bytesTotal
+		tracker.filesTotal = filesTotal
+	} else {
+		tracker.bytesTotal = srcInfo.Size()
+		tracker.filesTotal = 1
+	}
+	tracker.emit(MovePhaseCopying, true)
+
 	if err := dst.bucket.makeSureTmpDirExist(); err != nil {
 		return err
 	}
@@ -259,9 +380,15 @@ func (fs *fsDB) crossDeviceMove(src, dst davTarget, overwrite, replaceTree bool,
 	defer os.RemoveAll(stageDir)
 
 	staged := filepath.Join(stageDir, "content")
-	if err := copyDiskTree(src.disk, staged); err != nil {
+	buf := make([]byte, 256*1024)
+	if err := copyDiskTreeCtx(ctx, src.disk, staged, buf, tracker); err != nil {
 		return err
 	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	tracker.emit(MovePhaseCommitting, true)
+
 	if err := dst.publishEntry(staged, src.bucket, src.disk, &src.index, nil, overwrite, replaceTree, false, event, onCommit); err != nil {
 		return err
 	}
@@ -271,7 +398,77 @@ func (fs *fsDB) crossDeviceMove(src, dst davTarget, overwrite, replaceTree bool,
 	return nil
 }
 
-func copyDiskTree(src, dst string) error {
+type copyProgressTracker struct {
+	bytesCopied int64
+	bytesTotal  int64
+	filesCopied int
+	filesTotal  int
+	lastEmit    time.Time
+	onProgress  func(MoveProgress)
+}
+
+func (t *copyProgressTracker) addBytes(n int64) {
+	t.bytesCopied += n
+	if t.bytesCopied > t.bytesTotal {
+		t.bytesTotal = t.bytesCopied
+	}
+	t.emit(MovePhaseCopying, false)
+}
+
+func (t *copyProgressTracker) finishFile() {
+	t.filesCopied++
+	if t.filesCopied > t.filesTotal {
+		t.filesTotal = t.filesCopied
+	}
+	t.emit(MovePhaseCopying, true)
+}
+
+func (t *copyProgressTracker) emit(phase MovePhase, force bool) {
+	if t.onProgress == nil {
+		return
+	}
+	now := time.Now()
+	if !force && now.Sub(t.lastEmit) < 100*time.Millisecond {
+		return
+	}
+	t.lastEmit = now
+	t.onProgress(MoveProgress{
+		Phase:       phase,
+		BytesCopied: t.bytesCopied,
+		BytesTotal:  t.bytesTotal,
+		FilesCopied: t.filesCopied,
+		FilesTotal:  t.filesTotal,
+	})
+}
+
+func measureDiskTree(ctx context.Context, root string) (bytesTotal int64, filesTotal int, err error) {
+	err = filepath.WalkDir(root, func(_ string, d os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if d.IsDir() {
+			return nil
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		filesTotal++
+		if info.Mode().IsRegular() {
+			bytesTotal += info.Size()
+		}
+		return nil
+	})
+	return bytesTotal, filesTotal, err
+}
+
+func copyDiskTreeCtx(ctx context.Context, src, dst string, buf []byte, tracker *copyProgressTracker) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	info, err := os.Lstat(src)
 	if err != nil {
 		return err
@@ -282,7 +479,11 @@ func copyDiskTree(src, dst string) error {
 		if err != nil {
 			return err
 		}
-		return os.Symlink(target, dst)
+		if err := os.Symlink(target, dst); err != nil {
+			return err
+		}
+		tracker.finishFile()
+		return nil
 	case info.IsDir():
 		if err := os.Mkdir(dst, info.Mode().Perm()); err != nil {
 			return err
@@ -292,7 +493,7 @@ func copyDiskTree(src, dst string) error {
 			return err
 		}
 		for _, entry := range entries {
-			if err := copyDiskTree(filepath.Join(src, entry.Name()), filepath.Join(dst, entry.Name())); err != nil {
+			if err := copyDiskTreeCtx(ctx, filepath.Join(src, entry.Name()), filepath.Join(dst, entry.Name()), buf, tracker); err != nil {
 				return err
 			}
 		}
@@ -308,14 +509,39 @@ func copyDiskTree(src, dst string) error {
 		if err != nil {
 			return err
 		}
-		if _, err := io.Copy(out, in); err != nil {
-			_ = out.Close()
-			return err
+		for {
+			if err := ctx.Err(); err != nil {
+				_ = out.Close()
+				return err
+			}
+			nr, rerr := in.Read(buf)
+			if nr > 0 {
+				nw, werr := out.Write(buf[:nr])
+				if nw > 0 {
+					tracker.addBytes(int64(nw))
+				}
+				if werr != nil {
+					_ = out.Close()
+					return werr
+				}
+				if nw != nr {
+					_ = out.Close()
+					return io.ErrShortWrite
+				}
+			}
+			if errors.Is(rerr, io.EOF) {
+				break
+			}
+			if rerr != nil {
+				_ = out.Close()
+				return rerr
+			}
 		}
 		if err := out.Close(); err != nil {
 			return err
 		}
 		_ = os.Chtimes(dst, info.ModTime(), info.ModTime())
+		tracker.finishFile()
 		return nil
 	default:
 		return os.ErrPermission

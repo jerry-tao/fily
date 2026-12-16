@@ -53,6 +53,8 @@ const config: NextConfig = staticExport ? {
       { source: "/api/system/duplicates/:path*", destination: `${backend}/api/system/duplicates/:path*` },
       { source: "/api/system/tasks", destination: `${backend}/api/system/tasks` },
       { source: "/api/system/tasks/history", destination: `${backend}/api/system/tasks/history` },
+      { source: "/api/system/file-transfers", destination: `${backend}/api/system/file-transfers` },
+      { source: "/api/system/file-transfers/:path*", destination: `${backend}/api/system/file-transfers/:path*` },
       { source: "/api/system/stats", destination: `${backend}/api/system/stats` },
       {
         source: "/api/photos/:action(photos|cities|dates|thumbnail|liveview|sources|folders)",

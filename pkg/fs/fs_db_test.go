@@ -1,6 +1,8 @@
 package fs
 
 import (
+	"bytes"
+	"context"
 	"errors"
 	"io"
 	"os"
@@ -734,11 +736,17 @@ func TestMoveCrossBucketProtectionAndCrossDeviceFallback(t *testing.T) {
 	require.ErrorIs(t, tf.Move("/test/sub", "/test"), ErrSamePath)
 
 	// Simulate EXDEV on cross-bucket direct rename (Unix only; Windows uses ERROR_NOT_SAME_DEVICE).
+	exdevTriggered := false
 	if runtime.GOOS != "windows" {
+		evalRoot1, err := filepath.EvalSymlinks(root1)
+		require.NoError(t, err)
+		evalRoot2, err := filepath.EvalSymlinks(b2.Location)
+		require.NoError(t, err)
 		origRename := renameFile
 		t.Cleanup(func() { renameFile = origRename })
 		renameFile = func(oldpath, newpath string) error {
-			if strings.HasPrefix(oldpath, root1) && strings.HasPrefix(newpath, b2.Location) {
+			if strings.HasPrefix(oldpath, evalRoot1) && strings.HasPrefix(newpath, evalRoot2) {
+				exdevTriggered = true
 				return &os.LinkError{Op: "rename", Old: oldpath, New: newpath, Err: syscall.EXDEV}
 			}
 			return origRename(oldpath, newpath)
@@ -747,6 +755,9 @@ func TestMoveCrossBucketProtectionAndCrossDeviceFallback(t *testing.T) {
 
 	// Move directory tree across buckets to bucket2 root.
 	require.NoError(t, tf.Move("/test/sub", "/test2"))
+	if runtime.GOOS != "windows" {
+		require.True(t, exdevTriggered)
+	}
 	movedDir, err := store.GetFile(b2.ID, "/sub")
 	require.NoError(t, err)
 	require.Equal(t, origDir.ID, movedDir.ID)
@@ -765,4 +776,95 @@ func TestMoveCrossBucketProtectionAndCrossDeviceFallback(t *testing.T) {
 	// Conflict check when destination already exists.
 	require.NoError(t, tf.MkdirAll("/test/sub", 0o755))
 	require.ErrorIs(t, tf.Move("/test/sub", "/test2"), os.ErrExist)
+}
+
+func TestStartMoveCrossDeviceProgressAndCancelCleanup(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("simulated EXDEV rename hook uses unix syscall.EXDEV")
+	}
+	tf, root1 := newTestFS(t)
+	store := tf.(*fsDB).db
+	b1, err := store.GetBucketByName("test")
+	require.NoError(t, err)
+	b2, err := store.GetBucketByName("test2")
+	require.NoError(t, err)
+
+	payload := bytes.Repeat([]byte("0123456789abcdef"), 64*1024) // 1 MiB
+	f, err := tf.Create("/test/big.bin")
+	require.NoError(t, err)
+	_, err = f.Write(payload)
+	require.NoError(t, err)
+	require.NoError(t, f.Close())
+
+	orig, err := store.GetFile(b1.ID, "/big.bin")
+	require.NoError(t, err)
+
+	evalRoot1, err := filepath.EvalSymlinks(root1)
+	require.NoError(t, err)
+	evalRoot2, err := filepath.EvalSymlinks(b2.Location)
+	require.NoError(t, err)
+	origRename := renameFile
+	t.Cleanup(func() { renameFile = origRename })
+	renameFile = func(oldpath, newpath string) error {
+		if strings.HasPrefix(oldpath, evalRoot1) && strings.HasPrefix(newpath, evalRoot2) {
+			return &os.LinkError{Op: "rename", Old: oldpath, New: newpath, Err: syscall.EXDEV}
+		}
+		return origRename(oldpath, newpath)
+	}
+
+	mover := tf.(AsyncMover)
+
+	// 1. Cancel during copying cleans up .tmp and leaves source & destination intact.
+	pending, err := mover.StartMove("/test/big.bin", "/test2")
+	require.NoError(t, err)
+	require.NotNil(t, pending)
+	require.Equal(t, int64(len(payload)), pending.BytesTotal)
+	require.Equal(t, 1, pending.FilesTotal)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	err = pending.Run(ctx, func(p MoveProgress) {
+		if p.Phase == MovePhaseCopying {
+			cancel()
+		}
+	})
+	require.ErrorIs(t, err, context.Canceled)
+	require.FileExists(t, filepath.Join(root1, "big.bin"))
+	_, err = os.Stat(filepath.Join(b2.Location, "big.bin"))
+	require.ErrorIs(t, err, os.ErrNotExist)
+	_, err = store.GetFile(b1.ID, "/big.bin")
+	require.NoError(t, err)
+	_, err = store.GetFile(b2.ID, "/big.bin")
+	require.Error(t, err)
+	tmpEntries, err := os.ReadDir(filepath.Join(b2.Location, ".tmp"))
+	require.NoError(t, err)
+	require.Empty(t, tmpEntries, "cancelled cross-device move must clean up staging directory")
+
+	// 2. Complete run reports copying -> committing and preserves file ID.
+	pending, err = mover.StartMove("/test/big.bin", "/test2")
+	require.NoError(t, err)
+	require.NotNil(t, pending)
+
+	var phases []MovePhase
+	var lastProgress MoveProgress
+	require.NoError(t, pending.Run(context.Background(), func(p MoveProgress) {
+		if len(phases) == 0 || phases[len(phases)-1] != p.Phase {
+			phases = append(phases, p.Phase)
+		}
+		lastProgress = p
+	}))
+	require.Equal(t, []MovePhase{MovePhaseCopying, MovePhaseCommitting}, phases)
+	require.Equal(t, int64(len(payload)), lastProgress.BytesCopied)
+	require.Equal(t, 1, lastProgress.FilesCopied)
+
+	moved, err := store.GetFile(b2.ID, "/big.bin")
+	require.NoError(t, err)
+	require.Equal(t, orig.ID, moved.ID)
+	_, err = os.Stat(filepath.Join(root1, "big.bin"))
+	require.ErrorIs(t, err, os.ErrNotExist)
+	got, err := os.ReadFile(filepath.Join(b2.Location, "big.bin"))
+	require.NoError(t, err)
+	require.Equal(t, payload, got)
+	tmpEntries, err = os.ReadDir(filepath.Join(b2.Location, ".tmp"))
+	require.NoError(t, err)
+	require.Empty(t, tmpEntries)
 }

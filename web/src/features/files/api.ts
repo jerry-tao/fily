@@ -65,22 +65,74 @@ export async function renameFile(bucket: string, sourcePath: string, newName: st
   return nextPath;
 }
 
+export type FileTransferStatus = "copying" | "committing" | "completed" | "cancelled" | "failed";
+
+export type FileTransferTask = {
+  id: string;
+  kind: "move";
+  name: string;
+  isDir: boolean;
+  source: string;
+  targetDir: string;
+  target: string;
+  status: FileTransferStatus;
+  bytesCopied: number;
+  bytesTotal: number;
+  filesCopied: number;
+  filesTotal: number;
+  error?: string;
+  createdAt: string;
+  updatedAt: string;
+  finishedAt?: string;
+};
+
+export type MoveResult =
+  | { async: false; path: string }
+  | { async: true; path: string; task: FileTransferTask };
+
+export function isActiveTransfer(task: FileTransferTask) {
+  return task.status === "copying" || task.status === "committing";
+}
+
+export const fileTransfersQuery = queryOptions({
+  queryKey: ["file-transfers"] as const,
+  queryFn: ({ signal }) => request<{ tasks: FileTransferTask[] }>("/api/system/file-transfers", { signal }),
+  retry: false,
+});
+
+export async function cancelFileTransfer(id: string) {
+  return request<FileTransferTask>(`/api/system/file-transfers/${encodeURIComponent(id)}/cancel`, {
+    method: "POST",
+  });
+}
+
+export async function dismissFileTransfer(id: string) {
+  await fetchResponse(`/api/system/file-transfers/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+  });
+}
+
 export async function moveFile(
   sourceBucket: string,
   sourcePath: string,
   targetBucket: string,
   targetDirectory: string,
-) {
+): Promise<MoveResult> {
   const segments = sourcePath.split("/").filter(Boolean);
   if (!segments.length) {
     throw new Error("文件路径无效");
   }
   const target = virtualPath(targetBucket, targetDirectory);
   const url = directTransfer
-    ? "/file/?" + new URLSearchParams({ move: "1", source: virtualPath(sourceBucket, sourcePath), file: target })
-    : transferUrl(sourceBucket, sourcePath) + "?" + new URLSearchParams({ move: "1", file: target });
-  await fetchResponse(url, { method: "POST" });
-  return joinDirectoryPath(targetDirectory, segments[segments.length - 1]);
+    ? "/file/?" + new URLSearchParams({ move: "1", async: "1", source: virtualPath(sourceBucket, sourcePath), file: target })
+    : transferUrl(sourceBucket, sourcePath) + "?" + new URLSearchParams({ move: "1", async: "1", file: target });
+  const response = await fetchResponse(url, { method: "POST" });
+  const nextPath = joinDirectoryPath(targetDirectory, segments[segments.length - 1]);
+  if (response.status === 202) {
+    const data = (await response.json()) as { task: FileTransferTask };
+    return { async: true, path: nextPath, task: data.task };
+  }
+  return { async: false, path: nextPath };
 }
 
 export async function createBucketFolder(bucket: string, parentDirectory: string, name: string) {
