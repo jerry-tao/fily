@@ -193,20 +193,31 @@ func NewMusicAPI(s *music.Service, store *db.MusicStore) http.Handler {
 	router.HandleFunc("/preparation", func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
 		id, _ := strconv.Atoi(q.Get("id"))
-		state, err := s.Preparation(id, q.Get("version"), q.Get("mode"))
+		start, err := parseOptionalFloat(q.Get("start"))
+		if err != nil {
+			ErrorResponse(ErrInvalidParam, w)
+			return
+		}
+		end, err := parseOptionalFloat(q.Get("end"))
+		if err != nil {
+			ErrorResponse(ErrInvalidParam, w)
+			return
+		}
+		state, err := s.PreparationRange(r.Context(), id, q.Get("version"), q.Get("mode"), start, end)
 		musicResponse(w, state, err)
 	}).Methods("GET")
 	router.HandleFunc("/prepare", func(w http.ResponseWriter, r *http.Request) {
 		var v struct {
 			ID            int
 			Version, Mode string
+			Start, End    float64
 		}
 		if !musicBody(w, r, &v) {
 			return
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), time.Hour)
 		defer cancel()
-		a, err := s.Prepare(ctx, v.ID, v.Version, v.Mode)
+		a, err := s.PrepareRange(ctx, v.ID, v.Version, v.Mode, v.Start, v.End)
 		musicResponse(w, a, err)
 	}).Methods("POST")
 	router.HandleFunc("/cover", func(w http.ResponseWriter, r *http.Request) {

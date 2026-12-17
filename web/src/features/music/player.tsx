@@ -12,7 +12,7 @@ import {
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "@/i18n/provider";
 import { useRouter } from "next/navigation";
-import { request } from "@/lib/api-client";
+import { jsonBody, request, RequestError } from "@/lib/api-client";
 import { transferUrl } from "@/features/files/api";
 import {
   type Track,
@@ -40,14 +40,13 @@ export function MusicProvider({ children }: { children: ReactNode }) {
   const [message, setMessage] = useState("");
   const [plan, setPlan] = useState<Playback | null>(null);
   const [output, setOutput] = useState<{ label: string; spec: Spec }>();
-  const [compat, setCompat] = useState<Option | null>(null);
   const serial = useRef(0);
-  const compatibleSource = useRef({ version: "", mode: "" });
-  const allow = useRef<() => void>(() => {});
+  const prepreparedKey = useRef(0);
   const advance = useRef<() => void>(() => {});
   const seekAction = useRef<(t: number, forcePlay?: boolean) => void>(() => {});
   const index = queue.findIndex((i) => i.key === key);
   const entry = queue[index];
+  const nextEntry = mode === "顺序" ? queue[index + 1] : undefined;
   // Refresh labels from the existing library cache without replacing the
   // playback entry (which would restart the audio effect).
   const { data: library } = useQuery({ ...libraryQuery, enabled: false });
@@ -87,7 +86,6 @@ export function MusicProvider({ children }: { children: ReactNode }) {
     setPlan(null);
     setPosition(0);
     setOutput(undefined);
-    setCompat(null);
     setMessage("正在读取音频…");
   }
   function makeEntry(track: Track) {
@@ -183,7 +181,6 @@ export function MusicProvider({ children }: { children: ReactNode }) {
     let info: Playback;
     let candidates: Option[] = [];
     let selected: Option | undefined;
-    let approved = "";
     let reachedEnd = false;
     let streamOffset = 0;
     let autoPlayOnLoad = true;
@@ -251,22 +248,9 @@ export function MusicProvider({ children }: { children: ReactNode }) {
         setMessage("此音源没有可用的播放格式");
         return;
       }
-      if (["aac", "mp3"].includes(opt.mode) && approved !== opt.mode) {
-        setCompat(opt);
-        setMessage("此设备需要兼容播放");
-        allow.current = () => {
-          approved = opt.mode;
-          compatibleSource.current = { version: info.version, mode: approved };
-          setCompat(null);
-          candidates.unshift(opt);
-          void loadNext();
-        };
-        return;
-      }
       try {
         streamOffset = 0;
         autoPlayOnLoad = true;
-        const spec: Spec = opt.mode === "original" ? info.audio : opt;
         const label: Record<string, string> = {
           original: "原文件直放",
           copy: "仅换封装",
@@ -274,14 +258,48 @@ export function MusicProvider({ children }: { children: ReactNode }) {
           aac: "兼容播放",
           mp3: "兼容播放",
         };
+        let spec: Spec = opt.mode === "original" ? info.audio : opt;
         setOutput({ label: label[opt.mode], spec });
-        setMessage(
-          opt.mode === "original" || opt.cached
-            ? ""
-            : opt.mode === "copy"
+        if (opt.mode !== "original" && !opt.cached) {
+          setMessage(
+            opt.mode === "copy"
               ? "正在换封装…"
               : "正在准备 " + opt.codec.toUpperCase() + "…",
-        );
+          );
+          const isSlice = info.track.id.includes(".");
+          const start = isSlice ? Number(info.track.start.toFixed(3)) : 0;
+          const end =
+            isSlice && info.track.end > 0
+              ? Number(info.track.end.toFixed(3))
+              : 0;
+          try {
+            spec = await request<Spec>("/api/music/prepare", {
+              ...jsonBody("POST", {
+                id: info.track.fileId,
+                version: info.version,
+                mode: opt.mode,
+                start,
+                end,
+              }),
+              signal,
+            });
+            if (signal.aborted) return;
+            opt.cached = true;
+            setOutput({ label: label[opt.mode], spec });
+          } catch (e) {
+            if (signal.aborted) return;
+            if (
+              e instanceof RequestError &&
+              (e.status === 415 || (e.status === 422 && candidates.length > 0))
+            ) {
+              await loadNext();
+              return;
+            }
+            throw e;
+          }
+        } else {
+          setMessage("");
+        }
         el.src = buildUrl(opt, 0, false);
         el.load();
       } catch (e) {
@@ -355,11 +373,9 @@ export function MusicProvider({ children }: { children: ReactNode }) {
         try {
           // Media elements can report an HTTP error as an unsupported source.
           const result = await fetch(el.src, {
-            method: "GET",
-            headers: { Range: "bytes=0-0" },
+            method: "HEAD",
             signal,
           });
-          await result.body?.cancel();
           if (result.status === 415) {
             await loadNext();
             return;
@@ -398,8 +414,6 @@ export function MusicProvider({ children }: { children: ReactNode }) {
       .then((data) => {
         if (signal.aborted) return;
         info = data;
-        if (compatibleSource.current.version === info.version)
-          approved = compatibleSource.current.mode;
         setPlan(data);
         candidates = data.options.filter((o) => !!el.canPlayType(o.mime));
         return loadNext();
@@ -416,6 +430,79 @@ export function MusicProvider({ children }: { children: ReactNode }) {
       el.load();
     };
   }, [entry, revision, audio]);
+  // Silently pre-prepare the next track in sequential playback once the current
+  // track is actively playing, so track transitions are instant without extra waits.
+  useEffect(() => {
+    const el = audio.current;
+    if (
+      !el ||
+      !playing ||
+      !entry ||
+      !nextEntry ||
+      nextEntry.track.offline ||
+      nextEntry.track.id === entry.track.id ||
+      prepreparedKey.current === nextEntry.key
+    ) {
+      return;
+    }
+    const controller = new AbortController();
+    const { signal } = controller;
+    const timer = setTimeout(() => {
+      void (async () => {
+        try {
+          const data = await request<Playback>(
+            "/api/music/playback?" +
+              new URLSearchParams({
+                id: String(nextEntry.track.fileId),
+                track: nextEntry.track.id,
+              }),
+            { signal },
+          );
+          if (signal.aborted) return;
+          const options = data.options.filter((o) => !!el.canPlayType(o.mime));
+          const isSlice = data.track.id.includes(".");
+          const start = isSlice ? Number(data.track.start.toFixed(3)) : 0;
+          const end =
+            isSlice && data.track.end > 0
+              ? Number(data.track.end.toFixed(3))
+              : 0;
+          for (const opt of options) {
+            if (signal.aborted) return;
+            if (opt.mode === "original" || opt.cached) {
+              prepreparedKey.current = nextEntry.key;
+              return;
+            }
+            try {
+              await request<Spec>("/api/music/prepare", {
+                ...jsonBody("POST", {
+                  id: data.track.fileId,
+                  version: data.version,
+                  mode: opt.mode,
+                  start,
+                  end,
+                }),
+                signal,
+              });
+              if (!signal.aborted) prepreparedKey.current = nextEntry.key;
+              return;
+            } catch (e) {
+              if (signal.aborted) return;
+              if (e instanceof RequestError && (e.status === 415 || e.status === 422)) {
+                continue;
+              }
+              return;
+            }
+          }
+        } catch {
+          // Best-effort background pre-preparation; ignore errors.
+        }
+      })();
+    }, 1500);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [entry, nextEntry, playing, audio]);
   const player = {
     queue: displayQueue,
     key,
@@ -431,8 +518,6 @@ export function MusicProvider({ children }: { children: ReactNode }) {
     playing,
     message: tr.message(message),
     output: output ? tr.message(output.label) + " · " + quality(output.spec, tr) : "",
-    compat,
-    confirm: () => allow.current(),
     start,
     shuffle,
     enqueue,
@@ -466,8 +551,6 @@ type Player = {
   playing: boolean;
   message: string;
   output: string;
-  compat: Option | null;
-  confirm: () => void;
   start: (tracks: Track[], at?: number, open?: boolean, mode?: Mode) => void;
   shuffle: (tracks: Track[], open?: boolean) => void;
   enqueue: (t: Track, next?: boolean) => void;

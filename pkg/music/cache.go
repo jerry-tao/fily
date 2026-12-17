@@ -105,7 +105,10 @@ type cacheJob struct {
 // Keep preparing while any listener still wants this representation, including
 // when the listener that originally started FFmpeg changes tracks.
 func (c *mediaCache) generate(ctx context.Context, f sourceFile, mode string, build func(context.Context, string) error) error {
-	target := c.name(f, mode)
+	return c.generateTarget(ctx, f, c.name(f, mode), build)
+}
+
+func (c *mediaCache) generateTarget(ctx context.Context, f sourceFile, target string, build func(context.Context, string) error) error {
 	c.mu.Lock()
 	if _, err := os.Stat(target); err == nil {
 		c.mu.Unlock()
@@ -227,6 +230,16 @@ type Preparation struct {
 }
 
 func (s *Service) Preparation(id int, version, mode string) (Preparation, error) {
+	return s.PreparationRange(context.Background(), id, version, mode, 0, 0)
+}
+
+func (s *Service) PreparationRange(ctx context.Context, id int, version, mode string, start, end float64) (Preparation, error) {
+	if math.IsNaN(start) || math.IsInf(start, 0) || start < 0 || math.IsNaN(end) || math.IsInf(end, 0) || end < 0 {
+		return Preparation{}, errors.New("播放区间无效")
+	}
+	if end > 0 && start >= end {
+		return Preparation{}, errors.New("播放区间无效")
+	}
 	f, err := s.file(id)
 	if err != nil {
 		return Preparation{}, err
@@ -234,10 +247,18 @@ func (s *Service) Preparation(id int, version, mode string) (Preparation, error)
 	if version != f.version {
 		return Preparation{}, errors.New("源文件已更新")
 	}
+	target := s.cache.name(f, mode)
+	if start > 0 || end > 0 {
+		m, err := s.inspect(ctx, f)
+		if err != nil {
+			return Preparation{}, err
+		}
+		target = s.cache.nameRange(f, mode, start, end, m.Duration)
+	}
 	c := s.cache
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	job := c.jobs[c.name(f, mode)]
+	job := c.jobs[target]
 	if job == nil {
 		return Preparation{State: "idle"}, nil
 	}
@@ -361,6 +382,16 @@ func readInitialChunk(r io.Reader, minBytes int) ([]byte, bool, error) {
 }
 
 func (s *Service) Prepare(ctx context.Context, id int, version, mode string) (Audio, error) {
+	return s.PrepareRange(ctx, id, version, mode, 0, 0)
+}
+
+func (s *Service) PrepareRange(ctx context.Context, id int, version, mode string, start, end float64) (Audio, error) {
+	if math.IsNaN(start) || math.IsInf(start, 0) || start < 0 || math.IsNaN(end) || math.IsInf(end, 0) || end < 0 {
+		return Audio{}, errors.New("播放区间无效")
+	}
+	if end > 0 && start >= end {
+		return Audio{}, errors.New("播放区间无效")
+	}
 	f, err := s.file(id)
 	if err != nil {
 		return Audio{}, err
@@ -371,6 +402,9 @@ func (s *Service) Prepare(ctx context.Context, id int, version, mode string) (Au
 	m, err := s.inspect(ctx, f)
 	if err != nil {
 		return Audio{}, err
+	}
+	if m.Duration > 0 && start >= m.Duration {
+		return Audio{}, errors.New("播放起点超出音频时长")
 	}
 	var opt Option
 	for _, o := range m.options() {
@@ -385,14 +419,26 @@ func (s *Service) Prepare(ctx context.Context, id int, version, mode string) (Au
 	if mode == "original" {
 		return m.Audio, nil
 	}
-	err = s.cache.generate(ctx, f, mode, func(ctx context.Context, tmp string) error {
-		args := encodeArgs(f.path, m, opt, 0, 0)
-		args = append(args, "-f", muxFor(m, opt))
-		progress := &progressWriter{duration: m.Duration, report: func(percent int) {
+	target := s.cache.nameRange(f, mode, start, end, m.Duration)
+	dur := m.Duration
+	if end > 0 && (dur <= 0 || end < dur) {
+		dur = end
+	}
+	if start > 0 && dur > start {
+		dur -= start
+	}
+	err = s.cache.generateTarget(ctx, f, target, func(ctx context.Context, tmp string) error {
+		args := encodeArgs(f.path, m, opt, start, end)
+		mux := muxFor(m, opt)
+		if mux == "mp4" {
+			args = append(args, "-movflags", "+faststart")
+		}
+		args = append(args, "-f", mux)
+		progress := &progressWriter{duration: dur, report: func(percent int) {
 			c := s.cache
 			c.mu.Lock()
 			defer c.mu.Unlock()
-			if job := c.jobs[c.name(f, mode)]; job != nil && ctx.Err() == nil {
+			if job := c.jobs[target]; job != nil && ctx.Err() == nil {
 				job.percent = percent
 			}
 		}}
@@ -412,7 +458,7 @@ func (s *Service) Prepare(ctx context.Context, id int, version, mode string) (Au
 	if err != nil {
 		return Audio{}, err
 	}
-	got, err := probe(ctx, s.cache.name(f, mode))
+	got, err := probe(ctx, target)
 	return got.Audio, err
 }
 
@@ -528,6 +574,7 @@ func (s *Service) streamAudio(w http.ResponseWriter, r *http.Request, f sourceFi
 		pipeOpt := "f=" + mux
 		diskOpt := "f=" + mux
 		if mux == "mp4" {
+			args = append(args, "-flags", "+global_header")
 			pipeOpt += ":movflags=frag_keyframe+empty_moov+default_base_moof"
 			diskOpt += ":movflags=+faststart"
 		}

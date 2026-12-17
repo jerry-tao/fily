@@ -30,7 +30,6 @@ import {
 } from "lucide-react";
 import { Dialog } from "@/components/workspace";
 import { bucketsQuery } from "@/features/buckets/api";
-import { transferUrl } from "@/features/files/api";
 import { directoryUrl } from "@/features/files/file-table";
 import { usePlayer } from "./player";
 import {
@@ -552,27 +551,9 @@ export function ListeningRoom() {
         {p.message && (
           <div role="status" className="music-status">
             {p.message}{" "}
-            {p.compat ? (
-              <>
-                <span>
-                  {p.plan && quality(p.plan.audio, tr)} → {quality(p.compat, tr)}
-                </span>
-                <button className="btn" onClick={p.confirm}>
-                  {tr("兼容播放")}
-                </button>
-                <a
-                  className="btn"
-                  download
-                  href={transferUrl(t.bucket, t.path)}
-                >
-                  {tr("下载原件")}
-                </a>
-              </>
-            ) : (
-              <button className="btn" onClick={p.retry}>
-                {tr("重新准备")}
-              </button>
-            )}
+            <button className="btn" onClick={p.retry}>
+              {tr("重新准备")}
+            </button>
           </div>
         )}
       </section>

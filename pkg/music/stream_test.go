@@ -276,3 +276,50 @@ func TestVerifyFLACHeader(t *testing.T) {
 	}
 	require.ErrorIs(t, verifyFLACHeader([]byte("short"), metadata{}), ErrRepresentation)
 }
+
+func TestPrepareRangeSliceAndFaststartRangeServe(t *testing.T) {
+	needsTools(t)
+	ctx := context.Background()
+	s, _, add := setupMusic(t)
+
+	wav := synthAudio(t, "album.wav",
+		"-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100:duration=3",
+		"-c:a", "pcm_s16le", "-f", "wav",
+	)
+	id := add("Album/disc.wav", wav)
+
+	p, err := s.Playback(ctx, id, "")
+	require.NoError(t, err)
+
+	// Prepare only a CUE track slice (1.0s..2.5s) as AAC (faststart MP4) and FLAC.
+	for _, tc := range []struct {
+		mode string
+		mime string
+	}{
+		{"flac", "audio/flac"},
+		{"aac", "audio/mp4"},
+		{"mp3", "audio/mpeg"},
+	} {
+		t.Run(tc.mode, func(t *testing.T) {
+			audio, err := s.PrepareRange(ctx, id, p.Version, tc.mode, 1.0, 2.5)
+			require.NoError(t, err)
+			require.InDelta(t, 1.5, audio.Duration, 0.15)
+
+			// Subsequent Range request must hit cache with 206 Partial Content (seekable).
+			req := httptest.NewRequest(http.MethodGet, "/", nil)
+			req.Header.Set("Range", "bytes=0-31")
+			w := httptest.NewRecorder()
+			require.NoError(t, s.ServeAudioRange(w, req, id, p.Version, tc.mode, 1.0, 2.5, false))
+			require.Equal(t, http.StatusPartialContent, w.Code)
+			require.Equal(t, tc.mime, w.Header().Get("Content-Type"))
+			require.Empty(t, w.Header().Get("X-Fily-Stream"))
+			require.Equal(t, 32, w.Body.Len())
+			require.Contains(t, w.Header().Get("Content-Range"), "bytes 0-31/")
+
+			// Whole-file cache must NOT have been created by a slice prepare.
+			f, err := s.file(id)
+			require.NoError(t, err)
+			require.NoFileExists(t, s.cache.name(f, tc.mode))
+		})
+	}
+}
