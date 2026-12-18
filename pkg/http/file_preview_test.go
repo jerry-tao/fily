@@ -105,6 +105,8 @@ func TestVideoPreviewFormatsAndHead(t *testing.T) {
 		".ogv":  "video/ogg",
 		".lrv":  "video/mp4",
 		".LRV":  "video/mp4",
+		".rmvb": "video/vnd.rn-realvideo",
+		".RMVB": "video/vnd.rn-realvideo",
 	} {
 		entry := &db.File{Name: "clip" + ext}
 		setFileCapabilities(entry)

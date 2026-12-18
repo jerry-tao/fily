@@ -46,7 +46,7 @@ func ignoredDir(name string) bool {
 }
 func videoFile(name string) bool {
 	switch strings.ToLower(path.Ext(name)) {
-	case ".mkv", ".mp4", ".mov", ".webm", ".m4v", ".avi", ".ts", ".m2ts", ".wmv", ".mpg", ".mpeg":
+	case ".mkv", ".mp4", ".mov", ".webm", ".m4v", ".avi", ".ts", ".m2ts", ".wmv", ".mpg", ".mpeg", ".rmvb":
 	default:
 		return false
 	}

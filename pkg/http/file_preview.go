@@ -45,6 +45,7 @@ var videoMIMETypes = map[string]string{
 	".3g2":  "video/3gpp2",
 	".ogv":  "video/ogg",
 	".lrv":  "video/mp4",
+	".rmvb": "video/vnd.rn-realvideo",
 }
 
 func videoExtensions() []string {

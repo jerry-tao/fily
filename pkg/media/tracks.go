@@ -41,7 +41,7 @@ var (
 
 // Restrict the input to local, self-contained containers. Never accept an input
 // path, stream specifier or filter expression from a playback request.
-const containers = "matroska,webm,mov,mp4,m4a,3gp,3g2,mj2,avi,mpegts,mpeg,asf,ogg,flv,srt,webvtt,ass"
+const containers = "matroska,webm,mov,mp4,m4a,3gp,3g2,mj2,avi,mpegts,mpeg,asf,ogg,flv,rm,srt,webvtt,ass"
 
 type cappedOutput struct {
 	buf      bytes.Buffer

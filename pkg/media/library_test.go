@@ -376,3 +376,28 @@ func TestOfflineBucketCanBeSelected(t *testing.T) {
 	waitScan(t, s, id, "", "offline")
 	require.NoDirExists(t, b.Location)
 }
+
+func TestShowRecognizesRMVB(t *testing.T) {
+	s, _ := testService(t)
+	root := t.TempDir()
+	put(t, root, "Criminal Minds(2005)/tvshow.nfo", "<tvshow><title>犯罪心理</title></tvshow>")
+	put(t, root, "Criminal Minds(2005)/S01/season.nfo", "<season><title>季 1</title><seasonnumber>1</seasonnumber></season>")
+	put(t, root, "Criminal Minds(2005)/S01/Criminal.Minds.S01E01.rmvb", "episode")
+	id := legacySource(t, s, Source{Name: "Shows", Kind: "show", Path: root})
+	waitScan(t, s, id, "", "ready")
+	shows, err := s.Catalog("show", "犯罪心理", 0)
+	require.NoError(t, err)
+	require.Len(t, shows, 1)
+	d, err := s.Detail(shows[0].ID)
+	require.NoError(t, err)
+	var season, ep bool
+	for _, v := range d.Children {
+		if v.Kind == "season" && v.Season == 1 {
+			season = true
+		}
+		if v.Kind == "episode" && v.Season == 1 && v.Episode == 1 && v.Path == "Criminal Minds(2005)/S01/Criminal.Minds.S01E01.rmvb" {
+			ep = true
+		}
+	}
+	require.True(t, season && ep)
+}
