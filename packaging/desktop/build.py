@@ -87,7 +87,7 @@ def stage_notices(media, env, package="./cmd/desktop"):
         shutil.copyfile(ROOT / "pkg/face/models" / name, notices / name)
     # Collect licenses of Go modules actually used by this platform and build.
     fmt = "{{with .Module}}{{if not .Main}}{{.Path}}@{{.Version}}\t{{.Dir}}{{end}}{{end}}"
-    modules = subprocess.check_output(["go", "list", "-deps", "-tags=faceopencv,customenv",
+    modules = subprocess.check_output(["go", "list", "-buildvcs=false", "-deps", "-tags=faceopencv,customenv",
                                        "-f", fmt, package], cwd=ROOT, env=env, text=True)
     goroot = subprocess.check_output(["go", "env", "GOROOT"], cwd=ROOT, env=env, text=True).strip()
     with (notices / "Go.txt").open("wb") as out:
@@ -147,7 +147,7 @@ def macos(work, dist, version, commit, test):
         test_native(link_macos_vips(env, vips))
     stage_licenses(sdk, media)
     stage_notices(media, env)
-    run("go", "build", "-tags=faceopencv,customenv", "-trimpath",
+    run("go", "build", "-buildvcs=false", "-tags=faceopencv,customenv", "-trimpath",
         linker_flags(version, commit) + " -extldflags=-Wl,-headerpad_max_install_names",
         "-o", mac / "Fily", "./cmd/desktop", env=link_macos_vips(link_sdk(env, sdk, "macos"), vips))
     # The face worker uses the vips CLI for formats outside OpenCV's codecs, including HEIC.
@@ -206,7 +206,7 @@ def windows(work, dist, version, commit, test):
     shutil.copy(HERE / "Fily.manifest", source)
     (source / "icon.rc").write_text('1 ICON "icon.ico"\n1 24 "Fily.manifest"\n', encoding="ascii")
     run(env["WINDRES"], "-i", "icon.rc", "-o", "icon_windows_amd64.syso", cwd=source)
-    run("go", "build", "-tags=faceopencv,customenv", "-trimpath",
+    run("go", "build", "-buildvcs=false", "-tags=faceopencv,customenv", "-trimpath",
         linker_flags(version, commit) + " -H=windowsgui",
         "-o", payload / "Fily.exe", ".", cwd=source, env=link_sdk(env, sdk, "windows"))
     opencv_dll = stage_windows_runtime(payload, sdk, env)
@@ -243,7 +243,7 @@ def linux(work, dist, version, commit, test):
     stage_licenses(sdk, media)
     stage_notices(media, env, package="./cmd/server")
     build_env = link_unix_vips(link_sdk(env, sdk, "linux"), vips)
-    run("go", "build", "-tags=faceopencv,customenv", "-trimpath",
+    run("go", "build", "-buildvcs=false", "-tags=faceopencv,customenv", "-trimpath",
         linker_flags(version, commit),
         "-o", stage / "fily", "./cmd/server", env=build_env)
     # The face worker uses the vips CLI for formats outside OpenCV's codecs, including HEIC.
