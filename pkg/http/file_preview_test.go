@@ -297,3 +297,36 @@ func TestDNGFilePreview(t *testing.T) {
 	require.Equal(t, 1600, cfg.Width)
 	require.Equal(t, 1200, cfg.Height)
 }
+
+func TestPDFFilePreview(t *testing.T) {
+	const pdfData = "%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF\n"
+	for _, name := range []string{"manual.pdf", "MANUAL.PDF"} {
+		t.Run(name, func(t *testing.T) {
+			entry := &db.File{Name: name}
+			setFileCapabilities(entry)
+			require.Equal(t, "application/pdf", entry.PreviewType)
+
+			path := "/docs/" + name
+			service := NewFileService(&mockFileSystem{files: map[string]*mockFile{
+				path: newMockFile(false, name, []byte(pdfData)),
+			}})
+
+			res := httptest.NewRecorder()
+			service.ServeHTTP(res, httptest.NewRequest(http.MethodGet, path+"?preview=1", nil))
+			require.Equal(t, http.StatusOK, res.Code)
+			require.Equal(t, "application/pdf", res.Header().Get("Content-Type"))
+			require.Contains(t, res.Header().Get("Content-Disposition"), "inline")
+			require.Equal(t, "nosniff", res.Header().Get("X-Content-Type-Options"))
+			require.Equal(t, "frame-ancestors 'self'", res.Header().Get("Content-Security-Policy"))
+			require.Equal(t, pdfData, res.Body.String())
+
+			rangeReq := httptest.NewRequest(http.MethodGet, path+"?preview=1", nil)
+			rangeReq.Header.Set("Range", "bytes=0-7")
+			rangeRes := httptest.NewRecorder()
+			service.ServeHTTP(rangeRes, rangeReq)
+			require.Equal(t, http.StatusPartialContent, rangeRes.Code)
+			require.Equal(t, "application/pdf", rangeRes.Header().Get("Content-Type"))
+			require.Equal(t, "%PDF-1.4", rangeRes.Body.String())
+		})
+	}
+}

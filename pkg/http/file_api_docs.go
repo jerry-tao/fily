@@ -226,7 +226,7 @@ func buildFileAPISpec() []fileAPIRoute {
 			OperationID: "downloadFile",
 			Tag:         "Files",
 			Summary:     "Download or preview file content",
-			Description: "Downloads raw file content with Range support, or returns an inline preview when `preview=1` (images, videos, and UTF-8/UTF-16 text up to 256 KB).",
+			Description: "Downloads raw file content with Range support, or returns an inline preview when `preview=1` (images, videos, PDFs, and UTF-8/UTF-16 text up to 256 KB).",
 			Permission:  db.TokenPermRead,
 			Params: []docParam{
 				{Name: "bucket", In: "path", Required: true, Type: "string", Description: "Bucket name", Example: "docs"},

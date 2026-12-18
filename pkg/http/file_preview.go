@@ -70,6 +70,7 @@ var filePreviews = map[string]previewFormat{
 	".heif": {mediaType: "image/jpeg", convertToJPEG: true},
 	".tif":  {mediaType: "image/jpeg", convertToJPEG: true},
 	".tiff": {mediaType: "image/jpeg", convertToJPEG: true},
+	".pdf":  {mediaType: "application/pdf"},
 }
 
 func previewFor(name string) previewFormat {
@@ -234,5 +235,10 @@ func setPreviewHeaders(w http.ResponseWriter, name, mediaType string) {
 	w.Header().Set("Content-Type", mediaType)
 	w.Header().Set("Content-Disposition", mime.FormatMediaType("inline", map[string]string{"filename": name}))
 	w.Header().Set("X-Content-Type-Options", "nosniff")
+	if mediaType == "application/pdf" {
+		// Browsers render PDFs with their built-in viewer plugin, which is blocked by CSP sandbox/default-src 'none'.
+		w.Header().Set("Content-Security-Policy", "frame-ancestors 'self'")
+		return
+	}
 	w.Header().Set("Content-Security-Policy", "sandbox; default-src 'none'; style-src 'unsafe-inline'")
 }

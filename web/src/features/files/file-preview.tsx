@@ -1,6 +1,6 @@
 import { useTranslation } from "@/i18n/provider";
 import { useQuery } from "@tanstack/react-query";
-import { Download, FileQuestion, FileText, FolderInput, Pencil, Trash2 } from "lucide-react";
+import { Download, ExternalLink, FileQuestion, FileText, FolderInput, Pencil, Trash2 } from "lucide-react";
 import Image from "next/image";
 import { useState } from "react";
 import { Dialog, Loading } from "@/components/workspace";
@@ -93,6 +93,7 @@ export function FilePreview({
   const original = transferUrl(bucket, file.path);
   const src = original + "?preview=1";
   const video = Boolean(file.previewType?.startsWith("video/"));
+  const pdf = file.previewType === "application/pdf";
 
   return (
     <Dialog title={file.name} className="file-preview-dialog" busy={false} close={close}>
@@ -105,11 +106,23 @@ export function FilePreview({
           missingMessage="文件已不存在，请刷新目录。"
         />
       ) : (
-        <div className="file-preview-stage">
+        <div className={pdf ? "file-preview-stage pdf" : "file-preview-stage"}>
           {!file.previewType ? (
             <FileTextPreview src={src} name={file.name} />
           ) : status === "error" ? (
             <PreviewError retry={() => setStatus("loading")} />
+          ) : pdf ? (
+            <>
+              <iframe
+                key={src}
+                className="file-preview-pdf"
+                src={src}
+                title={file.name}
+                onLoad={() => setStatus("ready")}
+                onError={() => setStatus("error")}
+              />
+              {status === "loading" && <Loading />}
+            </>
           ) : (
             <>
               <Image unoptimized fill loading="eager" sizes="90vw" src={src} alt={file.name}
@@ -134,6 +147,11 @@ export function FilePreview({
           <button type="button" className="btn" onClick={onDelete}>
             <Trash2 size={16} />{tr("删除")}
           </button>
+        )}
+        {pdf && (
+          <a className="btn" href={src} target="_blank" rel="noopener noreferrer">
+            <ExternalLink size={16} />{tr("在新标签页打开")}
+          </a>
         )}
         <a className="btn" href={original} download={file.name}><Download size={16} />{tr("下载原文件")}</a>
       </div>
