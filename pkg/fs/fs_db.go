@@ -352,6 +352,57 @@ func (fs *fsDB) MkdirAll(name string, perm fs.FileMode) (err error) {
 	return b.mkdirAll(name, perm, eventSource(fs.actor.Source))
 }
 
+func (fs *fsDB) MkdirExact(name string, perm os.FileMode) error {
+	return fs.mkdirExact(context.Background(), name, perm)
+}
+
+func (fs *fsDB) mkdirExact(ctx context.Context, name string, perm os.FileMode) (err error) {
+	event := audit.File(fs.actor, "mkdir", name)
+	defer func() { event.Record(err) }()
+	publishMu.Lock()
+	defer publishMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	target, err := fs.transferTarget(name, false)
+	if err != nil {
+		return err
+	}
+	parent, err := os.Stat(filepath.Dir(target.disk))
+	if err != nil {
+		return err
+	}
+	event.BucketID = target.index.BucketID
+	if !parent.IsDir() {
+		return os.ErrNotExist
+	}
+	if err := os.Mkdir(target.disk, perm); err != nil {
+		return err
+	}
+	info, err := os.Stat(target.disk)
+	if err == nil {
+		dir := target.index.Path
+		err = target.bucket.db.CreateFile(&db.File{
+			BucketID: target.index.BucketID, Path: dir, Directory: path.Dir(dir),
+			Name: path.Base(dir), IsDir: true, Mod: info.Mode(), ModTime: info.ModTime(),
+		})
+	}
+	if err != nil {
+		return errors.Join(err, os.Remove(target.disk))
+	}
+	treeRevision.Add(1)
+	recordFileEvents(target.bucket.db, fileEventFromInfo(
+		db.FileEventCreated,
+		eventSource(fs.actor.Source),
+		target.index.BucketID,
+		target.bucket.bucket.Name,
+		target.index.Path,
+		info,
+		nil,
+	))
+	return nil
+}
+
 func (fs *fsDB) RemoveAll(file string) error {
 	event := audit.File(fs.actor, "delete", file)
 	b, err := fs.bucket(file)

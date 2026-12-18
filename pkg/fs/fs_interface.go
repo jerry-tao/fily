@@ -24,6 +24,12 @@ type StrictRenamer interface {
 	RenameExact(source, target string) error
 }
 
+// StrictMkdir creates a single directory at an exact path without overwriting
+// an existing entry or creating missing parent directories.
+type StrictMkdir interface {
+	MkdirExact(name string, perm os.FileMode) error
+}
+
 // AsyncMover performs an instant same-volume move when possible, or returns a
 // PendingMove that runs a cancellable cross-device copy-and-commit with progress.
 type AsyncMover interface {

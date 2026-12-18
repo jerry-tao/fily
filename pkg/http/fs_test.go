@@ -830,3 +830,100 @@ func TestFileRenameAndMoveHTTP(t *testing.T) {
 	require.Equal(t, http.StatusConflict, r.Code)
 	require.FileExists(t, filepath.Join(docs.Location, "conflict.txt"))
 }
+
+func TestFileMkdirHTTP(t *testing.T) {
+	database, err := db.Initialize(t.TempDir())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, database.Close()) })
+	filesystem := fs.NewFS(database)
+	service := New()
+	service.Register("/api/", NewAPIService(NewAPIImpl(database)))
+	service.Register("/file/", NewFileService(filesystem))
+
+	loc := filepath.Join(t.TempDir(), "docs")
+	raw, err := json.Marshal(db.Bucket{Name: "docs", Location: loc})
+	require.NoError(t, err)
+	createResp := httptest.NewRecorder()
+	createReq := httptest.NewRequest(http.MethodPost, "/api/buckets", bytes.NewReader(raw))
+	createReq.Header.Set("Content-Type", "application/json")
+	service.router.ServeHTTP(createResp, createReq)
+	require.Equal(t, http.StatusOK, createResp.Code, createResp.Body.String())
+	var docs db.Bucket
+	require.NoError(t, json.Unmarshal(createResp.Body.Bytes(), &docs))
+	require.NoError(t, filesystem.IndexBucket(docs.Name))
+
+	f, err := filesystem.Create("/docs/existing.txt")
+	require.NoError(t, err)
+	_, err = f.Write([]byte("hello"))
+	require.NoError(t, err)
+	require.NoError(t, f.Close())
+
+	doMkdir := func(target string) *httptest.ResponseRecorder {
+		t.Helper()
+		q := url.Values{}
+		q.Set("dir", "1")
+		q.Set("file", target)
+		req := httptest.NewRequest(http.MethodPost, "/file/?"+q.Encode(), nil)
+		resp := httptest.NewRecorder()
+		service.router.ServeHTTP(resp, req)
+		return resp
+	}
+	parseErr := func(resp *httptest.ResponseRecorder) Error {
+		t.Helper()
+		var e Error
+		require.NoError(t, json.Unmarshal(resp.Body.Bytes(), &e), resp.Body.String())
+		return e
+	}
+
+	// Create folder in bucket root and nested subfolder.
+	r := doMkdir("/docs/projects")
+	require.Equal(t, http.StatusOK, r.Code, r.Body.String())
+	require.DirExists(t, filepath.Join(docs.Location, "projects"))
+	row, err := database.GetFile(docs.ID, "/projects")
+	require.NoError(t, err)
+	require.True(t, row.IsDir)
+	require.Equal(t, "/", row.Directory)
+
+	r = doMkdir("/docs/projects/2026")
+	require.Equal(t, http.StatusOK, r.Code, r.Body.String())
+	require.DirExists(t, filepath.Join(docs.Location, "projects", "2026"))
+	nested, err := database.GetFile(docs.ID, "/projects/2026")
+	require.NoError(t, err)
+	require.True(t, nested.IsDir)
+	require.Equal(t, "/projects", nested.Directory)
+
+	// Invalid names and paths return 400.
+	for _, invalid := range []string{"", "/", "/docs", "/docs/bad:name", "/docs/../escape", "/docs/   "} {
+		r = doMkdir(invalid)
+		require.Equal(t, http.StatusBadRequest, r.Code, invalid)
+		require.Equal(t, "请输入有效的文件夹名称", parseErr(r).Err, invalid)
+	}
+
+	// Existing folder and existing file both return 409.
+	r = doMkdir("/docs/projects")
+	require.Equal(t, http.StatusConflict, r.Code)
+	require.Equal(t, "当前目录已存在同名文件或文件夹", parseErr(r).Err)
+
+	r = doMkdir("/docs/existing.txt")
+	require.Equal(t, http.StatusConflict, r.Code)
+	require.Equal(t, "当前目录已存在同名文件或文件夹", parseErr(r).Err)
+
+	// Missing parent directory returns 404.
+	r = doMkdir("/docs/missing/child")
+	require.Equal(t, http.StatusNotFound, r.Code)
+	require.Equal(t, "父目录已不存在", parseErr(r).Err)
+
+	// Protected paths return 403.
+	for _, protected := range []string{"/docs/.tmp", "/docs/" + fs.BucketMarkerName} {
+		r = doMkdir(protected)
+		require.Equal(t, http.StatusForbidden, r.Code, protected)
+		require.Equal(t, "没有创建文件夹的权限", parseErr(r).Err, protected)
+	}
+
+	// Offline bucket returns 409 Conflict.
+	require.NoError(t, os.Remove(filepath.Join(docs.Location, fs.BucketMarkerName)))
+	r = doMkdir("/docs/after-offline")
+	require.Equal(t, http.StatusConflict, r.Code)
+	_, err = os.Stat(filepath.Join(docs.Location, "after-offline"))
+	require.ErrorIs(t, err, os.ErrNotExist)
+}

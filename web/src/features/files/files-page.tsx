@@ -7,6 +7,7 @@ import {
   ArrowUp,
   ChevronRight,
   FolderOpen,
+  FolderPlus,
   LoaderCircle,
   RotateCw,
   Upload,
@@ -19,6 +20,7 @@ import { BucketWorkspace } from "@/features/buckets/bucket-workspace";
 import { bucketsQuery, type Bucket } from "@/features/buckets/api";
 import { formatBytes } from "@/lib/format";
 import { directoryQuery, uploadFile } from "./api";
+import { CreateFolderDialog } from "./file-dialogs";
 import { planUpload } from "./upload-plan";
 import { FileSearchButton } from "./file-search";
 import {
@@ -54,6 +56,8 @@ function Directory({
   const input = useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
   const [progress, setProgress] = useState<UploadProgress | null>(null);
+  const [creatingFolder, setCreatingFolder] = useState(false);
+  const offline = Boolean(bucket.markerStatus && bucket.markerStatus !== "ready");
   const entries = query.data?.files ?? [];
   const upload = useMutation({
     mutationFn: async ({ files, overwrite }: { files: File[]; overwrite: Set<string> }) => {
@@ -112,6 +116,17 @@ function Directory({
           ))}
         </nav>
         <div className="toolbar">
+          <button
+            type="button"
+            className="btn"
+            aria-haspopup="dialog"
+            title={offline ? tr("请先连接并核对存储桶目录") : tr("新建文件夹")}
+            disabled={!query.data?.isDir || offline}
+            onClick={() => setCreatingFolder(true)}
+          >
+            <FolderPlus size={15} />
+            {tr("新建文件夹")}
+          </button>
           <FileSearchButton directory={{ bucket, path }} />
           <button
             className="btn square"
@@ -247,6 +262,14 @@ function Directory({
           )}
         </>
       )}
+      {creatingFolder && (
+        <CreateFolderDialog
+          bucket={bucket}
+          path={path}
+          entries={entries}
+          close={() => setCreatingFolder(false)}
+        />
+      )}
     </section>
   );
 }
@@ -257,7 +280,7 @@ export function FilesPage() {
   const [sort, setSort] = useState<FileSort>(defaultFileSort);
   return (
     <>
-      <PageHeading title={tr("文件浏览")} description={tr("浏览存储桶目录，预览、上传、下载、重命名、移动或删除文件。")} />
+      <PageHeading title={tr("文件浏览")} description={tr("浏览存储桶目录，新建文件夹，预览、上传、下载、重命名、移动或删除文件。")} />
       <BucketWorkspace>
         {(bucket) => (
           <Directory

@@ -170,7 +170,7 @@ func (s *FileService) PostFile(writer http.ResponseWriter, request *http.Request
 	}
 	if isDir {
 		if err := s.handleDir(fileName); err != nil {
-			ErrorResponse(err, writer)
+			writeFileMutationError("mkdir", err, writer)
 			return
 		}
 
@@ -296,9 +296,12 @@ func fileMutationError(action string, err error) (int, string) {
 	case errors.Is(err, fs.ErrTargetNotExist):
 		return http.StatusNotFound, "目标目录已不存在"
 	case errors.Is(err, os.ErrNotExist), errors.Is(err, sql.ErrNoRows):
+		if action == "mkdir" {
+			return http.StatusNotFound, "父目录已不存在"
+		}
 		return http.StatusNotFound, "源文件或文件夹已不存在"
 	case errors.Is(err, os.ErrExist):
-		if action == "rename" {
+		if action == "rename" || action == "mkdir" {
 			return http.StatusConflict, "当前目录已存在同名文件或文件夹"
 		}
 		return http.StatusConflict, "目标目录中已存在同名文件或文件夹"
@@ -311,16 +314,24 @@ func fileMutationError(action string, err error) (int, string) {
 	case errors.Is(err, os.ErrInvalid), errors.Is(err, fs.ErrInvalidPath):
 		return http.StatusBadRequest, "文件路径无效"
 	case errors.Is(err, os.ErrPermission), errors.Is(err, syscall.EROFS):
-		if action == "rename" {
+		switch action {
+		case "rename":
 			return http.StatusForbidden, "没有重命名此项目的权限"
+		case "mkdir":
+			return http.StatusForbidden, "没有创建文件夹的权限"
+		default:
+			return http.StatusForbidden, "没有移动此项目的权限"
 		}
-		return http.StatusForbidden, "没有移动此项目的权限"
 	default:
 		log.Errorf("%s file: %v", action, err)
-		if action == "rename" {
+		switch action {
+		case "rename":
 			return http.StatusInternalServerError, "重命名失败"
+		case "mkdir":
+			return http.StatusInternalServerError, "创建文件夹失败"
+		default:
+			return http.StatusInternalServerError, "移动失败"
 		}
-		return http.StatusInternalServerError, "移动失败"
 	}
 }
 
@@ -335,6 +346,13 @@ func writeFileMutationError(action string, err error, writer http.ResponseWriter
 }
 
 func (s *FileService) handleDir(dir string) error {
+	if maker, ok := s.fs.(fs.StrictMkdir); ok {
+		_, rel, ok := splitVirtualEntryPath(dir)
+		if !ok || !validEntryName(path.Base(rel)) {
+			return NewHTTPError(http.StatusBadRequest, http.StatusBadRequest, "请输入有效的文件夹名称")
+		}
+		return maker.MkdirExact(dir, 0o755)
+	}
 	return s.fs.MkdirAll(dir, os.ModePerm)
 }
 

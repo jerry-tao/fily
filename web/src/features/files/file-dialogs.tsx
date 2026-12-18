@@ -31,6 +31,103 @@ export function invalidateFileQueries(client: QueryClient) {
   ]);
 }
 
+export function CreateFolderDialog({
+  bucket,
+  path,
+  entries,
+  close,
+}: {
+  bucket: Bucket;
+  path: string;
+  entries: FileEntry[];
+  close: () => void;
+}) {
+  const tr = useTranslation();
+  const client = useQueryClient();
+  const input = useRef<HTMLInputElement>(null);
+  const [name, setName] = useState("");
+  const [localError, setLocalError] = useState<string | null>(null);
+
+  useEffect(() => {
+    input.current?.focus();
+  }, []);
+
+  const trimmed = name.trim();
+  const validationError = trimmed ? validateEntryName(trimmed) : null;
+
+  const create = useMutation({
+    mutationFn: (folderName: string) => createBucketFolder(bucket.name, path, folderName),
+    onSuccess: async () => {
+      await invalidateFileQueries(client);
+      close();
+    },
+    onError: (error) => {
+      if (error instanceof RequestError && (error.status === 404 || error.status === 409)) {
+        void invalidateFileQueries(client);
+      }
+    },
+  });
+
+  const canSubmit = !create.isPending && Boolean(trimmed) && !validationError;
+
+  return (
+    <Dialog title={tr("新建文件夹")} close={close} busy={create.isPending}>
+      <form
+        className="form"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (!canSubmit) return;
+          if (entries.some((entry) => entry.name === trimmed)) {
+            setLocalError("当前目录已存在同名文件或文件夹");
+            return;
+          }
+          setLocalError(null);
+          create.mutate(trimmed);
+        }}
+      >
+        <p className="directory-parent">
+          {tr("创建位置 ")}<code>{bucket.name}{path}</code>
+        </p>
+        <label>
+          {tr("文件夹名称")}
+          <input
+            ref={input}
+            required
+            value={name}
+            disabled={create.isPending}
+            onChange={(event) => {
+              setName(event.target.value);
+              setLocalError(null);
+              if (create.isError) create.reset();
+            }}
+          />
+          {validationError && (
+            <small role="alert" className="error-text">
+              {tr.message(validationError)}
+            </small>
+          )}
+        </label>
+        {Boolean(bucket.backups?.length) && (
+          <p>{tr("下次同步时，此更改也会同步到已配置的备份目标。")}</p>
+        )}
+        {(localError || create.error) && (
+          <p role="alert" className="error-text">
+            {tr.message(localError || create.error?.message || "")}
+          </p>
+        )}
+        <div className="actions">
+          <button type="button" className="btn" onClick={close} disabled={create.isPending}>
+            {tr("取消")}
+          </button>
+          <button className="btn primary" disabled={!canSubmit}>
+            {create.isPending ? tr("创建中…") : tr("创建文件夹")}
+          </button>
+        </div>
+      </form>
+    </Dialog>
+  );
+}
+
 export function RenameFileDialog({
   file,
   bucket,
