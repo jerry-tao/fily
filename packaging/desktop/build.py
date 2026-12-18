@@ -233,16 +233,17 @@ def linux(work, dist, version, commit, test):
     stage_libraw(work / "libraw", media, CACHE, env, "linux")
     vips, env = build_unix_vips(work, media, CACHE, heif_lib, env, target="linux")
     sdk = build_sdk(CACHE, "linux", env)
+    runtime_dirs = [str(vips / "lib"), str(heif_lib)]
     if test:
         test_env = link_unix_vips(env, vips)
-        runtime_dirs = [str(vips / "lib"), str(heif_lib)]
-        if test_env.get("LD_LIBRARY_PATH"):
-            runtime_dirs.append(test_env["LD_LIBRARY_PATH"])
-        test_env["LD_LIBRARY_PATH"] = os.pathsep.join(runtime_dirs)
+        test_dirs = [*runtime_dirs, *([test_env["LD_LIBRARY_PATH"]] if test_env.get("LD_LIBRARY_PATH") else [])]
+        test_env["LD_LIBRARY_PATH"] = os.pathsep.join(test_dirs)
         test_native(test_env)
     stage_licenses(sdk, media)
     stage_notices(media, env, package="./cmd/server")
     build_env = link_unix_vips(link_sdk(env, sdk, "linux"), vips)
+    build_dirs = [str(sdk / "lib"), *runtime_dirs, *([build_env["LD_LIBRARY_PATH"]] if build_env.get("LD_LIBRARY_PATH") else [])]
+    build_env["LD_LIBRARY_PATH"] = os.pathsep.join(build_dirs)
     run("go", "build", "-buildvcs=false", "-tags=faceopencv,customenv", "-trimpath",
         linker_flags(version, commit),
         "-o", stage / "fily", "./cmd/server", env=build_env)
