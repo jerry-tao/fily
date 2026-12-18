@@ -181,12 +181,17 @@ func TestStatReturnsFileInfo(t *testing.T) {
 	}
 }
 
-// TODO isHidden on windows fail
-//func TestStatHandlesHiddenFile(t *testing.T) {
-//	fs := &mockFileSystem{}
-//	webdavFS := ToWebDAVFileSystem(fs)
-//	_, err := webdavFS.Stat(context.Background(), ".hiddenfile")
-//	if err != os.ErrNotExist {
-//		t.Errorf("expected not exist error, got %v", err)
-//	}
-//}
+func TestStatHandlesHiddenFile(t *testing.T) {
+	fs := &mockFileSystem{}
+	webdavFS := ToWebDAVFileSystem(fs)
+
+	for _, allowed := range []string{"", "/", "/Photos", "/Photos/file.txt"} {
+		_, err := webdavFS.Stat(context.Background(), allowed)
+		assert.NoError(t, err, "path %q should not be treated as hidden", allowed)
+	}
+
+	for _, hidden := range []string{".hiddenfile", "/.hiddenfile", "/Photos/.DS_Store", "/Photos/.hidden/file.txt"} {
+		_, err := webdavFS.Stat(context.Background(), hidden)
+		assert.ErrorIs(t, err, os.ErrNotExist, "path %q should be treated as hidden", hidden)
+	}
+}

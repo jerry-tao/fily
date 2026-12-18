@@ -3,6 +3,8 @@ package fs
 import (
 	"context"
 	"os"
+	"path"
+	"strings"
 
 	"github.com/jerry-tao/fily/pkg/audit"
 	"golang.org/x/net/webdav"
@@ -57,8 +59,21 @@ func (w *webDAVFileSystem) Rename(ctx context.Context, oldName, newName string) 
 	return w.fs.Rename(oldName, newName)
 }
 
+func isHiddenWebDAVPath(name string) bool {
+	cleaned := strings.Trim(path.Clean("/"+name), "/")
+	if cleaned == "" {
+		return false
+	}
+	for _, seg := range strings.Split(cleaned, "/") {
+		if strings.HasPrefix(seg, ".") {
+			return true
+		}
+	}
+	return false
+}
+
 func (w *webDAVFileSystem) Stat(ctx context.Context, name string) (os.FileInfo, error) {
-	if IsHidden(name) {
+	if isHiddenWebDAVPath(name) {
 		return nil, os.ErrNotExist
 	}
 
