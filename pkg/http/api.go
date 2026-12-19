@@ -156,9 +156,6 @@ func (s *APIService) getBuckets(writer http.ResponseWriter, request *http.Reques
 		return
 	}
 
-	for _, b := range buckets {
-		setMarkerStatus(b)
-	}
 	if isAPIKeyRequest(request) {
 		redacted := make([]apiBucket, 0, len(buckets))
 		for _, b := range buckets {

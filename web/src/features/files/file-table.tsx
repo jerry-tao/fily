@@ -115,7 +115,7 @@ export function FileTable({
   const byId = new Map(buckets.map((bucket) => [bucket.id, bucket]));
   function availableBucket(file: FileEntry) {
     const bucket = byId.get(file.bucketId);
-    if (closeSearch && bucket?.markerStatus !== "ready") return undefined;
+    if (closeSearch && bucket?.markerStatus && bucket.markerStatus !== "ready") return undefined;
     return bucket;
   }
   function play(entry: FileEntry) {
