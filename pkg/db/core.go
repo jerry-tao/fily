@@ -257,6 +257,25 @@ func (s *sqliteDB) IndexedFiles(bucketID int) ([]*File, error) {
 	return files, err
 }
 
+// ListBucketObjects returns non-directory files in bucketID matching the
+// S3 object key prefix (without a leading slash), ordered by binary UTF-8 path.
+func (s *sqliteDB) ListBucketObjects(bucketID int, prefix string) ([]*File, error) {
+	var files []*File
+	if prefix == "" {
+		err := s.db.Select(&files,
+			`SELECT * FROM files WHERE bucket_id = ? AND is_dir = 0 ORDER BY path ASC`,
+			bucketID,
+		)
+		return files, err
+	}
+	p := "/" + strings.TrimPrefix(prefix, "/")
+	err := s.db.Select(&files,
+		`SELECT * FROM files WHERE bucket_id = ? AND is_dir = 0 AND instr(path, ?) = 1 ORDER BY path ASC`,
+		bucketID, p,
+	)
+	return files, err
+}
+
 // compare dir and prefix:
 // if dir is not empty, then prefix is not used.
 // dir only return files in the dir, prefix return files in the dir and sub dir.

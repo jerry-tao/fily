@@ -85,6 +85,9 @@ func (a *Auth) Routes() http.Handler {
 	r.Handle("/tokens", a.requireSession(http.HandlerFunc(a.listTokens))).Methods(http.MethodGet)
 	r.Handle("/tokens", a.requireSession(http.HandlerFunc(a.createToken))).Methods(http.MethodPost)
 	r.Handle("/tokens/{id:[0-9]+}", a.requireSession(http.HandlerFunc(a.revokeToken))).Methods(http.MethodDelete)
+	r.Handle("/s3-credentials", a.requireSession(http.HandlerFunc(a.listS3Credentials))).Methods(http.MethodGet)
+	r.Handle("/s3-credentials", a.requireSession(http.HandlerFunc(a.createS3Credential))).Methods(http.MethodPost)
+	r.Handle("/s3-credentials/{id:[0-9]+}", a.requireSession(http.HandlerFunc(a.revokeS3Credential))).Methods(http.MethodDelete)
 	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		if req.Method == http.MethodPost || req.Method == http.MethodDelete {
@@ -409,7 +412,7 @@ func authError(w http.ResponseWriter, err error) {
 	case errors.Is(err, db.ErrUsername), errors.Is(err, db.ErrPassword),
 		errors.Is(err, db.ErrTokenName), errors.Is(err, db.ErrTokenPermission), errors.Is(err, db.ErrTokenExpiry):
 		code = http.StatusBadRequest
-	case errors.Is(err, db.ErrTokenNotFound):
+	case errors.Is(err, db.ErrTokenNotFound), errors.Is(err, db.ErrS3CredentialNotFound):
 		code = http.StatusNotFound
 	default:
 		log.Error("account service: ", err)

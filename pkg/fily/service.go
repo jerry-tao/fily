@@ -25,6 +25,7 @@ import (
 	"github.com/jerry-tao/fily/pkg/people"
 	"github.com/jerry-tao/fily/pkg/photos"
 	"github.com/jerry-tao/fily/pkg/pprof"
+	"github.com/jerry-tao/fily/pkg/s3"
 	"github.com/jerry-tao/fily/pkg/settings"
 	"gopkg.in/natefinch/lumberjack.v2"
 )
@@ -105,6 +106,11 @@ type Service struct {
 	indexSpec, syncSpec, duplicateSpec string
 	duplicateRunning                   bool
 	fs                                 fs.IndexedFileSystem
+	fileTransfers                      *http.FileTransferManager
+	s3Mu                               sync.Mutex
+	s3Server                           *http2.Server
+	s3Addr, s3CORS, s3ListenAddr       string
+	s3Backend                          *s3.Backend
 	output                             *lumberjack.Logger
 }
 
@@ -250,7 +256,8 @@ func (s *Service) startHTTPServer(addr string, staticFS iofs.FS, needsSetup bool
 		return err
 	}
 	file := http.NewFileService(s.fs)
-	api.RegisterFileTransfers(file.Transfers())
+	s.fileTransfers = file.Transfers()
+	api.RegisterFileTransfers(s.fileTransfers)
 	httpService.Register("/api/music/", s.auth.Protect(http.NewMusicAPI(s.music, s.db.Music())))
 	httpService.Register("/api/auth/", s.auth.Routes())
 	httpService.Register("/api/media/", s.auth.Protect(http.NewMediaAPI(s.media, s.bucketIndexing)))
@@ -275,6 +282,10 @@ func (s *Service) startHTTPServer(addr string, staticFS iofs.FS, needsSetup bool
 		}
 	}()
 
+	if err := s.configureS3(); err != nil {
+		log.Error("start S3 server: ", err)
+	}
+
 	return nil
 }
 
@@ -291,6 +302,11 @@ func (s *Service) onSettingUpdate() func(i ...interface{}) {
 		log.SetLevel(int32(logLevel))
 		if err := s.configureProfiling(); err != nil {
 			log.Error("configure profiling: ", err)
+		}
+		if len(i) == 0 || i[0] == "S3" {
+			if err := s.configureS3(); err != nil {
+				log.Error("configure S3 server: ", err)
+			}
 		}
 	}
 }
@@ -335,6 +351,7 @@ func (s *Service) AddressChanged() <-chan struct{} {
 func (s *Service) UnavailableAddress() string { return s.unavailableAddress }
 
 func (s *Service) Stop() error {
+	s.stopS3()
 	if s.server != nil {
 		if err := s.server.Shutdown(context.Background()); err != nil {
 			log.Error("stop HTTP server: ", err)

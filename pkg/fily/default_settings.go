@@ -99,6 +99,34 @@ var defaultSettings = map[string]*settings.Setting{
 			{Name: "检测时间", Key: "schedule", Type: settings.SettingTypeCron, Value: "0 2 * * *"},
 		},
 	},
+	"S3": {
+		Version:     1,
+		Group:       "S3",
+		Description: "S3 兼容接口",
+		Items: []*settings.SettingItem{
+			{
+				Name:        "启用 S3 接口",
+				Key:         "enabled",
+				Type:        settings.SettingTypeBool,
+				Value:       false,
+				Description: "启用独立端口的 S3 兼容对象存储接口",
+			},
+			{
+				Name:        "S3 监听地址",
+				Key:         "listen_addr",
+				Type:        settings.SettingTypeString,
+				Value:       "127.0.0.1:9000",
+				Description: "S3 服务监听地址（例如 127.0.0.1:9000 或 0.0.0.0:9000）",
+			},
+			{
+				Name:        "CORS 允许来源",
+				Key:         "cors_origins",
+				Type:        settings.SettingTypeString,
+				Value:       "*",
+				Description: "允许跨域访问的来源，逗号分隔，* 表示允许全部来源",
+			},
+		},
+	},
 	"Advanced": {
 		Version:     1,
 		Order:       settings.MaxOrder,
