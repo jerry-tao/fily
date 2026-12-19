@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>Fily</title>
+  <defs>
+    <linearGradient id="mint" x1="10%" y1="0%" x2="85%" y2="100%">
+      <stop stop-color="#d3f6b6"/>
+      <stop offset="1" stop-color="#89dba3"/>
+    </linearGradient>
+    <linearGradient id="folder" x1="35%" y1="0%" x2="65%" y2="100%">
+      <stop stop-color="#1b6248"/>
+      <stop offset="1" stop-color="#093f34"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="15" fill="url(#mint)"/>
+  <path fill="#219562" d="M8 45V19a6 6 0 0 1 6-6h10q2.5 0 4.5 2l2.5 2.5q1.5 1.5 4 1.5h12a6 6 0 0 1 6 6v8Z"/>
+  <rect x="13" y="22" width="36" height="20" rx="4" fill="#f5fff1"/>
+  <path fill="url(#folder)" d="M8 45l3-14q1-5 6-5h36q4 0 3.2 4l-3.45 16Q51.5 52 45 52H15a7 7 0 0 1-7-7Z"/>
+  <path fill="#ddffc0" d="M19 52l3.4-17q.9-4.5 5.4-4.5H45l-.4 2Q43.9 36 40 36H29.4l-.7 3.5h11.8l-.4 2Q39.4 45 35.5 45h-7.9l-1.4 7Z"/>
+</svg>
