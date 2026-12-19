@@ -130,7 +130,7 @@ func (a *apiImpl) FileByPath(bucketID int, path string) (*db.File, error) {
 	info, err := a.db.GetFile(bucketID, path)
 	if path == "/" && errors.Is(err, sql.ErrNoRows) {
 		// The bucket already exists while its root file is still being indexed.
-		bucket, bucketErr := a.db.GetBucket(bucketID)
+		bucket, bucketErr := a.db.GetBucketConfig(bucketID)
 		if bucketErr != nil {
 			return nil, bucketErr
 		}
@@ -174,7 +174,7 @@ func (a *apiImpl) CreateBucket(bucket *db.Bucket) error {
 
 func (a *apiImpl) RegisterBucket(bucket *db.Bucket, markerConfirmation string) error {
 	bucket.ID = 0 // The database assigns a fresh ID on insert.
-	buckets, err := a.db.ListBucket()
+	buckets, err := db.ListBucketConfigsLookup(a.db)
 	if err != nil {
 		return err
 	}
@@ -224,7 +224,7 @@ func (a *apiImpl) RegisterBucket(bucket *db.Bucket, markerConfirmation string) e
 }
 
 func (a *apiImpl) UpdateBucket(bucket *db.Bucket) error {
-	buckets, err := a.db.ListBucket()
+	buckets, err := db.ListBucketConfigsLookup(a.db)
 	if err != nil {
 		return err
 	}

@@ -83,7 +83,7 @@ func (fs *fsDB) openFile(name string, flag int, perm os.FileMode) (File, error) 
 		if flag&(os.O_CREATE|os.O_TRUNC) != 0 {
 			return nil, os.ErrPermission
 		}
-		buckets, err := fs.db.ListBucket()
+		buckets, err := db.ListBucketConfigsLookup(fs.db)
 		if err != nil {
 			return nil, err
 		}
@@ -166,7 +166,7 @@ func (fs *fsDB) IndexBucket(bucket string) error {
 }
 
 func (fs *fsDB) IndexBucketChanges(bucket string) (IndexChanges, error) {
-	b, err := fs.db.GetBucketByName(bucket)
+	b, err := db.GetBucketConfigByNameLookup(fs.db, bucket)
 	if err != nil {
 		audit.Event{Actor: audit.Actor{Source: "full"}, Action: "scan", Bucket: bucket}.Record(err)
 		return IndexChanges{}, err
@@ -315,7 +315,7 @@ func (fs *fsDB) WalkFile(root string, walkFn filepath.WalkFunc) error {
 		return b.walkInternal(root, walkFn)
 	}
 
-	buckets, err := fs.db.ListBucket()
+	buckets, err := db.ListBucketConfigsLookup(fs.db)
 	if err != nil {
 		return err
 	}
@@ -457,7 +457,7 @@ func (fs *fsDB) Walk(root string, walkFn WalkFunc) error {
 	}
 
 	if root == "/" {
-		buckets, err := fs.db.ListBucket()
+		buckets, err := db.ListBucketConfigsLookup(fs.db)
 		if err != nil {
 			return err
 		}
@@ -500,12 +500,22 @@ func (fs *fsDB) trackUpload(name string, f File, err error) {
 	stage.event = &event
 }
 
+type bucketConfigByNameReader interface {
+	GetBucketConfigByName(name string) (*db.Bucket, error)
+}
+
 func (fs *fsDB) bucket(name string) (*dbb, error) {
 	paths := strings.Split(strings.TrimPrefix(name, "/"), Sep)
 	if len(paths) == 0 || paths[0] == "" {
 		return nil, ErrInvalidPath
 	}
-	b, err := fs.db.GetBucketByName(paths[0])
+	var b *db.Bucket
+	var err error
+	if fast, ok := fs.db.(bucketConfigByNameReader); ok {
+		b, err = fast.GetBucketConfigByName(paths[0])
+	} else {
+		b, err = fs.db.GetBucketByName(paths[0])
+	}
 	if err != nil {
 		// TODO wrap error
 		return nil, err
@@ -533,7 +543,7 @@ func (fs *fsDB) walkBucket(b *db.Bucket, root string, fn WalkFunc) error {
 
 // Index will index all buckets.
 func (fs *fsDB) Index() error {
-	buckets, err := fs.db.ListBucket()
+	buckets, err := db.ListBucketConfigsLookup(fs.db)
 	if err != nil {
 		return err
 	}

@@ -138,7 +138,7 @@ func (s *Service) Start() error {
 		return err
 	}
 	// Repair source IDs left behind by buckets deleted in earlier versions.
-	buckets, err := s.db.ListBucket()
+	buckets, err := db.ListBucketConfigsLookup(s.db)
 	if err != nil {
 		return err
 	}
@@ -253,7 +253,7 @@ func (s *Service) SetSource(id int, enabled bool) error {
 		return settings.FilterListInt(defaultSetting.Group, "buckets", func(source int) bool { return source != id })
 	}
 	return settings.UpdateListInt(defaultSetting.Group, "buckets", func(ids []int) ([]int, error) {
-		if _, err := s.db.GetBucket(id); err != nil {
+		if _, err := s.db.GetBucketConfig(id); err != nil {
 			return nil, err
 		}
 		if !slices.Contains(ids, id) {
@@ -277,7 +277,7 @@ type bucketScanResult struct {
 
 func (s *Service) scanBucket(bucketID int) bucketScanResult {
 	now := time.Now()
-	bucket, err := s.db.GetBucket(bucketID)
+	bucket, err := s.db.GetBucketConfig(bucketID)
 	if err != nil {
 		return bucketScanResult{err: err}
 	}

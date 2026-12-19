@@ -274,7 +274,7 @@ func (b *Backend) CleanupExpired(maxAge time.Duration) {
 	}
 	b.mpMu.Unlock()
 
-	buckets, err := b.db.ListBucket()
+	buckets, err := db.ListBucketConfigsLookup(b.db)
 	if err != nil {
 		return
 	}

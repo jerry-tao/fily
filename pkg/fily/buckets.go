@@ -65,7 +65,7 @@ func (s *Service) reloadBuckets() error {
 	if err != nil {
 		return err
 	}
-	buckets, err := s.db.ListBucket()
+	buckets, err := db.ListBucketConfigsLookup(s.db)
 	if err != nil {
 		return err
 	}

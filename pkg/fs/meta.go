@@ -106,7 +106,7 @@ type dbf struct {
 }
 
 func (d *dbf) Readdir(count int) ([]fs.FileInfo, error) {
-	files, _, err := d.db.ListFile(d.file.BucketID, d.file.Path, "", 0, 0)
+	files, _, err := db.ListDirEntriesLookup(d.db, d.file.BucketID, d.file.Path, "", 0, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -482,7 +482,7 @@ func (d *dbb) walkInternal(root string, fn filepath.WalkFunc) error {
 type WalkFunc func(path string, info *db.File, err error) error
 
 func (d *dbb) walkDB(root string, fn WalkFunc) error {
-	files, _, err := d.db.ListFile(d.bucket.ID, "", root, 0, 0)
+	files, _, err := db.ListDirEntriesLookup(d.db, d.bucket.ID, "", root, 0, 0)
 	if err != nil {
 		return err
 	}

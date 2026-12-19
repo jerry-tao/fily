@@ -271,7 +271,7 @@ func (s *Service) Source(src db.MusicSource, on bool) error {
 		return errors.New("请选择桶内目录")
 	}
 	if on && src.Path != "/" {
-		b, err := s.database.GetBucket(src.BucketID)
+		b, err := s.database.GetBucketConfig(src.BucketID)
 		if err != nil {
 			return err
 		}
@@ -665,7 +665,7 @@ func (s *Service) Playback(ctx context.Context, id int, trackID string) (Playbac
 
 // source media is resolved again for every Range request, including cache hits.
 func (s *Service) FileID(bucket, p string) (int, error) {
-	b, err := s.database.GetBucketByName(bucket)
+	b, err := db.GetBucketConfigByNameLookup(s.database, bucket)
 	if err != nil {
 		return 0, err
 	}

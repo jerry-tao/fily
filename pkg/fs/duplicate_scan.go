@@ -17,7 +17,7 @@ type duplicateScan struct {
 // ScanDuplicates fills missing hashes only for same-size candidates before publishing the report.
 func ScanDuplicates(database db.Database) error {
 	scan := duplicateScan{database: database, buckets: make(map[int]*db.Bucket)}
-	buckets, err := database.ListBucket()
+	buckets, err := db.ListBucketConfigsLookup(database)
 	if err != nil {
 		return err
 	}

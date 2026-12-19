@@ -125,7 +125,7 @@ func scanImage(bucket *db.Bucket, candidate *db.ImageCandidate) ([]byte, error) 
 }
 
 func ScanSimilarImages(database db.Database) error {
-	buckets, err := database.ListBucket()
+	buckets, err := db.ListBucketConfigsLookup(database)
 	if err != nil {
 		return err
 	}

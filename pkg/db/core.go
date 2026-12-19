@@ -68,11 +68,55 @@ func (s *sqliteDB) GetBucket(id int) (*Bucket, error) {
 	return bucket, err
 }
 
+// GetBucketConfigByName avoids summing file sizes when only the bucket itself is needed.
+func (s *sqliteDB) GetBucketConfigByName(name string) (*Bucket, error) {
+	bucket := new(Bucket)
+	err := s.db.Get(bucket, "SELECT * FROM buckets WHERE name=?", name)
+	return bucket, err
+}
+
+// ListBucketConfigs returns all buckets without aggregating file sizes.
+func (s *sqliteDB) ListBucketConfigs() ([]*Bucket, error) {
+	buckets := make([]*Bucket, 0)
+	err := s.db.Select(&buckets, "SELECT * FROM buckets")
+	return buckets, err
+}
+
+// GetBucketConfigByNameLookup fetches a bucket without summing file sizes when supported.
+func GetBucketConfigByNameLookup(d Database, name string) (*Bucket, error) {
+	if fast, ok := d.(interface {
+		GetBucketConfigByName(string) (*Bucket, error)
+	}); ok {
+		return fast.GetBucketConfigByName(name)
+	}
+	return d.GetBucketByName(name)
+}
+
+// ListBucketConfigsLookup lists buckets without summing file sizes when supported.
+func ListBucketConfigsLookup(d Database) ([]*Bucket, error) {
+	if fast, ok := d.(interface {
+		ListBucketConfigs() ([]*Bucket, error)
+	}); ok {
+		return fast.ListBucketConfigs()
+	}
+	return d.ListBucket()
+}
+
+// ListDirEntriesLookup lists directory entries without computing recursive directory sizes when supported.
+func ListDirEntriesLookup(d Database, bucketID int, dir, prefix string, offset, limit uint64) ([]*File, int64, error) {
+	if fast, ok := d.(interface {
+		ListDirEntries(int, string, string, uint64, uint64) ([]*File, int64, error)
+	}); ok {
+		return fast.ListDirEntries(bucketID, dir, prefix, offset, limit)
+	}
+	return d.ListFile(bucketID, dir, prefix, offset, limit)
+}
+
 func (s *sqliteDB) GetBucketByName(name string) (*Bucket, error) {
 	sql, args, err := sq.Select("buckets.*,COALESCE(SUM(files.size), 0) AS size").
 		From("buckets").
 		LeftJoin("files ON files.bucket_id = buckets.id").
-		Where(sq.Eq{"buckets.name": name}).ToSql()
+		Where(sq.Eq{"buckets.name": name}).GroupBy("buckets.id").ToSql()
 	if err != nil {
 		return nil, err
 	}
@@ -276,17 +320,23 @@ func (s *sqliteDB) ListBucketObjects(bucketID int, prefix string) ([]*File, erro
 	return files, err
 }
 
+// ListDirEntries lists directory entries without computing recursive directory sizes.
+func (s *sqliteDB) ListDirEntries(bucketID int, dir, prefix string, offset, limit uint64) ([]*File, int64, error) {
+	return s.listFiles(bucketID, dir, prefix, offset, limit, false)
+}
+
 // compare dir and prefix:
 // if dir is not empty, then prefix is not used.
 // dir only return files in the dir, prefix return files in the dir and sub dir.
 func (s *sqliteDB) ListFile(bucketID int, dir, prefix string, offset, limit uint64) ([]*File, int64, error) {
+	return s.listFiles(bucketID, dir, prefix, offset, limit, true)
+}
+
+func (s *sqliteDB) listFiles(bucketID int, dir, prefix string, offset, limit uint64, includeDirSize bool) ([]*File, int64, error) {
 	countBuilder := sq.Select("COUNT(1)").From("files").Where(sq.Eq{"bucket_id": bucketID})
-	queryBuilder := sq.Select(`
-        files.id,
-        files.bucket_id,
-        files.name,
-        files.checksum,
-        CASE
+	sizeExpr := "files.size"
+	if includeDirSize {
+		sizeExpr = `CASE
             WHEN files.is_dir THEN COALESCE((
                 SELECT SUM(f2.size)
                 FROM files f2
@@ -296,7 +346,14 @@ func (s *sqliteDB) ListFile(bucketID int, dir, prefix string, offset, limit uint
                   AND f2.path < rtrim(files.path, '/') || '0'
             ), 0)
             ELSE files.size
-        END AS size,
+        END AS size`
+	}
+	queryBuilder := sq.Select(`
+        files.id,
+        files.bucket_id,
+        files.name,
+        files.checksum,
+        ` + sizeExpr + `,
         files.mod_time,
         files.path,
         files.directory,

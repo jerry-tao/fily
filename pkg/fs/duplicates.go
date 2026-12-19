@@ -184,7 +184,7 @@ func (c *DuplicateCleaner) CleanAs(id int64, accountID int) (db.DuplicateReport,
 	if err != nil || report.State == "done" {
 		return report, err
 	}
-	locations, err := c.DB.ListBucket()
+	locations, err := db.ListBucketConfigsLookup(c.DB)
 	if err != nil {
 		return report, err
 	}
