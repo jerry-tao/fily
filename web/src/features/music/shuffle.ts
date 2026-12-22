@@ -9,3 +9,17 @@ export function shuffleTracks<T>(
   }
   return copy;
 }
+
+export function shuffleFromCurrent<T>(
+  items: readonly T[],
+  currentIndex: number,
+  random: () => number = Math.random,
+): T[] {
+  if (items.length <= 1) return [...items];
+  if (currentIndex < 0 || currentIndex >= items.length) {
+    return shuffleTracks(items, random);
+  }
+  const current = items[currentIndex];
+  const rest = items.filter((_, i) => i !== currentIndex);
+  return [current, ...shuffleTracks(rest, random)];
+}

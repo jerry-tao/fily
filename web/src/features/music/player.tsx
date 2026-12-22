@@ -22,7 +22,7 @@ import {
   quality,
   libraryQuery,
 } from "./api";
-import { shuffleTracks } from "./shuffle";
+import { shuffleFromCurrent, shuffleTracks } from "./shuffle";
 
 type Entry = { key: number; track: Track };
 export type Mode = "顺序" | "随机" | "单曲循环";
@@ -46,7 +46,7 @@ export function MusicProvider({ children }: { children: ReactNode }) {
   const seekAction = useRef<(t: number, forcePlay?: boolean) => void>(() => {});
   const index = queue.findIndex((i) => i.key === key);
   const entry = queue[index];
-  const nextEntry = mode === "顺序" ? queue[index + 1] : undefined;
+  const nextEntry = mode === "单曲循环" ? undefined : queue[index + 1];
   // Refresh labels from the existing library cache without replacing the
   // playback entry (which would restart the audio effect).
   const { data: library } = useQuery({ ...libraryQuery, enabled: false });
@@ -125,17 +125,24 @@ export function MusicProvider({ children }: { children: ReactNode }) {
     if (target === key) setRevision((n) => n + 1);
     else setKey(target);
   }
+  function changeMode(nextMode: Mode) {
+    if (nextMode === "随机" && mode !== "随机" && queue.length > 1) {
+      setQueue((old) =>
+        shuffleFromCurrent(
+          old,
+          old.findIndex((i) => i.key === key),
+        ),
+      );
+    }
+    setMode(nextMode);
+  }
   function step(delta: number, automatic = false) {
     if (!entry) return;
     if (automatic && mode === "单曲循环") {
       jump(key);
       return;
     }
-    const target =
-      mode === "随机" && queue.length > 1
-        ? (index + 1 + Math.floor(Math.random() * (queue.length - 1))) %
-          queue.length
-        : index + delta;
+    const target = index + delta;
     if (queue[target]) jump(queue[target].key);
   }
   useEffect(() => {
@@ -514,7 +521,7 @@ export function MusicProvider({ children }: { children: ReactNode }) {
     volume,
     setVolume,
     mode,
-    setMode,
+    setMode: changeMode,
     playing,
     message: tr.message(message),
     output: output ? tr.message(output.label) + " · " + quality(output.spec, tr) : "",
