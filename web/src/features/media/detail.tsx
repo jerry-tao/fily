@@ -81,7 +81,9 @@ function Player({ data }: { data: Detail }) {
     (v) => v.kind === "episode" && v.season === item.season,
   );
   const index = episodes.findIndex((v) => v.id === item.id);
+  const prev = index > 0 ? episodes[index - 1] : undefined;
   const next = index >= 0 ? episodes[index + 1] : undefined;
+  const isEpisode = item.kind === "episode";
   return (
     <>
       <Link
@@ -101,7 +103,14 @@ function Player({ data }: { data: Detail }) {
           </p>
         </div>
       </div>
-      <MediaPlayer key={item.id} id={item.id} title={item.title} />
+      <MediaPlayer
+        key={item.id}
+        id={item.id}
+        title={item.title}
+        prevEpisodeUrl={isEpisode && prev ? playUrl(prev.id) : undefined}
+        nextEpisodeUrl={isEpisode && next ? playUrl(next.id) : undefined}
+        showEpisodeControls={isEpisode}
+      />
       {item.aired && <p>{tr("播出日期　")}{item.aired}</p>}
       {item.plot && <p>{item.plot}</p>}
       {episodes.length > 0 && (

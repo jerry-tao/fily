@@ -10,6 +10,64 @@
 .media-player .art-video-player {
   container-type: inline-size;
 }
+.media-player .art-video-player.art-hover:not(.art-control-show) .art-bottom {
+  opacity: 0;
+}
+.media-player .art-video-player.art-hover:not(.art-control-show) .art-bottom .art-controls,
+.media-player .art-video-player.art-hover:not(.art-control-show) .art-bottom .art-progress {
+  transform: translateY(var(--art-bottom-offset));
+}
+.media-player .art-controls-left .art-control-playAndPause { order: 0; }
+.media-player .art-controls-left .art-control-volume { order: 10; }
+.media-player .art-controls-left .art-control-time { order: 20; }
+.media-player .movie-playback-button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-width: 36px;
+  height: 100%;
+  padding: 0 5px;
+  border: none;
+  border-radius: 6px;
+  background: none;
+  color: white;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  flex-shrink: 0;
+  opacity: var(--art-control-opacity);
+  transition: opacity var(--art-transition-duration) ease, background var(--art-transition-duration) ease;
+}
+.media-player .movie-playback-button:hover:not(:disabled) {
+  opacity: 1;
+  background: #ffffff20;
+}
+.media-player .movie-playback-button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.media-player .movie-playback-button[data-control="prev"] { order: -2; }
+.media-player .movie-playback-button[data-control="rewind"] { order: -1; }
+.media-player .movie-playback-button[data-control="forward"] { order: 1; }
+.media-player .movie-playback-button[data-control="next"] { order: 2; }
+.media-player .movie-seek-icon {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+}
+.media-player .movie-seek-icon span {
+  position: absolute;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: -0.02em;
+  transform: translateY(0.5px);
+}
 .media-player .movie-track-buttons,
 .media-player .movie-track-buttons button,
 .media-player .movie-track-panel button,
@@ -158,6 +216,7 @@
   z-index: 85;
 }
 @container (max-width: 630px) {
+  .media-player .movie-playback-button { min-width: 28px; padding: 0 2px; }
   .media-player .movie-track-buttons span { display: none; }
   .media-player .movie-track-buttons { gap: 0; margin-right: 0; }
   .media-player .movie-track-buttons button { padding: 5px; }
