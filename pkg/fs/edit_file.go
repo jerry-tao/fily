@@ -59,3 +59,33 @@ func PublishEdit(ctx context.Context, b *db.Bucket, target string, expected os.F
 	treeRevision.Add(1)
 	return nil
 }
+
+// PublishNewEdit atomically creates a new file that did not exist when staging began.
+func PublishNewEdit(ctx context.Context, b *db.Bucket, target string, staged string, check func() error) error {
+	publishMu.Lock()
+	defer publishMu.Unlock()
+	if err := CheckBucketMarker(b.Location, b.MarkerID); err != nil {
+		return err
+	}
+	dir := filepath.Dir(target)
+	actualDir, err := filepath.EvalSymlinks(dir)
+	if err != nil || actualDir != dir {
+		return ErrFileChanging
+	}
+	if _, err := os.Lstat(target); err == nil {
+		return ErrFileChanging
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	if err := check(); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := os.Rename(staged, target); err != nil {
+		return err
+	}
+	treeRevision.Add(1)
+	return nil
+}

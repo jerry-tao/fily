@@ -37,9 +37,10 @@ type EditPreview struct {
 	Error    string            `json:"error,omitempty"`
 }
 type EditItem struct {
-	TrackID string     `json:"trackId"`
-	Base    string     `json:"base"`
-	Changes tagChanges `json:"changes"`
+	TrackID     string     `json:"trackId"`
+	Base        string     `json:"base"`
+	Changes     tagChanges `json:"changes"`
+	WriteSource bool       `json:"writeSource,omitempty"`
 }
 type EditResult struct {
 	TrackID   string       `json:"trackId"`
@@ -56,18 +57,45 @@ type editBase struct {
 	preview  EditPreview
 }
 type editTarget struct {
-	audio              sourceFile
-	meta               metadata
-	target             *db.File
-	name               string
-	info               os.FileInfo
-	checksum, audioSum []byte
-	sheet              cueSheet
-	cueStamp           string
-	raw                []byte
-	number             int
-	preview            EditPreview
-	identity           string
+	audio       sourceFile
+	meta        metadata
+	nfoRel      string
+	nfoPath     string
+	nfoExists   bool
+	nfoInfo     os.FileInfo
+	nfoChecksum []byte
+	nfoRaw      []byte
+	nfo         musicNFO
+	nfoRow      *db.File
+	sheet       cueSheet
+	cueRel      string
+	cuePath     string
+	cueRaw      []byte
+	cueStamp    string
+	cueCount    int
+	number      int
+	baseValues  map[string]string
+	preview     EditPreview
+	identity    string
+	// Populated only when WriteSource is requested and succeeds.
+	sourceRow      *db.File
+	sourcePath     string
+	sourceInfo     os.FileInfo
+	sourceChecksum []byte
+	sourceModified bool
+}
+
+var errMultiCueEdit = errors.New("暂不支持写入多文件 CUE 中的分轨")
+
+func parseEditableCue(text string) (cueSheet, error) {
+	sheets, err := parseCue(text)
+	if err != nil {
+		return cueSheet{}, err
+	}
+	if len(sheets) != 1 {
+		return cueSheet{}, errMultiCueEdit
+	}
+	return sheets[0], nil
 }
 
 func trackFileID(track string) (int, error) {
@@ -162,45 +190,65 @@ func (s *Service) editTarget(ctx context.Context, track string, album bool) (*ed
 	if err != nil {
 		return nil, err
 	}
-	t := &editTarget{audio: a, target: a.row, name: a.path, info: a.info}
-	t.preview = EditPreview{TrackID: track, Values: map[string]string{}, Fallback: map[string]string{}, Affected: 1}
-	// Resolve the sheet from disk on every preview and save, even if a scan hasn't run yet.
-	if err = t.findSheet(s); err != nil {
+	dirDisk := filepath.Dir(a.path)
+	nfoRel := nfoRelPath(a.row.Path)
+	nfoPath := filepath.Join(dirDisk, path.Base(nfoRel))
+	t := &editTarget{
+		audio:      a,
+		nfoRel:     nfoRel,
+		nfoPath:    nfoPath,
+		baseValues: map[string]string{},
+		preview:    EditPreview{TrackID: track, Path: a.bucket.Name + nfoRel, Values: map[string]string{}, Fallback: map[string]string{}, Affected: 1},
+	}
+	if err = t.findSheet(); err != nil {
 		return nil, err
 	}
-	t.preview.Path = a.bucket.Name + t.target.Path
-	if t.info.Mode().Perm()&0222 == 0 {
-		return nil, os.ErrPermission
-	}
-	f, err := fs.OpenFileVersion(t.name, t.info)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	if !fs.SingleLink(f) {
-		return nil, errors.New("无法安全替换有多个硬链接的文件")
-	}
-	t.checksum, err = fs.HashFileVersion(t.name, t.info)
-	if err != nil {
-		return nil, err
-	}
-	if t.preview.Cue {
-		if len(t.raw) > 0 {
-			sum, _ := fs.XXHash(bytes.NewReader(t.raw))
-			if !bytes.Equal(sum, t.checksum) {
-				return nil, fs.ErrFileChanging
-			}
+	info, err := os.Lstat(nfoPath)
+	if errors.Is(err, os.ErrNotExist) {
+		dirInfo, statErr := os.Stat(dirDisk)
+		if statErr != nil {
+			return nil, statErr
 		}
-		t.audioSum, err = fs.HashFileVersion(a.path, a.info)
+		if dirInfo.Mode().Perm()&0222 == 0 {
+			return nil, os.ErrPermission
+		}
+	} else if err != nil {
+		return nil, err
 	} else {
-		var block tagBlock
-		block, err = audioBlock(f, t.info.Size(), path.Ext(a.row.Name), nil)
-		if err == nil {
-			t.audioSum, err = fs.Blake3(io.NewSectionReader(f, block.audioOffset, block.audioSize))
+		if !info.Mode().IsRegular() || info.Size() > maxNFOSize {
+			return nil, errors.New("NFO 文件无效")
 		}
-	}
-	if err != nil {
-		return nil, err
+		if info.Mode().Perm()&0222 == 0 {
+			return nil, os.ErrPermission
+		}
+		resolved, e := safePath(a.bucket.Location, nfoRel)
+		if e != nil || resolved != nfoPath {
+			return nil, errors.New("不支持符号链接来源")
+		}
+		f, e := fs.OpenFileVersion(nfoPath, info)
+		if e != nil {
+			return nil, e
+		}
+		single := fs.SingleLink(f)
+		f.Close()
+		if !single {
+			return nil, errors.New("无法安全替换有多个硬链接的文件")
+		}
+		t.nfoChecksum, e = fs.HashFileVersion(nfoPath, info)
+		if e != nil {
+			return nil, e
+		}
+		t.nfo, t.nfoRaw, e = readMusicNFO(nfoPath)
+		if e != nil {
+			return nil, e
+		}
+		sum, _ := fs.XXHash(bytes.NewReader(t.nfoRaw))
+		if !bytes.Equal(sum, t.nfoChecksum) {
+			return nil, fs.ErrFileChanging
+		}
+		t.nfoExists = true
+		t.nfoInfo = info
+		t.nfoRow, _ = s.database.GetFile(a.bucket.ID, nfoRel)
 	}
 	t.meta, err = s.readAudio(ctx, a.path)
 	if err != nil {
@@ -209,18 +257,26 @@ func (s *Service) editTarget(ctx context.Context, track string, album bool) (*ed
 	if err = fs.CheckFileVersion(a.path, a.info); err != nil {
 		return nil, err
 	}
-	if err = fs.CheckFileVersion(t.name, t.info); err != nil {
-		return nil, err
+	if t.nfoExists {
+		if err = fs.CheckFileVersion(t.nfoPath, t.nfoInfo); err != nil {
+			return nil, err
+		}
 	}
 	return t, t.describe(track, album)
 }
 
-func (t *editTarget) findSheet(s *Service) error {
+func (t *editTarget) findSheet() error {
 	a := t.audio
 	entries, err := os.ReadDir(filepath.Dir(a.path))
 	if err != nil {
 		return err
 	}
+	type matchedCue struct {
+		cueCandidate
+		diskPath string
+		raw      []byte
+	}
+	var candidates []matchedCue
 	for _, entry := range entries {
 		if entry.IsDir() || !strings.EqualFold(path.Ext(entry.Name()), ".cue") {
 			continue
@@ -228,70 +284,51 @@ func (t *editTarget) findSheet(s *Service) error {
 		rel := path.Join(path.Dir(a.row.Path), entry.Name())
 		name, e := safePath(a.bucket.Location, rel)
 		if e != nil {
-			return e
+			continue
 		}
 		if fs.IsHidden(name) {
 			continue
 		}
 		raw, e := readTextBytes(name)
 		if e != nil {
-			return e
+			continue
 		}
 		text, e := decodeText(raw)
 		if e != nil {
-			return e
+			continue
 		}
 		sheets, e := parseCue(text)
 		if e != nil {
-			if strings.Contains(strings.ToLower(text), strings.ToLower(a.row.Name)) || strings.EqualFold(strings.TrimSuffix(entry.Name(), path.Ext(entry.Name())), strings.TrimSuffix(a.row.Name, path.Ext(a.row.Name))) {
-				return e
-			}
 			continue
 		}
 		i := slices.IndexFunc(sheets, func(sheet cueSheet) bool { return sheet.File == a.row.Name })
 		if i < 0 {
 			continue
 		}
-		if t.sheet.File != "" {
-			return errors.New("多份 CUE 引用同一文件，无法确定写入位置")
+		candidates = append(candidates, matchedCue{
+			cueCandidate: cueCandidate{cue: sheets[i], path: rel, stamp: digest(text)},
+			diskPath:     name,
+			raw:          raw,
+		})
+	}
+	if len(candidates) == 0 {
+		return nil
+	}
+	t.cueCount = len(candidates)
+	slices.SortFunc(candidates, func(a, b matchedCue) int { return strings.Compare(a.path, b.path) })
+	cueList := make([]cueCandidate, len(candidates))
+	for i, c := range candidates {
+		cueList[i] = c.cueCandidate
+	}
+	winner := pickCue(a.row.Path, cueList)
+	for _, c := range candidates {
+		if c.path == winner.path {
+			t.sheet, t.cueRel, t.cuePath, t.cueRaw, t.cueStamp = c.cue, c.path, c.diskPath, c.raw, c.stamp
+			t.preview.Cue = len(c.cue.Tracks) > 0 && !c.cue.wholeFile()
+			break
 		}
-		sheet := sheets[i]
-		if sheet.MultiFile {
-			if !sheet.wholeFile() {
-				return errMultiCueEdit
-			}
-			// The track owns the entire audio file. Only its tags are writable.
-			t.sheet, t.cueStamp = sheet, digest(text)
-			continue
-		}
-		t.target, e = s.database.GetFile(a.bucket.ID, rel)
-		if e != nil {
-			return errors.New("CUE 尚未完成索引，请先扫描存储桶")
-		}
-		t.info, e = os.Lstat(name)
-		if e != nil {
-			return e
-		}
-		if !t.info.Mode().IsRegular() || t.info.Size() > 2<<20 {
-			return errTags
-		}
-		t.raw = raw
-		t.sheet, t.name, t.preview.Cue = sheet, name, true
 	}
 	return nil
-}
-
-var errMultiCueEdit = errors.New("暂不支持写入多文件 CUE 中的分轨")
-
-func parseEditableCue(text string) (cueSheet, error) {
-	sheets, err := parseCue(text)
-	if err != nil {
-		return cueSheet{}, err
-	}
-	if len(sheets) != 1 {
-		return cueSheet{}, errMultiCueEdit
-	}
-	return sheets[0], nil
 }
 
 func tagValue(m metadata, key string) string {
@@ -304,14 +341,26 @@ func tagValue(m metadata, key string) string {
 func (t *editTarget) describe(track string, album bool) error {
 	a, p := t.audio, &t.preview
 	v := p.Values
-	identity := fmt.Sprintf("%s/%d/%s/%d/%s/%x", a.bucket.MarkerID, a.row.ID, a.row.Path, t.target.ID, t.target.Path, t.audioSum)
+	fileNFO := t.nfo.entry(a.row.Name, 0)
+	identity := fmt.Sprintf("%s/%d/%s", a.bucket.MarkerID, a.row.ID, a.row.Path)
 	if !p.Cue {
 		if track != strconv.Itoa(a.row.ID) {
 			return errors.New("分轨已变化，请重新扫描")
 		}
 		for _, k := range tagFields {
+			base := tagValue(t.meta, k)
+			t.baseValues[k] = base
 			if !album || k == "album" || k == "albumArtist" {
-				v[k] = tagValue(t.meta, k)
+				switch k {
+				case "title":
+					v[k] = nfoValue(fileNFO.Title, base)
+				case "artist":
+					v[k] = nfoValue(fileNFO.Artist, base)
+				case "album":
+					v[k] = nfoValue(fileNFO.Album, base)
+				case "albumArtist":
+					v[k] = nfoValue(fileNFO.AlbumArtist, base)
+				}
 			}
 		}
 		p.Fallback["title"] = strings.TrimSuffix(a.row.Name, path.Ext(a.row.Name))
@@ -323,6 +372,7 @@ func (t *editTarget) describe(track string, album bool) error {
 		}
 	} else {
 		matched := false
+		effCueArtist := nfoValue(fileNFO.AlbumArtist, t.sheet.Artist)
 		for _, c := range t.sheet.Tracks {
 			if c.Start >= t.meta.Duration {
 				return errors.New("CUE 分轨时间无效")
@@ -332,8 +382,11 @@ func (t *editTarget) describe(track string, album bool) error {
 				matched = true
 				if !album {
 					t.number = c.Number
-					v["title"], v["artist"] = c.Title, c.Artist
-					p.Fallback["artist"] = first(t.sheet.Artist, t.meta.Tags["artist"])
+					nt := t.nfo.entry(a.row.Name, c.Number)
+					t.baseValues["title"], t.baseValues["artist"] = c.Title, c.Artist
+					v["title"] = nfoValue(nt.Title, c.Title)
+					v["artist"] = nfoValue(nt.Artist, c.Artist)
+					p.Fallback["artist"] = first(effCueArtist, t.meta.Tags["artist"])
 					p.Fallback["title"] = fmt.Sprintf("第 %d 首", c.Number)
 				}
 			}
@@ -343,7 +396,9 @@ func (t *editTarget) describe(track string, album bool) error {
 		}
 		if album {
 			p.Affected = len(t.sheet.Tracks)
-			v["album"], v["albumArtist"] = t.sheet.Album, t.sheet.Artist
+			t.baseValues["album"], t.baseValues["albumArtist"] = t.sheet.Album, t.sheet.Artist
+			v["album"] = nfoValue(fileNFO.Album, t.sheet.Album)
+			v["albumArtist"] = nfoValue(fileNFO.AlbumArtist, t.sheet.Artist)
 			p.Fallback["album"], p.Fallback["albumArtist"] = tagValue(t.meta, "album"), tagValue(t.meta, "albumArtist")
 		}
 	}
@@ -431,30 +486,59 @@ func (s *Service) applyOne(ctx context.Context, account int, item EditItem, r *E
 		return errors.New("磁盘上的同一字段已更改")
 	}
 	if len(changes) > 0 {
-		previous := t.info
-		err = t.write(ctx, s, changes)
+		if item.WriteSource {
+			if err = t.writeSource(ctx, s, account, changes); err != nil {
+				return err
+			}
+			// Re-resolve audio/CUE metadata after source modification so NFO publishing checks pass.
+			if !t.preview.Cue {
+				if updated, e := s.file(t.audio.row.ID); e == nil {
+					t.audio = updated
+				}
+			}
+		}
+		existed := t.nfoExists
+		previous := t.nfoInfo
+		err = t.writeNFO(ctx, s, changes)
 		if audit.Enabled() {
-			event := audit.Event{Actor: audit.Actor{Source: "music", AccountID: account}, Action: "modify",
-				Bucket: t.audio.bucket.Name, BucketID: t.target.BucketID, Path: t.target.Path, Before: audit.Snapshot(previous)}
-			event.Before.FileID = t.target.ID
+			action := "modify"
+			if !existed {
+				action = "create"
+			}
+			event := audit.Event{
+				Actor:    audit.Actor{Source: "music", AccountID: account},
+				Action:   action,
+				Bucket:   t.audio.bucket.Name,
+				BucketID: t.audio.bucket.ID,
+				Path:     t.nfoRel,
+			}
+			if previous != nil {
+				event.Before = audit.Snapshot(previous)
+				if t.nfoRow != nil {
+					event.Before.FileID = t.nfoRow.ID
+				}
+			}
 			if err == nil {
-				event.After = audit.Snapshot(t.info)
-				event.After.FileID = t.target.ID
-				event.After.Checksum = hex.EncodeToString(t.checksum)
+				event.After = audit.Snapshot(t.nfoInfo)
+				event.After.Checksum = hex.EncodeToString(t.nfoChecksum)
 			}
 			event.Record(err)
 		}
 		if err == nil {
-			modTime := t.info.ModTime().UTC()
+			evType := db.FileEventModified
+			if !existed {
+				evType = db.FileEventCreated
+			}
+			modTime := t.nfoInfo.ModTime().UTC()
 			if recErr := s.database.RecordFileEvents(db.FileEvent{
-				Type:     db.FileEventModified,
+				Type:     evType,
 				Source:   db.FileEventSourceMusic,
-				BucketID: t.target.BucketID,
+				BucketID: t.audio.bucket.ID,
 				Bucket:   t.audio.bucket.Name,
-				Path:     t.target.Path,
-				Size:     t.info.Size(),
+				Path:     t.nfoRel,
+				Size:     t.nfoInfo.Size(),
 				ModTime:  &modTime,
-				Checksum: hex.EncodeToString(t.checksum),
+				Checksum: hex.EncodeToString(t.nfoChecksum),
 			}); recErr != nil {
 				log.Error("record file event: ", recErr)
 			}
@@ -474,9 +558,75 @@ func (s *Service) applyOne(ctx context.Context, account int, item EditItem, r *E
 	return nil
 }
 
-func (t *editTarget) write(ctx context.Context, s *Service, changes tagChanges) error {
+func (t *editTarget) writeSource(ctx context.Context, s *Service, account int, changes tagChanges) error {
 	a := t.audio
-	ext := path.Ext(t.target.Name)
+	var srcRow *db.File
+	var srcPath string
+	var srcInfo os.FileInfo
+	var audioSum []byte
+
+	if t.preview.Cue {
+		if t.cueCount > 1 {
+			return errors.New("多份 CUE 引用同一文件，无法确定写入位置")
+		}
+		if t.sheet.MultiFile {
+			return errMultiCueEdit
+		}
+		row, err := s.database.GetFile(a.bucket.ID, t.cueRel)
+		if err != nil {
+			return errors.New("CUE 尚未完成索引，请先扫描存储桶")
+		}
+		info, err := os.Lstat(t.cuePath)
+		if err != nil {
+			return err
+		}
+		if !info.Mode().IsRegular() || info.Size() > 2<<20 {
+			return errTags
+		}
+		srcRow, srcPath, srcInfo = row, t.cuePath, info
+	} else {
+		srcRow, srcPath, srcInfo = a.row, a.path, a.info
+	}
+
+	if srcInfo.Mode().Perm()&0222 == 0 {
+		return os.ErrPermission
+	}
+	f, err := fs.OpenFileVersion(srcPath, srcInfo)
+	if err != nil {
+		return err
+	}
+	single := fs.SingleLink(f)
+	if !single {
+		f.Close()
+		return errors.New("无法安全替换有多个硬链接的文件")
+	}
+	srcChecksum, err := fs.HashFileVersion(srcPath, srcInfo)
+	if err != nil {
+		f.Close()
+		return err
+	}
+	if t.preview.Cue {
+		if len(t.cueRaw) > 0 {
+			sum, _ := fs.XXHash(bytes.NewReader(t.cueRaw))
+			if !bytes.Equal(sum, srcChecksum) {
+				f.Close()
+				return fs.ErrFileChanging
+			}
+		}
+		audioSum, err = fs.HashFileVersion(a.path, a.info)
+	} else {
+		var block tagBlock
+		block, err = audioBlock(f, srcInfo.Size(), path.Ext(a.row.Name), nil)
+		if err == nil {
+			audioSum, err = fs.Blake3(io.NewSectionReader(f, block.audioOffset, block.audioSize))
+		}
+	}
+	f.Close()
+	if err != nil {
+		return err
+	}
+
+	ext := path.Ext(srcRow.Name)
 	stage, err := fs.StageEdit(a.bucket, ext)
 	if err != nil {
 		return err
@@ -484,8 +634,9 @@ func (t *editTarget) write(ctx context.Context, s *Service, changes tagChanges) 
 	temp := stage.Name()
 	defer os.Remove(temp)
 	defer stage.Close()
+
 	if t.preview.Cue {
-		data, e := patchCue(t.raw, t.number, changes)
+		data, e := patchCue(t.cueRaw, t.number, changes)
 		if e != nil {
 			return e
 		}
@@ -493,20 +644,20 @@ func (t *editTarget) write(ctx context.Context, s *Service, changes tagChanges) 
 			return err
 		}
 	} else {
-		orig, e := fs.OpenFileVersion(t.name, t.info)
+		orig, e := fs.OpenFileVersion(srcPath, srcInfo)
 		if e != nil {
 			return e
 		}
 		defer orig.Close()
-		block, e := audioBlock(orig, t.info.Size(), ext, changes)
+		block, e := audioBlock(orig, srcInfo.Size(), ext, changes)
 		if e != nil {
 			return e
 		}
-		if e = block.write(stage, orig, t.info.Size()); e != nil {
+		if e = block.write(stage, orig, srcInfo.Size()); e != nil {
 			return e
 		}
 	}
-	if err = fs.CopyEditAttributes(t.name, t.info, stage); err != nil {
+	if err = fs.CopyEditAttributes(srcPath, srcInfo, stage); err != nil {
 		return err
 	}
 	if err = stage.Sync(); err != nil {
@@ -559,7 +710,7 @@ func (t *editTarget) write(ctx context.Context, s *Service, changes tagChanges) 
 			return errTags
 		}
 	} else {
-		if err = t.verifyAudio(ctx, s, temp, next, changes); err != nil {
+		if err = t.verifyAudio(ctx, s, temp, next, audioSum, changes); err != nil {
 			return err
 		}
 	}
@@ -567,10 +718,9 @@ func (t *editTarget) write(ctx context.Context, s *Service, changes tagChanges) 
 	if err != nil {
 		return err
 	}
-	// Readers of the old file must never publish their stale metadata afterwards.
+
 	s.indexMu.Lock()
-	defer s.indexMu.Unlock()
-	err = fs.PublishEdit(ctx, a.bucket, t.name, t.info, t.checksum, temp, func() error {
+	err = fs.PublishEdit(ctx, a.bucket, srcPath, srcInfo, srcChecksum, temp, func() error {
 		if ok, e := s.store.InLibrary(a.row.ID); e != nil || !ok {
 			return errors.New("音乐来源或文件已变化")
 		}
@@ -579,25 +729,59 @@ func (t *editTarget) write(ctx context.Context, s *Service, changes tagChanges) 
 			return fs.ErrFileChanging
 		}
 		if t.preview.Cue {
-			row, e := s.database.GetFileByID(t.target.ID)
-			if e != nil || row.Path != t.target.Path || row.BucketID != t.target.BucketID {
+			row, e := s.database.GetFileByID(srcRow.ID)
+			if e != nil || row.Path != srcRow.Path || row.BucketID != srcRow.BucketID {
 				return fs.ErrFileChanging
 			}
 			currentSum, e := fs.HashFileVersion(a.path, a.info)
-			if e != nil || !bytes.Equal(currentSum, t.audioSum) {
+			if e != nil || !bytes.Equal(currentSum, audioSum) {
 				return fs.ErrFileChanging
 			}
 		}
 		return fs.CheckFileVersion(temp, next)
 	})
+	s.indexMu.Unlock()
+
+	if audit.Enabled() {
+		event := audit.Event{
+			Actor:    audit.Actor{Source: "music", AccountID: account},
+			Action:   "modify",
+			Bucket:   a.bucket.Name,
+			BucketID: srcRow.BucketID,
+			Path:     srcRow.Path,
+			Before:   audit.Snapshot(srcInfo),
+		}
+		event.Before.FileID = srcRow.ID
+		if err == nil {
+			event.After = audit.Snapshot(next)
+			event.After.FileID = srcRow.ID
+			event.After.Checksum = hex.EncodeToString(sum)
+		}
+		event.Record(err)
+	}
+	if err == nil {
+		modTime := next.ModTime().UTC()
+		if recErr := s.database.RecordFileEvents(db.FileEvent{
+			Type:     db.FileEventModified,
+			Source:   db.FileEventSourceMusic,
+			BucketID: srcRow.BucketID,
+			Bucket:   a.bucket.Name,
+			Path:     srcRow.Path,
+			Size:     next.Size(),
+			ModTime:  &modTime,
+			Checksum: hex.EncodeToString(sum),
+		}); recErr != nil {
+			log.Error("record file event: ", recErr)
+		}
+	}
 	if err != nil {
 		return err
 	}
-	t.info, t.checksum = next, sum
+	t.sourceRow, t.sourcePath, t.sourceInfo, t.sourceChecksum, t.sourceModified = srcRow, srcPath, next, sum, true
 	return nil
 }
 
-func (t *editTarget) verifyAudio(ctx context.Context, s *Service, name string, info os.FileInfo, changes tagChanges) error {
+func (t *editTarget) verifyAudio(ctx context.Context, s *Service, name string, info os.FileInfo, audioSum []byte, changes tagChanges) error {
 	f, err := fs.OpenFileVersion(name, info)
 	if err != nil {
 		return err
@@ -608,7 +792,7 @@ func (t *editTarget) verifyAudio(ctx context.Context, s *Service, name string, i
 		return err
 	}
 	hash, err := fs.Blake3(io.NewSectionReader(f, b.audioOffset, b.audioSize))
-	if err != nil || !bytes.Equal(hash, t.audioSum) {
+	if err != nil || !bytes.Equal(hash, audioSum) {
 		return errors.New("音频内容校验失败，原件未修改")
 	}
 	after, err := s.readAudio(ctx, name)
@@ -642,13 +826,172 @@ func (t *editTarget) verifyAudio(ctx context.Context, s *Service, name string, i
 	return nil
 }
 
+func (t *editTarget) writeNFO(ctx context.Context, s *Service, changes tagChanges) error {
+	a := t.audio
+	nextNFO := patchMusicNFO(t.nfo, a.row.Name, t.preview.Cue, t.number, t.baseValues, changes)
+	encoded, err := encodeMusicNFO(nextNFO)
+	if err != nil {
+		return err
+	}
+	stage, err := fs.StageEdit(a.bucket, ".nfo")
+	if err != nil {
+		return err
+	}
+	temp := stage.Name()
+	defer os.Remove(temp)
+	defer stage.Close()
+	if _, err = stage.Write(encoded); err != nil {
+		return err
+	}
+	if t.nfoExists {
+		if err = fs.CopyEditAttributes(t.nfoPath, t.nfoInfo, stage); err != nil {
+			return err
+		}
+	} else {
+		if err = stage.Chmod(0644); err != nil {
+			return err
+		}
+	}
+	if err = stage.Sync(); err != nil {
+		return err
+	}
+	if err = stage.Close(); err != nil {
+		return err
+	}
+	next, err := os.Lstat(temp)
+	if err != nil {
+		return err
+	}
+	if !next.Mode().IsRegular() {
+		return fs.ErrFileChanging
+	}
+	parsed, _, err := readMusicNFO(temp)
+	if err != nil {
+		return err
+	}
+	if !t.verifyNFO(parsed, changes) {
+		return errors.New("写入的 NFO 无法正确读回")
+	}
+	sum, err := fs.HashFileVersion(temp, next)
+	if err != nil {
+		return err
+	}
+	// Readers of the old file must never publish their stale metadata afterwards.
+	s.indexMu.Lock()
+	defer s.indexMu.Unlock()
+	check := func() error {
+		if ok, e := s.store.InLibrary(a.row.ID); e != nil || !ok {
+			return errors.New("音乐来源或文件已变化")
+		}
+		current, e := s.file(a.row.ID)
+		if e != nil || current.path != a.path || current.version != a.version || !os.SameFile(current.info, a.info) {
+			return fs.ErrFileChanging
+		}
+		return fs.CheckFileVersion(temp, next)
+	}
+	if t.nfoExists {
+		err = fs.PublishEdit(ctx, a.bucket, t.nfoPath, t.nfoInfo, t.nfoChecksum, temp, check)
+	} else {
+		err = fs.PublishNewEdit(ctx, a.bucket, t.nfoPath, temp, check)
+	}
+	if err != nil {
+		return err
+	}
+	t.nfoExists = true
+	t.nfoInfo, t.nfoChecksum, t.nfo, t.nfoRaw = next, sum, nextNFO, encoded
+	return nil
+}
+
+func (t *editTarget) verifyNFO(parsed musicNFO, changes tagChanges) bool {
+	fileNFO := parsed.entry(t.audio.row.Name, 0)
+	for k, v := range changes {
+		want := ""
+		if v != nil {
+			want = *v
+		}
+		var got string
+		if !t.preview.Cue {
+			switch k {
+			case "title":
+				got = nfoValue(fileNFO.Title, t.baseValues[k])
+			case "artist":
+				got = nfoValue(fileNFO.Artist, t.baseValues[k])
+			case "album":
+				got = nfoValue(fileNFO.Album, t.baseValues[k])
+			case "albumArtist":
+				got = nfoValue(fileNFO.AlbumArtist, t.baseValues[k])
+			}
+		} else {
+			switch k {
+			case "album":
+				got = nfoValue(fileNFO.Album, t.baseValues[k])
+			case "albumArtist":
+				got = nfoValue(fileNFO.AlbumArtist, t.baseValues[k])
+			case "title":
+				got = nfoValue(parsed.entry(t.audio.row.Name, t.number).Title, t.baseValues[k])
+			case "artist":
+				got = nfoValue(parsed.entry(t.audio.row.Name, t.number).Artist, t.baseValues[k])
+			}
+		}
+		if got != want {
+			return false
+		}
+	}
+	return true
+}
+
 func (s *Service) refreshEdit(t *editTarget) ([]Track, error) {
 	// Commit from a fresh disk read even if the request was cancelled after rename.
 	s.indexMu.Lock()
 	defer s.indexMu.Unlock()
-	sum, err := fs.HashFileVersion(t.name, t.info)
-	if err != nil || !bytes.Equal(sum, t.checksum) {
-		return nil, fs.ErrFileChanging
+	var nfo musicNFO
+	var nfoStamp string
+	var nfoChanged *db.File
+	if t.nfoExists {
+		sum, err := fs.HashFileVersion(t.nfoPath, t.nfoInfo)
+		if err != nil || !bytes.Equal(sum, t.nfoChecksum) {
+			return nil, fs.ErrFileChanging
+		}
+		var raw []byte
+		nfo, raw, err = readMusicNFO(t.nfoPath)
+		if err != nil {
+			return nil, err
+		}
+		nfoStamp = digest(string(raw))
+		nfoChanged = &db.File{
+			BucketID:  t.audio.bucket.ID,
+			Path:      t.nfoRel,
+			Name:      path.Base(t.nfoRel),
+			Directory: path.Dir(t.nfoRel),
+			IsDir:     false,
+			Ext:       ".nfo",
+			Size:      t.nfoInfo.Size(),
+			ModTime:   t.nfoInfo.ModTime(),
+			Mod:       t.nfoInfo.Mode(),
+			Checksum:  sum,
+		}
+	}
+	var sourceChanged *db.File
+	stamp, sheet := t.cueStamp, t.sheet
+	if t.sourceModified {
+		sum, err := fs.HashFileVersion(t.sourcePath, t.sourceInfo)
+		if err != nil || !bytes.Equal(sum, t.sourceChecksum) {
+			return nil, fs.ErrFileChanging
+		}
+		changed := *t.sourceRow
+		changed.Size, changed.ModTime, changed.Mod, changed.Checksum = t.sourceInfo.Size(), t.sourceInfo.ModTime(), t.sourceInfo.Mode(), sum
+		sourceChanged = &changed
+		if t.preview.Cue {
+			text, e := readText(t.sourcePath)
+			if e != nil {
+				return nil, e
+			}
+			sheet, e = parseEditableCue(text)
+			if e != nil {
+				return nil, e
+			}
+			stamp = digest(text)
+		}
 	}
 	a, err := s.file(t.audio.row.ID)
 	if err != nil {
@@ -658,38 +1001,31 @@ func (s *Service) refreshEdit(t *editTarget) ([]Track, error) {
 	if err != nil {
 		return nil, err
 	}
-	stamp, sheet := t.cueStamp, t.sheet
-	if t.preview.Cue {
-		text, e := readText(t.name)
-		if e != nil {
-			return nil, e
-		}
-		sheet, e = parseEditableCue(text)
-		if e != nil {
-			return nil, e
-		}
-		stamp = digest(text)
-	}
 	cover := findDiskCover(a.bucket.Location, a.row.Path, a.path)
 	var lyrics string
 	rel := strings.TrimSuffix(a.row.Path, path.Ext(a.row.Path)) + ".lrc"
 	if _, e := safePath(a.bucket.Location, rel); e == nil {
 		lyrics = rel
 	}
-	rec := makeRecord(a, m, sheet, cover, lyrics)
+	rec := makeRecord(a, m, sheet, nfo, cover, lyrics)
 	data, err := json.Marshal(rec)
 	if err != nil {
 		return nil, err
 	}
-	changed := *t.target
-	changed.Size, changed.ModTime, changed.Mod, changed.Checksum = t.info.Size(), t.info.ModTime(), t.info.Mode(), sum
 	if err = fs.CheckFileVersion(a.path, a.info); err != nil {
 		return nil, err
 	}
-	if err = fs.CheckFileVersion(t.name, t.info); err != nil {
-		return nil, err
+	if t.nfoExists {
+		if err = fs.CheckFileVersion(t.nfoPath, t.nfoInfo); err != nil {
+			return nil, err
+		}
 	}
-	if err = s.store.Edited(&changed, a.row, indexStamp(a.version, stamp, cover, lyrics), data); err != nil {
+	if t.sourceModified {
+		if err = fs.CheckFileVersion(t.sourcePath, t.sourceInfo); err != nil {
+			return nil, err
+		}
+	}
+	if err = s.store.Edited(nfoChanged, sourceChanged, a.row, indexStamp(a.version, stamp, nfoStamp, cover, lyrics), data); err != nil {
 		return nil, err
 	}
 	return rec.Tracks, nil

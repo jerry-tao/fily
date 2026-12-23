@@ -206,7 +206,7 @@ func first(values ...string) string {
 	return ""
 }
 func ordinal(v string) int { n, _ := strconv.Atoi(strings.Split(v, "/")[0]); return n }
-func makeRecord(f sourceFile, m metadata, cue cueSheet, cover, lyrics string) record {
+func makeRecord(f sourceFile, m metadata, cue cueSheet, nfo musicNFO, cover, lyrics string) record {
 	tags := m.Tags
 	dir := path.Dir(f.row.Path)
 	parent := strings.ToLower(path.Base(dir))
@@ -222,39 +222,55 @@ func makeRecord(f sourceFile, m metadata, cue cueSheet, cover, lyrics string) re
 			break
 		}
 	}
-	album := first(cue.Album, tags["album"])
-	artist := first(cue.Artist, tagValue(m, "albumArtist"))
-	if cue.wholeFile() {
-		album = first(tags["album"], cue.Album)
-		artist = first(tagValue(m, "albumArtist"), cue.Artist)
+	isMultiCue := len(cue.Tracks) > 0 && !cue.wholeFile()
+	fileNFO := nfo.entry(f.row.Name, 0)
+	var album, artist string
+	if isMultiCue {
+		effCueAlbum := nfoValue(fileNFO.Album, cue.Album)
+		effCueArtist := nfoValue(fileNFO.AlbumArtist, cue.Artist)
+		album = first(effCueAlbum, tags["album"])
+		artist = first(effCueArtist, tagValue(m, "albumArtist"))
+	} else {
+		album = nfoValue(fileNFO.Album, tags["album"])
+		artist = nfoValue(fileNFO.AlbumArtist, tagValue(m, "albumArtist"))
+		if cue.wholeFile() {
+			album = first(album, cue.Album)
+			artist = first(artist, cue.Artist)
+		}
 	}
 	group := first(tags["musicbrainz_albumid"], strings.Join([]string{strconv.Itoa(f.bucket.ID), dir, artist, album, tags["edition"], tags["date"]}, " | "))
+	effTitle := nfoValue(fileNFO.Title, tags["title"])
+	effArtist := nfoValue(fileNFO.Artist, tags["artist"])
 	t := Track{
 		FileID: f.row.ID, Bucket: f.bucket.Name, Path: f.row.Path, ID: fmt.Sprint(f.row.ID),
-		Title:  first(tags["title"], strings.TrimSuffix(f.row.Name, path.Ext(f.row.Name))),
-		Artist: tags["artist"], Album: album, AlbumArtist: artist, Group: group,
+		Title:  first(effTitle, strings.TrimSuffix(f.row.Name, path.Ext(f.row.Name))),
+		Artist: effArtist, Album: album, AlbumArtist: artist, Group: group,
 		Disc: disc, Number: ordinal(first(tags["track"], tags["tracknumber"])), End: m.Duration, Cover: m.Picture >= 0 || cover != "",
 	}
 	rec := record{Meta: m, SourceVersion: f.version, CoverPath: cover, LyricsPath: lyrics}
 	if cue.wholeFile() {
 		c := cue.Tracks[0]
-		t.Title = first(tags["title"], c.Title, t.Title)
-		t.Artist = first(t.Artist, c.Artist, cue.Artist)
+		t.Title = first(effTitle, c.Title, t.Title)
+		t.Artist = first(effArtist, c.Artist, cue.Artist)
 		if t.Number == 0 {
 			t.Number = c.Number
 		}
 	}
-	if len(cue.Tracks) == 0 || cue.wholeFile() {
+	if !isMultiCue {
 		rec.Tracks = []Track{t}
 		return rec
 	}
+	effCueArtist := nfoValue(fileNFO.AlbumArtist, cue.Artist)
 	for i, c := range cue.Tracks {
+		nt := nfo.entry(f.row.Name, c.Number)
+		ctTitle := nfoValue(nt.Title, c.Title)
+		ctArtist := nfoValue(nt.Artist, c.Artist)
 		ct := t
 		ct.ID = fmt.Sprintf("%d.%d", t.FileID, c.Number)
 		ct.Number = c.Number
-		ct.Artist = first(c.Artist, cue.Artist, t.Artist)
-		ct.GeneratedTitle = strings.TrimSpace(c.Title) == ""
-		ct.Title = first(c.Title, fmt.Sprintf("第 %d 首", c.Number))
+		ct.Artist = first(ctArtist, effCueArtist, tags["artist"])
+		ct.GeneratedTitle = strings.TrimSpace(ctTitle) == ""
+		ct.Title = first(ctTitle, fmt.Sprintf("第 %d 首", c.Number))
 		ct.Start = c.Start
 		if i+1 < len(cue.Tracks) {
 			ct.End = cue.Tracks[i+1].Start
@@ -303,6 +319,8 @@ func (s *Service) SetSource(id int, enabled bool) error {
 type companions struct {
 	cue               cueSheet
 	cuePath, cueStamp string
+	nfo               musicNFO
+	nfoStamp          string
 	cover, lyrics     string
 }
 
@@ -424,9 +442,9 @@ func (s *Service) Library(ctx context.Context) (Library, error) {
 	return out, nil
 }
 
-// Bump this when derived tracks change, including generated CUE titles.
-func indexStamp(version, cue, cover, lyrics string) string {
-	return digest(strings.Join([]string{"tracks-v2", version, cue, cover, lyrics}, "\x00"))
+// Bump this when derived tracks change, including generated CUE titles and NFO overrides.
+func indexStamp(version, cue, nfo, cover, lyrics string) string {
+	return digest(strings.Join([]string{"tracks-v3", version, cue, nfo, cover, lyrics}, "\x00"))
 }
 
 func AudioExtensions() []string {
@@ -447,7 +465,7 @@ func (s *Service) scanBucket(ctx context.Context, id int, dirs []string, out *sc
 		warn("", "来源已离线："+err.Error())
 		return nil
 	}
-	extensions := append(AudioExtensions(), ".cue", ".lrc")
+	extensions := append(AudioExtensions(), ".cue", ".lrc", ".nfo")
 	rows, err := s.store.Files(ctx, id, extensions, dirs)
 	if err != nil {
 		return err
@@ -518,6 +536,12 @@ func (s *Service) scanBucket(ctx context.Context, id int, dirs []string, out *sc
 			}
 		}
 	}
+	type dirNFO struct {
+		nfo   musicNFO
+		stamp string
+		valid bool
+	}
+	nfoByDir := map[string]dirNFO{}
 	out.checked = len(candidates)
 	for _, candidate := range candidates {
 		row := &candidate.File
@@ -540,8 +564,29 @@ func (s *Service) scanBucket(ctx context.Context, id int, dirs []string, out *sc
 		if l := byName[strings.TrimSuffix(row.Path, path.Ext(row.Path))+".lrc"]; l != nil {
 			side.lyrics = l.Path
 		}
-		stamp := indexStamp(f.version, side.cueStamp, side.cover, side.lyrics)
-		if candidate.Version == stamp {
+		dn, loaded := nfoByDir[dir]
+		if !loaded {
+			dn = dirNFO{valid: true}
+			if nf := byName[nfoRelPath(row.Path)]; nf != nil {
+				if p, e := safePath(b.Location, nf.Path); e != nil {
+					warn(nf.Path, "无法访问 NFO 文件："+e.Error())
+					dn.valid = false
+				} else if parsed, raw, e := readMusicNFO(p); e != nil {
+					warn(nf.Path, "无法读取 NFO 文件："+e.Error())
+					dn.valid = false
+				} else {
+					dn.nfo = parsed
+					dn.stamp = digest(string(raw))
+				}
+			}
+			nfoByDir[dir] = dn
+		}
+		side.nfo, side.nfoStamp = dn.nfo, dn.stamp
+		stamp := indexStamp(f.version, side.cueStamp, side.nfoStamp, side.cover, side.lyrics)
+		if !dn.valid {
+			stamp = ""
+		}
+		if stamp != "" && candidate.Version == stamp {
 			continue
 		}
 		m, e := s.inspect(ctx, f)
@@ -555,7 +600,7 @@ func (s *Service) scanBucket(ctx context.Context, id int, dirs []string, out *sc
 			side.cue = cueSheet{}
 			stamp = "" // Revalidate and surface the warning on later scans.
 		}
-		rec := makeRecord(f, m, side.cue, side.cover, side.lyrics)
+		rec := makeRecord(f, m, side.cue, side.nfo, side.cover, side.lyrics)
 		data, e := json.Marshal(rec)
 		if e != nil {
 			return e
@@ -598,8 +643,14 @@ func (s *Service) Playback(ctx context.Context, id int, trackID string) (Playbac
 		if err != nil {
 			return Playback{}, err
 		}
+		var nfo musicNFO
+		if p, e := safePath(f.bucket.Location, nfoRelPath(f.row.Path)); e == nil {
+			if parsed, _, e := readMusicNFO(p); e == nil {
+				nfo = parsed
+			}
+		}
 		cover := findDiskCover(f.bucket.Location, f.row.Path, f.path)
-		rec = makeRecord(f, m, cueSheet{}, cover, "")
+		rec = makeRecord(f, m, cueSheet{}, nfo, cover, "")
 		data, err := json.Marshal(rec)
 		if err != nil {
 			return Playback{}, err
@@ -615,7 +666,12 @@ func (s *Service) Playback(ctx context.Context, id int, trackID string) (Playbac
 		}
 	}
 	m := rec.Meta
-	t := makeRecord(f, m, cueSheet{}, rec.CoverPath, rec.LyricsPath).Tracks[0]
+	var t Track
+	if len(rec.Tracks) > 0 {
+		t = rec.Tracks[0]
+	} else {
+		t = makeRecord(f, m, cueSheet{}, musicNFO{}, rec.CoverPath, rec.LyricsPath).Tracks[0]
+	}
 	if trackID != "" {
 		matched := trackID == t.ID
 		for _, ct := range rec.Tracks {

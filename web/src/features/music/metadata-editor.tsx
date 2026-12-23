@@ -38,6 +38,7 @@ export function MetadataEditor({ items, album, songs, close }: Props) {
   const [excluded, setExcluded] = useState<string[]>([]);
   const [results, setResults] = useState<Record<string, EditResult>>({});
   const [choices, setChoices] = useState<Record<string, "mine" | "disk">>({});
+  const [confirmSave, setConfirmSave] = useState(false);
   const ids = [...new Map(items.map((t) => [t.fileId, t.id])).values()];
   const acknowledged = coll.data.metadataWriteAcknowledged === true;
   const preview = useQuery({
@@ -120,14 +121,19 @@ export function MetadataEditor({ items, album, songs, close }: Props) {
   );
   function update(k: TagKey, value?: string | null) {
     setDraft((old) => ({ ...old, [k]: value }));
+    setConfirmSave(false);
     setChoices((old) =>
       Object.fromEntries(Object.entries(old).filter(([id]) => !id.endsWith(k))),
     );
   }
-  async function write() {
+  async function write(writeSource: boolean) {
     if (!patches.length || invalid || busy || unresolved) return;
+    setConfirmSave(false);
     try {
-      const response = await save.mutateAsync(patches);
+      const payload = writeSource
+        ? patches.map((p) => ({ ...p, writeSource: true }))
+        : patches;
+      const response = await save.mutateAsync(payload);
       setResults((old) => ({
         ...old,
         ...Object.fromEntries(response.map((r) => [r.trackId, r])),
@@ -279,9 +285,9 @@ export function MetadataEditor({ items, album, songs, close }: Props) {
       ) : !acknowledged ? (
         <div className="form">
           <div className="metadata-notice" role="note">
-            <strong>{tr("保存标签会同步修改磁盘上的原文件")}</strong>
+            <strong>{tr("保存标签会写入同目录的 album.nfo 文件")}</strong>
             <p>
-              {tr("点击「写入文件」后，Fily 会把改动写入音频文件或对应的 CUE 文件。其他播放器和使用这些文件的人也会看到更改。")}
+              {tr("默认会将改动写入同目录共用的 album.nfo 文件（不存在时自动新建），读取顺序为 NFO 优先于原文件标签。保存时可选择是否同步修改原音频或 CUE 文件。")}
             </p>
             <small>{tr("继续编辑不会写入文件。「个人显示」仅对你生效。")}</small>
           </div>
@@ -320,7 +326,7 @@ export function MetadataEditor({ items, album, songs, close }: Props) {
               <small>
                 {album
                   ? tr("CUE 的全局修改会影响整张碟，包括继承歌手的分轨。")
-                  : tr("仅写入当前 CUE 分轨。共享信息请从「整理专辑」修改。")}
+                  : tr("仅写入当前分轨的 NFO 信息。共享信息请从「整理专辑」修改。")}
               </small>
             )}
             {album && (
@@ -544,32 +550,68 @@ export function MetadataEditor({ items, album, songs, close }: Props) {
               {tr.message(save.error.message)}
             </p>
           )}
-          <div className="metadata-footer">
-            <small role="status">
-              {busy
-                ? tr("正在保存…")
-                : unresolved
-                  ? tr("请先处理冲突")
-                  : patches.length
-                    ? tr("{0} 个文件 · {1} 首曲目", patches.length, affected)
-                    : tr("没有待写入的改动")}
-            </small>
-            <button
-              className="btn primary"
-              disabled={
-                busy || invalid || unresolved || (!patches.length && !keepDisk)
-              }
-              onClick={keepDisk ? () => close("已保留磁盘上的修改。") : write}
-            >
-              {keepDisk
-                ? tr("完成")
-                : deleting
-                  ? tr("确认删除并写入")
-                  : album
-                    ? tr("确认写入文件")
-                    : tr("写入文件")}
-            </button>
-          </div>
+          {confirmSave && patches.length > 0 && !busy ? (
+            <div className="metadata-notice" role="note">
+              <strong>{tr("是否同步修改源文件？")}</strong>
+              <p>
+                {tr("默认仅保存到同目录的 album.nfo 文件（不存在时自动新建），不修改原音频或 CUE 文件。如需同步写回源文件，请点击「同时修改源文件」。")}
+              </p>
+              <div className="inline-actions">
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => setConfirmSave(false)}
+                >
+                  {tr("取消")}
+                </button>
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => write(true)}
+                >
+                  {tr("同时修改源文件")}
+                </button>
+                <button
+                  type="button"
+                  className="btn primary"
+                  onClick={() => write(false)}
+                >
+                  {tr("仅保存 NFO")}
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="metadata-footer">
+              <small role="status">
+                {busy
+                  ? tr("正在保存…")
+                  : unresolved
+                    ? tr("请先处理冲突")
+                    : patches.length
+                      ? tr("{0} 个文件 · {1} 首曲目", patches.length, affected)
+                      : tr("没有待写入的改动")}
+              </small>
+              <button
+                className="btn primary"
+                disabled={
+                  busy || invalid || unresolved || (!patches.length && !keepDisk)
+                }
+                onClick={
+                  keepDisk
+                    ? () => close("已保留磁盘上的修改。")
+                    : () => setConfirmSave(true)
+                }
+              >
+                {keepDisk
+                  ? tr("完成")
+                  : deleting
+                    ? tr("确认删除并写入")
+                    : album
+                      ? tr("确认写入文件")
+                      : tr("写入文件")}
+              </button>
+            </div>
+          )}
         </div>
       )}
     </Dialog>

@@ -196,6 +196,8 @@ export function previewMetadata(trackIds: string[], album: boolean, signal: Abor
     ...jsonBody("POST", { trackIds, album }), signal,
   });
 }
-export function applyMetadata(items: { trackId: string; base: string; changes: Changes }[]) {
+export function applyMetadata(
+  items: { trackId: string; base: string; changes: Changes; writeSource?: boolean }[],
+) {
   return request<EditResult[]>("/api/music/metadata/apply", jsonBody("POST", { items }));
 }

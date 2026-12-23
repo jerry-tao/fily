@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 
+	sq "github.com/Masterminds/squirrel"
 	"github.com/jmoiron/sqlx"
 )
 
@@ -198,22 +199,42 @@ func (s *MusicStore) Invalidate(bucket int, paths []string) error {
 	return nil
 }
 
-// The changed file may be a CUE sheet while the music record belongs to the audio.
-func (s *MusicStore) Edited(changed, audio *File, stamp string, data []byte) error {
+// Edited commits an optional NFO upsert, an optional source audio/CUE file update,
+// and the updated music_index record in a single transaction.
+func (s *MusicStore) Edited(nfoFile, sourceFile, audio *File, stamp string, data []byte) error {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	res, err := tx.Exec(`UPDATE files SET size=?,mod_time=?,mod=?,checksum=?
- WHERE id=? AND bucket_id=? AND path=?`, changed.Size, changed.ModTime, changed.Mod, changed.Checksum, changed.ID, changed.BucketID, changed.Path)
-	if err != nil {
-		return err
+	if nfoFile != nil {
+		query, args, err := sq.Insert("files").
+			Columns(nfoFile.Columns()...).
+			Values(nfoFile.Values()...).
+			Suffix(`ON CONFLICT(bucket_id, path) DO UPDATE SET
+				name = excluded.name, directory = excluded.directory, is_dir = excluded.is_dir,
+				checksum = excluded.checksum, size = excluded.size, mod_time = excluded.mod_time,
+				mod = excluded.mod, ext = excluded.ext`).ToSql()
+		if err != nil {
+			return err
+		}
+		var id int
+		if err = tx.QueryRow(query+" RETURNING id", args...).Scan(&id); err != nil {
+			return err
+		}
+		nfoFile.ID = id
 	}
-	if n, e := res.RowsAffected(); e != nil || n != 1 {
-		return sql.ErrNoRows
+	if sourceFile != nil {
+		res, err := tx.Exec(`UPDATE files SET size=?,mod_time=?,mod=?,checksum=?
+ WHERE id=? AND bucket_id=? AND path=?`, sourceFile.Size, sourceFile.ModTime, sourceFile.Mod, sourceFile.Checksum, sourceFile.ID, sourceFile.BucketID, sourceFile.Path)
+		if err != nil {
+			return err
+		}
+		if n, e := res.RowsAffected(); e != nil || n != 1 {
+			return sql.ErrNoRows
+		}
 	}
-	res, err = tx.Exec(`UPDATE music_index SET version=?,metadata=?
+	res, err := tx.Exec(`UPDATE music_index SET version=?,metadata=?
  WHERE file_id IN (SELECT f.id FROM files f WHERE f.id=? AND f.bucket_id=? AND f.path=? AND `+inMusicSource+`)`,
 		stamp, data, audio.ID, audio.BucketID, audio.Path)
 	if err != nil {

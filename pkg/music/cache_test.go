@@ -78,7 +78,7 @@ func TestGroupingReleaseAndDisc(t *testing.T) {
 		f, err := s.file(add(sample.path, []byte("fixture")))
 		require.NoError(t, err)
 		meta := metadata{Tags: map[string]string{"album": "Session", "album_artist": "Various", "artist": sample.performer, "track": "1/8", "disc": sample.disc}, Picture: -1}
-		tracks = append(tracks, makeRecord(f, meta, cueSheet{}, "", "").Tracks[0])
+		tracks = append(tracks, makeRecord(f, meta, cueSheet{}, musicNFO{}, "", "").Tracks[0])
 	}
 	require.Equal(t, tracks[0].Group, tracks[1].Group)
 	require.NotEqual(t, tracks[0].Group, tracks[2].Group)

@@ -151,8 +151,10 @@ FILE "missing.flac" WAVE
 		require.InDelta(t, want.start, tr.Start, .0001)
 		require.InDelta(t, want.end, tr.End, .0001)
 	}
-	_, err = s.editTarget(ctx, lib.Tracks[3].ID, false)
-	require.ErrorIs(t, err, errMultiCueEdit)
+	p := previewOne(t, s, lib.Tracks[3].ID, false)
+	r := applyEdit(s, p, tagChanges{"title": strTag("Track Four")})
+	require.Empty(t, r.Error)
+	require.Equal(t, "Track Four", r.Tracks[1].Title)
 }
 
 func TestDuplicateCueSameAudioPriorityAndWarning(t *testing.T) {
