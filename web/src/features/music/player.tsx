@@ -437,6 +437,20 @@ export function MusicProvider({ children }: { children: ReactNode }) {
       el.load();
     };
   }, [entry, revision, audio]);
+  // Pause background music automatically whenever any other video/audio element
+  // (e.g. Media player, photo video preview, or file preview) starts playing.
+  useEffect(() => {
+    function onOtherMediaPlay(event: Event) {
+      const target = event.target;
+      const el = audio.current;
+      if (!el || target === el) return;
+      if (target instanceof HTMLMediaElement && !el.paused) {
+        el.pause();
+      }
+    }
+    document.addEventListener("play", onOtherMediaPlay, true);
+    return () => document.removeEventListener("play", onOtherMediaPlay, true);
+  }, []);
   // Silently pre-prepare the next track in sequential playback once the current
   // track is actively playing, so track transitions are instant without extra waits.
   useEffect(() => {
