@@ -267,3 +267,78 @@ func TestCleanupExpiredUploads(t *testing.T) {
 	}
 	_ = io.EOF
 }
+
+func TestMobileBackupCheckLazyOnDemandHash(t *testing.T) {
+	svc, _, database, bucket, bucketDir := setupMobileBackupTest(t)
+
+	// Place an unhashed file directly on disk and index bucket with hashAll=false.
+	legacyBytes := []byte("legacy-unhashed-photo-payload-12345")
+	legacySum := xxh3Hex(legacyBytes)
+	legacyPath := filepath.Join(bucketDir, "OldArchive", "IMG_LEGACY.HEIC")
+	if err := os.MkdirAll(filepath.Dir(legacyPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(legacyPath, legacyBytes, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := fs.NewFSWithHashPolicy(database, func() bool { return false }).IndexBucket(bucket.Name); err != nil {
+		t.Fatal(err)
+	}
+
+	// Confirm DB checksum is initially empty.
+	before, err := database.FileChecksums(bucket.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if before["OldArchive/IMG_LEGACY.HEIC"].Checksum != "" {
+		t.Fatalf("expected empty checksum before lazy hash, got %q", before["OldArchive/IMG_LEGACY.HEIC"].Checksum)
+	}
+
+	// Check 2 items:
+	// 1) Same content at a different path -> should trigger on-demand hash and return exists!
+	// 2) Same path & same size, different content -> should detect conflict and rename!
+	sameSizeDiffBytes := []byte("DIFFERENT-unhashed-photo-load-99999")
+	if len(sameSizeDiffBytes) != len(legacyBytes) {
+		t.Fatalf("test setup error: sizes must match")
+	}
+	checkPayload := backupCheckRequest{
+		BucketID: bucket.ID,
+		Items: []backupCheckItem{
+			{
+				ClientKey:  "dedup-across-dirs",
+				TargetPath: "/MobileBackup/2026/12/IMG_NEW.HEIC",
+				Size:       int64(len(legacyBytes)),
+				Checksum:   legacySum,
+			},
+			{
+				ClientKey:  "same-path-same-size-diff-content",
+				TargetPath: "/OldArchive/IMG_LEGACY.HEIC",
+				Size:       int64(len(sameSizeDiffBytes)),
+				Checksum:   xxh3Hex(sameSizeDiffBytes),
+			},
+		},
+	}
+	raw, _ := json.Marshal(checkPayload)
+	rec := httptest.NewRecorder()
+	svc.BackupRoutes().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/check", bytes.NewReader(raw)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("check failed: %d %s", rec.Code, rec.Body.String())
+	}
+	var resp backupCheckResponse
+	_ = json.Unmarshal(rec.Body.Bytes(), &resp)
+	if resp.Results[0].Status != "exists" || resp.Results[0].ExistingPath != "/OldArchive/IMG_LEGACY.HEIC" {
+		t.Fatalf("expected lazy hash dedup hit, got %+v", resp.Results[0])
+	}
+	if resp.Results[1].Status != "conflict" || resp.Results[1].ResolvedPath != "/OldArchive/IMG_LEGACY_1.HEIC" {
+		t.Fatalf("expected same-size diff-content conflict, got %+v", resp.Results[1])
+	}
+
+	// Confirm checksum was persisted to DB.
+	after, err := database.FileChecksums(bucket.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after["OldArchive/IMG_LEGACY.HEIC"].Checksum != legacySum {
+		t.Fatalf("expected persisted checksum %q, got %q", legacySum, after["OldArchive/IMG_LEGACY.HEIC"].Checksum)
+	}
+}

@@ -177,7 +177,8 @@ func (s *MobileBackupService) handleCheck(w http.ResponseWriter, r *http.Request
 		ErrorResponse(ErrInvalidParam, w)
 		return
 	}
-	if _, err := s.store.GetBucket(req.BucketID); err != nil {
+	bucket, err := s.store.GetBucket(req.BucketID)
+	if err != nil {
 		ErrorResponse(err, w)
 		return
 	}
@@ -187,19 +188,65 @@ func (s *MobileBackupService) handleCheck(w http.ResponseWriter, r *http.Request
 		return
 	}
 
+	type unhashedCandidate struct {
+		normPath string
+		info     db.FileChecksum
+	}
+
 	byChecksumSize := make(map[string]string, len(checksums))
 	byPath := make(map[string]db.FileChecksum, len(checksums))
 	occupied := make(map[string]struct{}, len(checksums))
+	unhashedBySize := make(map[int64][]unhashedCandidate)
 
 	for rel, info := range checksums {
 		norm := normalizeBucketFilePath(rel)
 		byPath[norm] = info
 		occupied[norm] = struct{}{}
-		if info.Checksum != "" {
+		if len(info.Checksum) == 16 {
 			key := strings.ToLower(info.Checksum) + ":" + strconv.FormatInt(info.Size, 10)
 			if _, exists := byChecksumSize[key]; !exists {
 				byChecksumSize[key] = norm
 			}
+		} else {
+			unhashedBySize[info.Size] = append(unhashedBySize[info.Size], unhashedCandidate{
+				normPath: norm,
+				info:     info,
+			})
+		}
+	}
+
+	// On-demand hash any unhashed files in the bucket that share the exact size of an incoming item,
+	// and cache the computed XXH3-64 digest back to SQLite (matching Fily's lazy hashing policy).
+	ensureSizeHashed := func(size int64) {
+		candidates := unhashedBySize[size]
+		if len(candidates) == 0 {
+			return
+		}
+		delete(unhashedBySize, size)
+		for _, cand := range candidates {
+			diskPath := filepath.Join(bucket.Location, filepath.FromSlash(strings.TrimPrefix(cand.normPath, "/")))
+			stat, statErr := os.Stat(diskPath)
+			if statErr != nil || !stat.Mode().IsRegular() || stat.Size() != cand.info.Size {
+				continue
+			}
+			sumBytes, hashErr := fs.HashFileVersion(diskPath, stat)
+			if hashErr != nil || len(sumBytes) != 8 {
+				continue
+			}
+			sumHex := hex.EncodeToString(sumBytes)
+			cand.info.Checksum = sumHex
+			byPath[cand.normPath] = cand.info
+			key := sumHex + ":" + strconv.FormatInt(cand.info.Size, 10)
+			if _, exists := byChecksumSize[key]; !exists {
+				byChecksumSize[key] = cand.normPath
+			}
+			_ = s.store.SaveFileChecksum(&db.File{
+				ID:       cand.info.ID,
+				BucketID: req.BucketID,
+				Path:     cand.normPath,
+				Size:     cand.info.Size,
+				ModTime:  cand.info.ModTime,
+			}, sumBytes)
 		}
 	}
 
@@ -210,6 +257,16 @@ func (s *MobileBackupService) handleCheck(w http.ResponseWriter, r *http.Request
 
 		if normChecksum != "" {
 			key := normChecksum + ":" + strconv.FormatInt(item.Size, 10)
+			if existingPath, ok := byChecksumSize[key]; ok {
+				results = append(results, backupCheckResult{
+					ClientKey:    item.ClientKey,
+					Status:       "exists",
+					ExistingPath: existingPath,
+					ResolvedPath: existingPath,
+				})
+				continue
+			}
+			ensureSizeHashed(item.Size)
 			if existingPath, ok := byChecksumSize[key]; ok {
 				results = append(results, backupCheckResult{
 					ClientKey:    item.ClientKey,
@@ -243,9 +300,9 @@ func (s *MobileBackupService) handleCheck(w http.ResponseWriter, r *http.Request
 			continue
 		}
 
-		// File exists at targetPath. If checksums match (or legacy file has no checksum and sizes match), treat as already backed up.
+		// File exists at targetPath.
 		if existing.Size == item.Size &&
-			(normChecksum == "" || existing.Checksum == "" || strings.EqualFold(existing.Checksum, normChecksum)) {
+			(normChecksum == "" || strings.EqualFold(existing.Checksum, normChecksum)) {
 			results = append(results, backupCheckResult{
 				ClientKey:    item.ClientKey,
 				Status:       "exists",
