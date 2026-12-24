@@ -5,7 +5,7 @@ import { useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { useSearchParams } from "next/navigation";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, Download, Play } from "lucide-react";
 import { Loading, QueryError } from "@/components/workspace";
 import { request } from "@/lib/api-client";
@@ -15,6 +15,7 @@ import {
   detailUrl,
   numberLabel,
   playUrl,
+  recordPlayback,
   type Detail,
   type MediaItem,
 } from "./api";
@@ -76,7 +77,8 @@ function Location({ data }: { data: Detail }) {
 }
 function Player({ data }: { data: Detail }) {
   const tr = useTranslation();
-  const { item, show } = data;
+  const queryClient = useQueryClient();
+  const { item, show, history } = data;
   const episodes = (data.children ?? []).filter(
     (v) => v.kind === "episode" && v.season === item.season,
   );
@@ -84,6 +86,12 @@ function Player({ data }: { data: Detail }) {
   const prev = index > 0 ? episodes[index - 1] : undefined;
   const next = index >= 0 ? episodes[index + 1] : undefined;
   const isEpisode = item.kind === "episode";
+  const initialTime =
+    history &&
+    history.position > 5 &&
+    (history.duration <= 0 || history.position < history.duration - 10)
+      ? history.position
+      : undefined;
   return (
     <>
       <Link
@@ -110,6 +118,14 @@ function Player({ data }: { data: Detail }) {
         prevEpisodeUrl={isEpisode && prev ? playUrl(prev.id) : undefined}
         nextEpisodeUrl={isEpisode && next ? playUrl(next.id) : undefined}
         showEpisodeControls={isEpisode}
+        initialTime={initialTime}
+        onProgress={(position, duration, keepalive) => {
+          void recordPlayback(item.id, position, duration, keepalive).then(() => {
+            if (!keepalive) {
+              void queryClient.invalidateQueries({ queryKey: ["media", "home"] });
+            }
+          });
+        }}
       />
       {item.aired && <p>{tr("播出日期　")}{item.aired}</p>}
       {item.plot && <p>{item.plot}</p>}

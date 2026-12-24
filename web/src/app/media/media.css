@@ -165,3 +165,30 @@
 .media-episode span {
   flex: 1;
 }
+.media-home {
+  display: grid;
+  gap: 28px;
+}
+.media-section h2 {
+  font-size: 16px;
+  font-weight: 600;
+  margin: 0 0 14px;
+}
+.media-section-empty {
+  color: var(--muted);
+  font-size: 13px;
+  margin: 0;
+}
+.media-progress {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 4px;
+  background: rgba(0, 0, 0, 0.35);
+}
+.media-progress i {
+  display: block;
+  height: 100%;
+  background: var(--accent, #2e6f40);
+}

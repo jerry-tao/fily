@@ -1074,5 +1074,9 @@
   "当前测试路径：通过代理 {0}": "Tested via proxy: {0}",
   "当前测试路径：直连（未设置代理）": "Tested via direct connection (no proxy)",
   "可访问": "Reachable",
-  "不可访问": "Unreachable"
+  "不可访问": "Unreachable",
+  "首页": "Home",
+  "播放历史": "Watch history",
+  "最近新增": "Recently added",
+  "暂无播放记录": "No watch history yet"
 }

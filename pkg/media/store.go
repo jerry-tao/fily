@@ -4,8 +4,10 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"math"
 	"net/url"
 	"path/filepath"
+	"time"
 
 	_ "github.com/mattn/go-sqlite3"
 )
@@ -57,12 +59,30 @@ type Item struct {
 	GeneratedTitle bool   `json:"generatedTitle,omitempty"`
 	Poster         string `json:"poster,omitempty"`
 	Backdrop       string `json:"backdrop,omitempty"`
+	AddedAt        int64  `json:"addedAt,omitempty"`
+}
+type PlaybackProgress struct {
+	Position float64 `json:"position"`
+	Duration float64 `json:"duration"`
+	PlayedAt string  `json:"playedAt"`
+}
+type HistoryEntry struct {
+	Item     Item    `json:"item"`
+	Show     *Item   `json:"show,omitempty"`
+	Position float64 `json:"position"`
+	Duration float64 `json:"duration"`
+	PlayedAt string  `json:"playedAt"`
+}
+type Home struct {
+	History []HistoryEntry `json:"history"`
+	Recent  []Item         `json:"recent"`
 }
 type Detail struct {
-	Item     Item   `json:"item"`
-	Source   Source `json:"source"`
-	Show     *Item  `json:"show,omitempty"`
-	Children []Item `json:"children,omitempty"`
+	Item     Item              `json:"item"`
+	Source   Source            `json:"source"`
+	Show     *Item             `json:"show,omitempty"`
+	Children []Item            `json:"children,omitempty"`
+	History  *PlaybackProgress `json:"history,omitempty"`
 }
 
 func openCatalog(root string) (*sql.DB, error) {
@@ -75,19 +95,55 @@ func openCatalog(root string) (*sql.DB, error) {
  id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT NOT NULL,kind TEXT NOT NULL,bucket INTEGER NOT NULL,path TEXT NOT NULL,
  identity TEXT NOT NULL,scanned TEXT NOT NULL DEFAULT '',state TEXT NOT NULL DEFAULT 'pending',message TEXT NOT NULL DEFAULT '');
  CREATE TABLE IF NOT EXISTS items(id TEXT PRIMARY KEY,source INTEGER NOT NULL REFERENCES sources ON DELETE CASCADE,
- scope TEXT NOT NULL,kind TEXT NOT NULL,title TEXT NOT NULL,original TEXT NOT NULL,path TEXT NOT NULL,show_id TEXT NOT NULL,data TEXT NOT NULL);
+ scope TEXT NOT NULL,kind TEXT NOT NULL,title TEXT NOT NULL,original TEXT NOT NULL,path TEXT NOT NULL,show_id TEXT NOT NULL,data TEXT NOT NULL,added_at INTEGER NOT NULL DEFAULT 0);
  CREATE INDEX IF NOT EXISTS media_scope ON items(source,scope);
  CREATE INDEX IF NOT EXISTS media_shows ON items(show_id);
  CREATE INDEX IF NOT EXISTS media_counts ON items(source,kind);
  CREATE INDEX IF NOT EXISTS media_catalog ON items(kind,title);
  CREATE TABLE IF NOT EXISTS issues(source INTEGER NOT NULL REFERENCES sources ON DELETE CASCADE,scope TEXT NOT NULL,path TEXT NOT NULL,reason TEXT NOT NULL);
  CREATE INDEX IF NOT EXISTS media_issues_scope ON issues(source,scope);
- CREATE TABLE IF NOT EXISTS posters(item TEXT PRIMARY KEY REFERENCES items(id) ON DELETE CASCADE,path TEXT NOT NULL,modified INTEGER NOT NULL,size INTEGER NOT NULL,jpeg BLOB NOT NULL);`)
+ CREATE TABLE IF NOT EXISTS posters(item TEXT PRIMARY KEY REFERENCES items(id) ON DELETE CASCADE,path TEXT NOT NULL,modified INTEGER NOT NULL,size INTEGER NOT NULL,jpeg BLOB NOT NULL);
+ CREATE TABLE IF NOT EXISTS playback_history(account_id INTEGER NOT NULL DEFAULT 0,item_id TEXT NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+ position REAL NOT NULL DEFAULT 0,duration REAL NOT NULL DEFAULT 0,played_at TEXT NOT NULL,PRIMARY KEY(account_id,item_id));
+ CREATE INDEX IF NOT EXISTS media_history_recent ON playback_history(account_id,played_at DESC);`)
 	if err != nil {
 		d.Close()
 		return nil, err
 	}
+	if err = ensureItemAddedAtColumn(d); err != nil {
+		d.Close()
+		return nil, err
+	}
+	if _, err = d.Exec(`CREATE INDEX IF NOT EXISTS media_recent ON items(kind,added_at DESC,id);`); err != nil {
+		d.Close()
+		return nil, err
+	}
 	return d, nil
+}
+
+func ensureItemAddedAtColumn(d *sql.DB) error {
+	rows, err := d.Query("PRAGMA table_info(items)")
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var cid int
+		var name, typ string
+		var notNull, pk int
+		var dflt sql.NullString
+		if err := rows.Scan(&cid, &name, &typ, &notNull, &dflt, &pk); err != nil {
+			return err
+		}
+		if name == "added_at" {
+			return nil
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	_, err = d.Exec("ALTER TABLE items ADD COLUMN added_at INTEGER NOT NULL DEFAULT 0")
+	return err
 }
 
 const sourceFields = `SELECT id,name,kind,bucket,path,identity,scanned,state,message,
@@ -186,6 +242,9 @@ func (s *Service) item(id string) (Item, error) {
 	return readItem(s.db.QueryRow("SELECT data FROM items WHERE id=?", id))
 }
 func (s *Service) Detail(id string) (Detail, error) {
+	return s.DetailForAccount(id, 0)
+}
+func (s *Service) DetailForAccount(id string, accountID int) (Detail, error) {
 	var d Detail
 	var err error
 	d.Item, err = s.item(id)
@@ -208,6 +267,104 @@ func (s *Service) Detail(id string) (Detail, error) {
 	}
 	if showID != "" {
 		d.Children, err = s.items(`SELECT data FROM items WHERE show_id=? ORDER BY json_extract(data,'$.season'),kind DESC,json_extract(data,'$.episode'),path`, showID)
+		if err != nil {
+			return d, err
+		}
 	}
-	return d, err
+	if d.Item.Kind == "movie" || d.Item.Kind == "episode" {
+		var p PlaybackProgress
+		err = s.db.QueryRow(`SELECT position,duration,played_at FROM playback_history WHERE account_id=? AND item_id=?`, accountID, d.Item.ID).Scan(&p.Position, &p.Duration, &p.PlayedAt)
+		if err == nil {
+			d.History = &p
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			return d, err
+		}
+	}
+	return d, nil
+}
+func sanitizeSeconds(v float64) float64 {
+	if math.IsNaN(v) || math.IsInf(v, 0) || v < 0 {
+		return 0
+	}
+	return v
+}
+var ErrNotPlayable = errors.New("只能记录电影或剧集的播放进度")
+
+func (s *Service) RecordPlayback(accountID int, itemID string, position, duration float64) error {
+	item, err := s.item(itemID)
+	if err != nil {
+		return err
+	}
+	if item.Kind != "movie" && item.Kind != "episode" {
+		return ErrNotPlayable
+	}
+	pos := sanitizeSeconds(position)
+	dur := sanitizeSeconds(duration)
+	if dur > 0 && pos > dur {
+		pos = dur
+	}
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	_, err = s.db.Exec(`INSERT INTO playback_history(account_id,item_id,position,duration,played_at) VALUES(?,?,?,?,?)
+ ON CONFLICT(account_id,item_id) DO UPDATE SET position=excluded.position,duration=excluded.duration,played_at=excluded.played_at`,
+		accountID, itemID, pos, dur, now)
+	return err
+}
+func (s *Service) History(accountID int, limit int) ([]HistoryEntry, error) {
+	if limit <= 0 {
+		limit = 12
+	}
+	rows, err := s.db.Query(`WITH ranked AS (
+ SELECT h.item_id,h.position,h.duration,h.played_at,i.data,i.show_id,
+  ROW_NUMBER() OVER (PARTITION BY CASE WHEN i.show_id<>'' THEN i.show_id ELSE i.id END ORDER BY h.played_at DESC,h.item_id) AS rn
+ FROM playback_history h
+ JOIN items i ON i.id=h.item_id
+ WHERE h.account_id=?
+)
+SELECT r.data,COALESCE(s.data,''),r.position,r.duration,r.played_at
+FROM ranked r
+LEFT JOIN items s ON s.id=r.show_id AND r.show_id<>''
+WHERE r.rn=1
+ORDER BY r.played_at DESC,r.item_id
+LIMIT ?`, accountID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []HistoryEntry{}
+	for rows.Next() {
+		var itemData, showData string
+		var entry HistoryEntry
+		if err := rows.Scan(&itemData, &showData, &entry.Position, &entry.Duration, &entry.PlayedAt); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal([]byte(itemData), &entry.Item); err != nil {
+			return nil, err
+		}
+		if showData != "" {
+			var show Item
+			if err := json.Unmarshal([]byte(showData), &show); err != nil {
+				return nil, err
+			}
+			entry.Show = &show
+		}
+		out = append(out, entry)
+	}
+	return out, rows.Err()
+}
+func (s *Service) Recent(limit int) ([]Item, error) {
+	if limit <= 0 {
+		limit = 18
+	}
+	return s.items(`SELECT data FROM items WHERE kind IN ('movie','show') ORDER BY added_at DESC,rowid DESC LIMIT ?`, limit)
+}
+func (s *Service) Home(accountID int) (Home, error) {
+	history, err := s.History(accountID, 12)
+	if err != nil {
+		return Home{}, err
+	}
+	recent, err := s.Recent(18)
+	if err != nil {
+		return Home{}, err
+	}
+	return Home{History: history, Recent: recent}, nil
 }

@@ -34,12 +34,30 @@ export type MediaItem = {
   poster?: string;
   backdrop?: string;
   aired?: string;
+  addedAt?: number;
+};
+export type PlaybackProgress = {
+  position: number;
+  duration: number;
+  playedAt: string;
+};
+export type HistoryEntry = {
+  item: MediaItem;
+  show?: MediaItem;
+  position: number;
+  duration: number;
+  playedAt: string;
+};
+export type MediaHome = {
+  history: HistoryEntry[];
+  recent: MediaItem[];
 };
 export type Detail = {
   item: MediaItem;
   source: Source;
   show?: MediaItem;
   children?: MediaItem[];
+  history?: PlaybackProgress;
 };
 export const base = "/api/media";
 export function isScanning(source: Source) {
@@ -66,6 +84,22 @@ export function detailUrl(id: string, season?: number) {
 }
 export function playUrl(id: string) {
   return "/media/play?id=" + encodeURIComponent(id);
+}
+export function recordPlayback(
+  id: string,
+  position: number,
+  duration: number,
+  keepalive = false,
+) {
+  const safePos = Number.isFinite(position) && position > 0 ? position : 0;
+  const safeDur = Number.isFinite(duration) && duration > 0 ? duration : 0;
+  return fetch(base + "/items/" + encodeURIComponent(id) + "/history", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ position: safePos, duration: safeDur }),
+    cache: "no-store",
+    keepalive,
+  }).catch(() => undefined);
 }
 export function numberLabel(item: MediaItem) {
   if (item.kind !== "episode" || item.season < 0 || item.episode < 0) return "";

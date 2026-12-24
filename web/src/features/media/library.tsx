@@ -8,10 +8,32 @@ import Image from "next/image";
 import Link from "next/link";
 import { Loading, PageHeading, QueryError } from "@/components/workspace";
 import { request } from "@/lib/api-client";
-import { asset, base, detailUrl, isScanning, sourcesQuery, type MediaItem } from "./api";
+import {
+  asset,
+  base,
+  detailUrl,
+  isScanning,
+  numberLabel,
+  playUrl,
+  sourcesQuery,
+  type MediaHome,
+  type MediaItem,
+} from "./api";
 
-export function Poster({ item }: { item: MediaItem }) {
+type MediaTab = "home" | "movie" | "show";
+
+function formatClock(seconds: number) {
+  const total = Math.max(0, Math.floor(seconds));
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${m}:${pad(s)}`;
+}
+
+export function Poster({ item, progress }: { item: MediaItem; progress?: number }) {
   const [failed, setFailed] = useState(false);
+  const ratio = progress !== undefined ? Math.min(1, Math.max(0, progress)) : 0;
   return (
     <div className="media-poster">
       {item.poster && !failed ? (
@@ -29,27 +51,41 @@ export function Poster({ item }: { item: MediaItem }) {
           {item.title}
         </span>
       )}
+      {ratio > 0 && (
+        <div className="media-progress" aria-hidden="true">
+          <i style={{ width: `${Math.round(ratio * 100)}%` }} />
+        </div>
+      )}
     </div>
   );
 }
 
 export function MediaLibrary() {
   const tr = useTranslation();
-  const [kind, setKind] = useState("movie");
+  const [tab, setTab] = useState<MediaTab>("home");
   const [search, setSearch] = useState("");
   const [offset, setOffset] = useState(0);
   const sources = useQuery(sourcesQuery);
-  const selected = sources.data?.filter((source) => source.kind === kind);
+  const selected =
+    tab === "home"
+      ? sources.data
+      : sources.data?.filter((source) => source.kind === tab);
   const scanning = selected?.some(isScanning);
   const revision = selected?.map(({ id, lastScan }) => [id, lastScan]);
+  const home = useQuery({
+    queryKey: ["media", "home", revision],
+    enabled: !sources.isPending && tab === "home",
+    staleTime: 0,
+    queryFn: ({ signal }) => request<MediaHome>(base + "/home", { signal }),
+  });
   const catalog = useQuery({
-    queryKey: ["media", "catalog", kind, search, offset, revision],
-    enabled: !sources.isPending,
+    queryKey: ["media", "catalog", tab, search, offset, revision],
+    enabled: !sources.isPending && tab !== "home",
     queryFn: ({ signal }) =>
       request<{ items: MediaItem[]; more: boolean }>(
         base +
           "/catalog?" +
-          new URLSearchParams({ kind, q: search, offset: String(offset) }),
+          new URLSearchParams({ kind: tab, q: search, offset: String(offset) }),
         { signal },
       ),
   });
@@ -67,38 +103,127 @@ export function MediaLibrary() {
       />
       <div className="media-toolbar">
         <div className="actions">
-          {[
-            ["movie", tr("电影")],
-            ["show", tr("剧集")],
-          ].map(([value, label]) => (
+          {(
+            [
+              ["home", tr("首页")],
+              ["movie", tr("电影")],
+              ["show", tr("剧集")],
+            ] as const
+          ).map(([value, label]) => (
             <button
-              className={"btn" + (kind === value ? " primary" : "")}
-              aria-pressed={kind === value}
+              className={"btn" + (tab === value ? " primary" : "")}
+              aria-pressed={tab === value}
               key={value}
               onClick={() => {
                 setOffset(0);
-                setKind(value);
+                setTab(value);
               }}
             >
               {label}
             </button>
           ))}
         </div>
-        <input
-          type="search"
-          aria-label={tr("搜索影视")}
-          placeholder={tr("搜索片名、原名或文件名")}
-          value={search}
-          onChange={(e) => {
-            setOffset(0);
-            setSearch(e.target.value);
-          }}
-        />
+        {tab !== "home" && (
+          <input
+            type="search"
+            aria-label={tr("搜索影视")}
+            placeholder={tr("搜索片名、原名或文件名")}
+            value={search}
+            onChange={(e) => {
+              setOffset(0);
+              setSearch(e.target.value);
+            }}
+          />
+        )}
       </div>
       {scanning && (
-        <p role="status" className="media-scan-status">{tr("正在后台扫描，完成后会自动更新。")}</p>
+        <p role="status" className="media-scan-status">
+          {tr("正在后台扫描，完成后会自动更新。")}
+        </p>
       )}
-      {catalog.isPending ? (
+      {tab === "home" ? (
+        home.isPending ? (
+          <Loading />
+        ) : home.isError ? (
+          <QueryError error={home.error} retry={home.refetch} />
+        ) : home.data.history.length || home.data.recent.length ? (
+          <div className="media-home">
+            <section className="media-section">
+              <h2>{tr("播放历史")}</h2>
+              {home.data.history.length ? (
+                <div className="media-wall">
+                  {home.data.history.map((entry) => {
+                    const posterItem = entry.show ?? entry.item;
+                    const title = entry.show ? entry.show.title : entry.item.title;
+                    const progress =
+                      entry.duration > 0 ? entry.position / entry.duration : 0;
+                    const progressText =
+                      entry.position > 0 && entry.duration > 0
+                        ? `${formatClock(entry.position)} / ${formatClock(entry.duration)}`
+                        : entry.position > 0
+                          ? formatClock(entry.position)
+                          : "";
+                    const subtitle = entry.show
+                      ? [numberLabel(entry.item), entry.item.title]
+                          .filter(Boolean)
+                          .join(" · ")
+                      : [entry.item.year, progressText].filter(Boolean).join(" · ");
+                    return (
+                      <Link
+                        key={entry.item.id}
+                        className="media-card"
+                        href={playUrl(entry.item.id)}
+                      >
+                        <Poster item={posterItem} progress={progress} />
+                        <strong>{title}</strong>
+                        {subtitle && <small>{subtitle}</small>}
+                      </Link>
+                    );
+                  })}
+                </div>
+              ) : (
+                <p className="media-section-empty">{tr("暂无播放记录")}</p>
+              )}
+            </section>
+            <section className="media-section">
+              <h2>{tr("最近新增")}</h2>
+              {home.data.recent.length ? (
+                <div className="media-wall">
+                  {home.data.recent.map((item) => (
+                    <Link
+                      key={item.id}
+                      className="media-card"
+                      href={detailUrl(item.id)}
+                    >
+                      <Poster item={item} />
+                      <strong>{item.title}</strong>
+                      <small>
+                        {[
+                          item.kind === "show" ? tr("剧集") : tr("电影"),
+                          item.year,
+                          sources.data?.find((s) => s.id === item.sourceId)?.name,
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")}
+                      </small>
+                    </Link>
+                  ))}
+                </div>
+              ) : (
+                <p className="media-section-empty">{tr("片库中暂无条目")}</p>
+              )}
+            </section>
+          </div>
+        ) : scanning ? null : (
+          <div className="empty">
+            <Film />
+            <h3>{tr("片库中暂无条目")}</h3>
+            <Link className="btn" href="/settings/media">
+              {tr("查看媒体来源")}
+            </Link>
+          </div>
+        )
+      ) : catalog.isPending ? (
         <Loading />
       ) : catalog.isError ? (
         <QueryError error={catalog.error} retry={catalog.refetch} />
@@ -134,7 +259,7 @@ export function MediaLibrary() {
           )}
         </div>
       )}
-      {(offset > 0 || catalog.data?.more) && (
+      {tab !== "home" && (offset > 0 || catalog.data?.more) && (
         <div className="actions media-pages">
           <button
             className="btn"

@@ -113,6 +113,41 @@ func TestMediaReadsUseSessionAndOriginalByteRanges(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, 480, scaled.Bounds().Dy())
 	}
+	// Verify home and playback history endpoints require authentication and persist progress.
+	unauthHome := httptest.NewRecorder()
+	handler.ServeHTTP(unauthHome, httptest.NewRequest("GET", "/home", nil))
+	require.Equal(t, 401, unauthHome.Code)
+
+	saveReq := httptest.NewRequest("PUT", "/items/"+id+"/history", bytes.NewReader([]byte(`{"position":125.5,"duration":3600}`)))
+	saveReq.Header.Set("Content-Type", "application/json")
+	saveReq.AddCookie(&http.Cookie{Name: sessionCookie, Value: session})
+	saveResp := httptest.NewRecorder()
+	handler.ServeHTTP(saveResp, saveReq)
+	require.Equal(t, 200, saveResp.Code)
+
+	homeReq := httptest.NewRequest("GET", "/home", nil)
+	homeReq.AddCookie(&http.Cookie{Name: sessionCookie, Value: session})
+	homeResp := httptest.NewRecorder()
+	handler.ServeHTTP(homeResp, homeReq)
+	require.Equal(t, 200, homeResp.Code)
+	var home media.Home
+	require.NoError(t, json.Unmarshal(homeResp.Body.Bytes(), &home))
+	require.Len(t, home.Recent, 1)
+	require.Equal(t, id, home.Recent[0].ID)
+	require.Len(t, home.History, 1)
+	require.Equal(t, id, home.History[0].Item.ID)
+	require.Equal(t, 125.5, home.History[0].Position)
+
+	detailReq := httptest.NewRequest("GET", "/items/"+id, nil)
+	detailReq.AddCookie(&http.Cookie{Name: sessionCookie, Value: session})
+	detailResp := httptest.NewRecorder()
+	handler.ServeHTTP(detailResp, detailReq)
+	require.Equal(t, 200, detailResp.Code)
+	var detail media.Detail
+	require.NoError(t, json.Unmarshal(detailResp.Body.Bytes(), &detail))
+	require.NotNil(t, detail.History)
+	require.Equal(t, 125.5, detail.History.Position)
+
 	require.NoError(t, os.Remove(filepath.Join(folder, "film.mkv")))
 	require.Equal(t, 404, get("file", true, "").Code)
 }

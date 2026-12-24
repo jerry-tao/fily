@@ -401,3 +401,76 @@ func TestShowRecognizesRMVB(t *testing.T) {
 	}
 	require.True(t, season && ep)
 }
+
+func TestMediaHomeRecentAndPlaybackHistory(t *testing.T) {
+	s, _ := testService(t)
+	movieRoot := filepath.Join(t.TempDir(), "movies")
+	put(t, movieRoot, "Old/Old.mkv", "old")
+	put(t, movieRoot, "New/New.mkv", "new")
+	t1 := time.Date(2025, 1, 10, 0, 0, 0, 0, time.UTC)
+	t2 := time.Date(2025, 2, 10, 0, 0, 0, 0, time.UTC)
+	t3 := time.Date(2025, 3, 10, 0, 0, 0, 0, time.UTC)
+	require.NoError(t, os.Chtimes(filepath.Join(movieRoot, "Old/Old.mkv"), t1, t1))
+	require.NoError(t, os.Chtimes(filepath.Join(movieRoot, "New/New.mkv"), t2, t2))
+	movieSrc := legacySource(t, s, Source{Name: "电影", Kind: "movie", Path: movieRoot})
+	waitScan(t, s, movieSrc, "", "ready")
+
+	showRoot := filepath.Join(t.TempDir(), "shows")
+	put(t, showRoot, "Series/Season 1/Series.S01E01.mkv", "ep1")
+	put(t, showRoot, "Series/Season 1/Series.S01E02.mkv", "ep2")
+	require.NoError(t, os.Chtimes(filepath.Join(showRoot, "Series/Season 1/Series.S01E01.mkv"), t1, t1))
+	require.NoError(t, os.Chtimes(filepath.Join(showRoot, "Series/Season 1/Series.S01E02.mkv"), t3, t3))
+	showSrc := legacySource(t, s, Source{Name: "剧集", Kind: "show", Path: showRoot})
+	waitScan(t, s, showSrc, "", "ready")
+
+	home, err := s.Home(1)
+	require.NoError(t, err)
+	require.Empty(t, home.History)
+	require.Len(t, home.Recent, 3)
+	require.Equal(t, []string{"Series", "New", "Old"}, []string{home.Recent[0].Title, home.Recent[1].Title, home.Recent[2].Title})
+
+	showDetail, err := s.Detail(home.Recent[0].ID)
+	require.NoError(t, err)
+	var ep1, ep2 Item
+	for _, child := range showDetail.Children {
+		if child.Kind == "episode" && child.Episode == 1 {
+			ep1 = child
+		}
+		if child.Kind == "episode" && child.Episode == 2 {
+			ep2 = child
+		}
+	}
+	require.NotEmpty(t, ep1.ID)
+	require.NotEmpty(t, ep2.ID)
+	movieID := home.Recent[1].ID
+
+	require.ErrorIs(t, s.RecordPlayback(1, home.Recent[0].ID, 10, 100), ErrNotPlayable)
+	require.NoError(t, s.RecordPlayback(1, ep1.ID, 120, 1800))
+	time.Sleep(5 * time.Millisecond)
+	require.NoError(t, s.RecordPlayback(1, movieID, 600, 7200))
+	time.Sleep(5 * time.Millisecond)
+	require.NoError(t, s.RecordPlayback(1, ep2.ID, 45, 1800))
+	require.NoError(t, s.RecordPlayback(2, movieID, 30, 7200))
+
+	home, err = s.Home(1)
+	require.NoError(t, err)
+	require.Len(t, home.History, 2)
+	require.Equal(t, ep2.ID, home.History[0].Item.ID)
+	require.NotNil(t, home.History[0].Show)
+	require.Equal(t, "Series", home.History[0].Show.Title)
+	require.Equal(t, float64(45), home.History[0].Position)
+	require.Equal(t, movieID, home.History[1].Item.ID)
+	require.Nil(t, home.History[1].Show)
+	require.Equal(t, float64(600), home.History[1].Position)
+
+	otherHome, err := s.Home(2)
+	require.NoError(t, err)
+	require.Len(t, otherHome.History, 1)
+	require.Equal(t, float64(30), otherHome.History[0].Position)
+
+	detail, err := s.DetailForAccount(movieID, 1)
+	require.NoError(t, err)
+	require.NotNil(t, detail.History)
+	require.Equal(t, float64(600), detail.History.Position)
+	require.Equal(t, float64(7200), detail.History.Duration)
+}

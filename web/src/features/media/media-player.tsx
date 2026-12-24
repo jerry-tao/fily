@@ -117,6 +117,8 @@ export function VideoPlayer({
   showEpisodeControls = false,
   prevEpisodeUrl,
   nextEpisodeUrl,
+  initialTime,
+  onProgress,
 }: {
   src: string;
   tracksUrl: string;
@@ -125,9 +127,16 @@ export function VideoPlayer({
   showEpisodeControls?: boolean;
   prevEpisodeUrl?: string;
   nextEpisodeUrl?: string;
+  initialTime?: number;
+  onProgress?: (position: number, duration: number, keepalive?: boolean) => void;
 }) {
   const tr = useTranslation();
   const resume = useRef<{ src: string; time: number; paused: boolean; rate: number; muted: boolean }>(null);
+  const initialTimeRef = useRef(initialTime);
+  const onProgressRef = useRef(onProgress);
+  useEffect(() => {
+    onProgressRef.current = onProgress;
+  }, [onProgress]);
   const playerRef = useRef<Artplayer>(null);
   const [instance, setInstance] = useState<Artplayer>();
   const container = useRef<HTMLDivElement>(null);
@@ -140,6 +149,19 @@ export function VideoPlayer({
     const controller = new AbortController();
     const { signal } = controller;
     let player: Artplayer | undefined;
+    let started = false;
+    let lastSavedAt = 0;
+
+    const saveProgress = (keepalive = false) => {
+      if (!player || !onProgressRef.current) return;
+      const { currentTime, duration } = player.video;
+      if (!started && currentTime <= 0) return;
+      lastSavedAt = Date.now();
+      onProgressRef.current(currentTime, Number.isFinite(duration) ? duration : 0, keepalive);
+    };
+
+    const onPageHide = () => saveProgress(true);
+    window.addEventListener("pagehide", onPageHide);
 
     async function reportError(code?: number) {
       const message = await playbackProblem(src, code, missingMessage, signal).catch(() => "网络连接中断，请重试。");
@@ -239,9 +261,30 @@ export function VideoPlayer({
         if (show) scheduleHide();
         else clearHideTimer();
       });
-      art.on("play", scheduleHide);
-      art.on("video:play", scheduleHide);
-      art.on("pause", clearHideTimer);
+      art.on("play", () => {
+        started = true;
+        scheduleHide();
+        if (Date.now() - lastSavedAt > 2000) saveProgress();
+      });
+      art.on("video:play", () => {
+        started = true;
+        scheduleHide();
+        if (Date.now() - lastSavedAt > 2000) saveProgress();
+      });
+      art.on("pause", () => {
+        clearHideTimer();
+        saveProgress();
+      });
+      art.on("video:timeupdate", () => {
+        if (Date.now() - lastSavedAt >= 10000) {
+          started = true;
+          saveProgress();
+        }
+      });
+      art.on("video:ended", () => {
+        started = true;
+        saveProgress();
+      });
       art.on("setting", (show) => {
         if (show) clearHideTimer();
         else if (art.controls.show) scheduleHide();
@@ -264,6 +307,14 @@ export function VideoPlayer({
         art.video.muted = previous.muted;
         art.video.playbackRate = previous.rate;
         art.once("video:loadedmetadata", () => { art.video.currentTime = previous.time; });
+      } else if (initialTimeRef.current && initialTimeRef.current > 0) {
+        const seekTo = initialTimeRef.current;
+        initialTimeRef.current = undefined;
+        art.once("video:loadedmetadata", () => {
+          if (!Number.isFinite(art.video.duration) || seekTo < art.video.duration - 1) {
+            art.video.currentTime = seekTo;
+          }
+        });
       }
       setInstance(art);
       art.video.setAttribute("aria-label", title);
@@ -273,8 +324,10 @@ export function VideoPlayer({
     });
 
     return () => {
+      window.removeEventListener("pagehide", onPageHide);
       controller.abort();
       if (player) {
+        saveProgress(true);
         const { currentTime, paused, playbackRate, muted } = player.video;
         resume.current = { src, time: currentTime, paused, rate: playbackRate, muted };
         player.destroy();
@@ -328,12 +381,16 @@ export function MediaPlayer({
   showEpisodeControls,
   prevEpisodeUrl,
   nextEpisodeUrl,
+  initialTime,
+  onProgress,
 }: {
   id: string;
   title: string;
   showEpisodeControls?: boolean;
   prevEpisodeUrl?: string;
   nextEpisodeUrl?: string;
+  initialTime?: number;
+  onProgress?: (position: number, duration: number, keepalive?: boolean) => void;
 }) {
   return (
     <VideoPlayer
@@ -343,6 +400,8 @@ export function MediaPlayer({
       showEpisodeControls={showEpisodeControls}
       prevEpisodeUrl={prevEpisodeUrl}
       nextEpisodeUrl={nextEpisodeUrl}
+      initialTime={initialTime}
+      onProgress={onProgress}
     />
   );
 }

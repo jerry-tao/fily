@@ -23,8 +23,9 @@ import (
 )
 
 type videoCandidate struct {
-	rel  string
-	size int64
+	rel     string
+	size    int64
+	modTime int64
 }
 
 type collection struct {
@@ -58,7 +59,7 @@ func videoFile(name string) bool {
 	}
 	return true
 }
-func (c *collection) record(rel string, size int64) {
+func (c *collection) record(rel string, size int64, modTime int64) {
 	dir, name := path.Split(rel)
 	dir = path.Clean(dir)
 	for _, d := range strings.Split(dir, "/") {
@@ -71,7 +72,7 @@ func (c *collection) record(rel string, size int64) {
 	}
 	ext := strings.ToLower(path.Ext(name))
 	if videoFile(name) {
-		c.videos[dir] = append(c.videos[dir], videoCandidate{rel, size})
+		c.videos[dir] = append(c.videos[dir], videoCandidate{rel, size, modTime})
 	} else if ext != ".nfo" && !imageExt(ext) {
 		return
 	}
@@ -120,18 +121,20 @@ func (c *collection) collectBluRay(dir string, videos []videoCandidate) []videoC
 		}
 	}
 	if main.rel != "" {
-		c.bluRayMovie(bdmv, main.rel)
+		c.bluRayMovie(bdmv, main)
 	}
 	return other
 }
 
-func (c *collection) bluRayMovie(bdmv, rel string) {
+func (c *collection) bluRayMovie(bdmv string, main videoCandidate) {
+	rel := main.rel
 	disc := path.Dir(bdmv)
 	stem := path.Base(disc)
 	if disc == "." {
 		stem = filepath.Base(c.root)
 	}
 	v := c.node("movie", rel, rel)
+	v.AddedAt = main.modTime
 	// A generic movie.nfo or poster can belong to a loose film beside the disc.
 	unique := len(c.videos[disc]) == 0
 	fallback := c.named(disc, stem+".nfo")
@@ -174,6 +177,7 @@ func (c *collection) movies(dir string) {
 		rel := video.rel
 		stem := strings.TrimSuffix(path.Base(rel), path.Ext(rel))
 		v := c.node("movie", rel, rel)
+		v.AddedAt = video.modTime
 		v.NFO = c.named(dir, stem+".nfo")
 		if !single && v.NFO == generic {
 			v.NFO = ""
@@ -222,6 +226,10 @@ func (c *collection) episodes(dir string) {
 		rel := video.rel
 		stem := strings.TrimSuffix(path.Base(rel), path.Ext(rel))
 		v := c.node("episode", rel, rel)
+		v.AddedAt = video.modTime
+		if video.modTime > show.AddedAt {
+			show.AddedAt = video.modTime
+		}
 		v.ShowID = show.ID
 		v.NFO = c.named(dir, stem+".nfo")
 		n := c.readNFO(v.NFO, "episodedetails", rel)
@@ -260,6 +268,9 @@ func (c *collection) episodes(dir string) {
 			v.Season = -1
 		}
 		season := c.node("season", showDir+"/"+strconv.Itoa(v.Season), dir)
+		if video.modTime > season.AddedAt {
+			season.AddedAt = video.modTime
+		}
 		if season.Title == "" {
 			season.ShowID, season.Season = show.ID, v.Season
 			title := fmt.Sprintf("第 %d 季", v.Season)
@@ -393,9 +404,9 @@ func (s *Service) scan(ctx context.Context, src Source, scopes map[string]bool, 
 		if _, err = tx.Exec("INSERT INTO media_scan_ids(id) VALUES(?)", v.ID); err != nil {
 			return err
 		}
-		_, err = tx.Exec(`INSERT INTO items(id,source,scope,kind,title,original,path,show_id,data) VALUES(?,?,?,?,?,?,?,?,?)
+		_, err = tx.Exec(`INSERT INTO items(id,source,scope,kind,title,original,path,show_id,data,added_at) VALUES(?,?,?,?,?,?,?,?,?,?)
    ON CONFLICT(id) DO UPDATE SET scope=excluded.scope,title=excluded.title,original=excluded.original,
-   path=excluded.path,show_id=excluded.show_id,data=excluded.data WHERE items.data<>excluded.data`, v.ID, src.ID, scope, v.Kind, v.Title, v.Original, v.Path, v.ShowID, string(payload))
+   path=excluded.path,show_id=excluded.show_id,data=excluded.data,added_at=excluded.added_at WHERE items.data<>excluded.data OR items.added_at<>excluded.added_at`, v.ID, src.ID, scope, v.Kind, v.Title, v.Original, v.Path, v.ShowID, string(payload), v.AddedAt)
 		if err != nil {
 			return err
 		}
@@ -448,7 +459,7 @@ func (s *Service) collectIndex(ctx context.Context, c *collection, scopes map[st
 				continue
 			}
 			rel := strings.TrimPrefix(row.Path, strings.TrimRight(prefix, "/")+"/")
-			c.record(rel, row.Size)
+			c.record(rel, row.Size, row.ModTime.Unix())
 		}
 	}
 	return nil
@@ -517,7 +528,7 @@ func (c *collection) walk(ctx context.Context, previous directorySnapshot) (dire
 		if err != nil {
 			return err
 		}
-		c.record(rel, info.Size())
+		c.record(rel, info.Size(), info.ModTime().Unix())
 		group, _, nested := strings.Cut(rel, "/")
 		if !nested {
 			group = "."

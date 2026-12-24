@@ -66,6 +66,10 @@ func NewMediaAPI(s *media.Service, indexing func(int) bool) http.Handler {
 		rows, err := s.Issues(id)
 		mediaResult(w, rows, err)
 	})
+	m.HandleFunc("GET /home", func(w http.ResponseWriter, r *http.Request) {
+		home, err := s.Home(mediaAccountID(r))
+		mediaResult(w, home, err)
+	})
 	m.HandleFunc("GET /catalog", func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
 		offset, _ := strconv.Atoi(q.Get("offset"))
@@ -82,8 +86,20 @@ func NewMediaAPI(s *media.Service, indexing func(int) bool) http.Handler {
 		mediaResult(w, map[string]any{"items": rows, "more": more}, err)
 	})
 	m.HandleFunc("GET /items/{id}", func(w http.ResponseWriter, r *http.Request) {
-		v, err := s.Detail(r.PathValue("id"))
+		v, err := s.DetailForAccount(r.PathValue("id"), mediaAccountID(r))
 		mediaResult(w, v, err)
+	})
+	m.HandleFunc("PUT /items/{id}/history", func(w http.ResponseWriter, r *http.Request) {
+		var input struct {
+			Position float64 `json:"position"`
+			Duration float64 `json:"duration"`
+		}
+		typ, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
+		if typ != "application/json" || json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&input) != nil {
+			ErrorResponse(ErrInvalidParam, w)
+			return
+		}
+		mediaResult(w, nil, s.RecordPlayback(mediaAccountID(r), r.PathValue("id"), input.Position, input.Duration))
 	})
 	m.HandleFunc("GET /items/{id}/tracks", func(w http.ResponseWriter, r *http.Request) {
 		tracks, err := s.Tracks(r.Context(), r.PathValue("id"))
@@ -153,6 +169,12 @@ func NewMediaAPI(s *media.Service, indexing func(int) bool) http.Handler {
 	})
 	return m
 }
+func mediaAccountID(r *http.Request) int {
+	if p, ok := principalFromRequest(r); ok {
+		return p.AccountID
+	}
+	return 0
+}
 func mediaResult(w http.ResponseWriter, value any, err error) {
 	if err == nil {
 		JSONResponse(value, w)
@@ -160,7 +182,7 @@ func mediaResult(w http.ResponseWriter, value any, err error) {
 	}
 	code := 500
 	switch {
-	case errors.Is(err, media.ErrTrack):
+	case errors.Is(err, media.ErrTrack), errors.Is(err, media.ErrNotPlayable):
 		code = 400
 	case errors.Is(err, media.ErrTrackRead):
 		code = 422
