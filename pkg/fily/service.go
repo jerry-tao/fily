@@ -27,6 +27,11 @@ import (
 	"github.com/jerry-tao/fily/pkg/pprof"
 	"github.com/jerry-tao/fily/pkg/s3"
 	"github.com/jerry-tao/fily/pkg/scraper"
+	"github.com/jerry-tao/fily/pkg/scraper/itunes"
+	"github.com/jerry-tao/fily/pkg/scraper/lrclib"
+	"github.com/jerry-tao/fily/pkg/scraper/musicbrainz"
+	"github.com/jerry-tao/fily/pkg/scraper/tmdb"
+	"github.com/jerry-tao/fily/pkg/scraper/tvmaze"
 	"github.com/jerry-tao/fily/pkg/settings"
 	"gopkg.in/natefinch/lumberjack.v2"
 )
@@ -96,6 +101,7 @@ type Service struct {
 	hashAllFiles                       atomic.Bool
 	media                              *media.Service
 	music                              *music.Service
+	scrapers                           *scraper.Registry
 	people                             *people.Service
 	photos                             *photos.Service
 	root                               string
@@ -160,12 +166,21 @@ func (s *Service) Start(addr string, staticFS iofs.FS) error {
 		return err
 	}
 
+	s.scrapers = scraper.NewRegistry()
+	_ = s.scrapers.Register(itunes.New())
+	_ = s.scrapers.Register(musicbrainz.New())
+	_ = s.scrapers.Register(lrclib.New())
+	_ = s.scrapers.Register(tmdb.New())
+	_ = s.scrapers.Register(tvmaze.New())
+
 	s.media, err = media.New(s.root, s.db, func(id int) error { return s.queueBucketTask(id, true) })
 	if err != nil {
 		return err
 	}
+	s.media.SetScrapers(s.scrapers)
 	s.photos = photos.NewService(s.db)
 	s.music = music.New(s.root, s.db)
+	s.music.SetScrapers(s.scrapers)
 	if err := s.music.Start(); err != nil {
 		s.media.Close()
 		return err
@@ -324,6 +339,12 @@ func (s *Service) configureScraper() error {
 	st, err := settings.Get("Scraper")
 	if err != nil {
 		return nil
+	}
+	if s.scrapers != nil {
+		_ = s.scrapers.Configure(tmdb.ProviderID, scraper.Config{
+			"api_key":  st.String("tmdb_api_key"),
+			"language": st.String("tmdb_language"),
+		})
 	}
 	return scraper.SetProxyURL(st.String("proxy_url"))
 }

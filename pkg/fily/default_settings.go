@@ -128,7 +128,7 @@ var defaultSettings = map[string]*settings.Setting{
 		},
 	},
 	"Scraper": {
-		Version:     1,
+		Version:     2,
 		Group:       "Scraper",
 		Description: "刮削与网络代理",
 		Items: []*settings.SettingItem{
@@ -138,6 +138,20 @@ var defaultSettings = map[string]*settings.Setting{
 				Type:        settings.SettingTypeString,
 				Value:       "",
 				Description: "可选，刮削元数据、歌词与封面时使用的 HTTP/SOCKS5 代理（如 http://127.0.0.1:7897），留空则直连或使用环境变量",
+			},
+			{
+				Name:        "TMDB API Key",
+				Key:         "tmdb_api_key",
+				Type:        settings.SettingTypeString,
+				Value:       "",
+				Description: "可选，用于电影与剧集手动刮削的 TMDB v3 API Key 或 v4 Read Access Token（可在 themoviedb.org 免费申请）",
+			},
+			{
+				Name:        "影视刮削语言",
+				Key:         "tmdb_language",
+				Type:        settings.SettingTypeString,
+				Value:       "zh-CN",
+				Description: "刮削电影与剧集元数据时的首选语言（如 zh-CN、zh-TW、en-US、ja-JP）",
 			},
 		},
 	},

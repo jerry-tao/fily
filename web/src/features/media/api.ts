@@ -1,5 +1,5 @@
 import { queryOptions } from "@tanstack/react-query";
-import { request } from "@/lib/api-client";
+import { jsonBody, request } from "@/lib/api-client";
 
 export type Source = {
   id: number;
@@ -11,6 +11,11 @@ export type Source = {
   state: string;
   message?: string;
   count: number;
+};
+export type MediaActor = {
+  name: string;
+  role?: string;
+  thumbUrl?: string;
 };
 export type MediaItem = {
   id: string;
@@ -25,7 +30,8 @@ export type MediaItem = {
   genres?: string[];
   rating?: string;
   directors?: string[];
-  actors?: { name: string; role?: string }[];
+  actors?: MediaActor[];
+  externalIds?: Record<string, string>;
   path: string;
   showId?: string;
   season: number;
@@ -59,6 +65,107 @@ export type Detail = {
   children?: MediaItem[];
   history?: PlaybackProgress;
 };
+export type ScraperProvider = {
+  id: string;
+  name: string;
+  description?: string;
+  kinds: string[];
+  capabilities: string[];
+  authRequired?: boolean;
+  configured: boolean;
+};
+export type ScrapeCandidate = {
+  providerId: string;
+  id: string;
+  kind: string;
+  title: string;
+  originalTitle?: string;
+  subtitle?: string;
+  year?: string;
+  overview?: string;
+  posterUrl?: string;
+  externalIds?: Record<string, string>;
+  score?: number;
+};
+export type ScrapeSearchRequest = {
+  itemId?: string;
+  kind?: string;
+  providerIds?: string[];
+  title?: string;
+  year?: number;
+  language?: string;
+  externalIds?: Record<string, string>;
+};
+export type ScrapeSearchResult = {
+  query: {
+    kind: string;
+    title?: string;
+    year?: number;
+    language?: string;
+  };
+  candidates: ScrapeCandidate[];
+  errors?: Record<string, string>;
+};
+export type ScrapeFetchRequest = {
+  providerId: string;
+  id: string;
+  kind?: string;
+  language?: string;
+  season?: number;
+  episode?: number;
+  externalIds?: Record<string, string>;
+};
+export type VideoArtwork = {
+  providerId: string;
+  type: string;
+  url: string;
+};
+export type VideoMetadata = {
+  providerId: string;
+  kind: string;
+  title: string;
+  originalTitle?: string;
+  year?: string;
+  plot?: string;
+  rating?: string;
+  aired?: string;
+  genres?: string[];
+  directors?: string[];
+  actors?: MediaActor[];
+  season?: number;
+  episode?: number;
+  externalIds?: Record<string, string>;
+  artworks?: VideoArtwork[];
+};
+export type ApplyScrapeRequest = {
+  title: string;
+  original?: string;
+  year?: string;
+  plot?: string;
+  rating?: string;
+  aired?: string;
+  genres?: string[];
+  directors?: string[];
+  actors?: { name: string; role?: string }[];
+  externalIds?: Record<string, string>;
+  posterUrl?: string;
+  backdropUrl?: string;
+  downloadArtwork?: boolean;
+  scrapeEpisodes?: boolean;
+  providerId?: string;
+  providerItemId?: string;
+  language?: string;
+};
+export type ApplyScrapeResult = {
+  detail: Detail;
+  nfoPath?: string;
+  posterPath?: string;
+  backdropPath?: string;
+  updatedSeasons?: number;
+  updatedEpisodes?: number;
+  warnings?: string[];
+};
+
 export const base = "/api/media";
 export function isScanning(source: Source) {
   return ["pending", "indexing", "scanning"].includes(source.state);
@@ -70,21 +177,35 @@ export const sourcesQuery = queryOptions({
   staleTime: 0,
   refetchInterval: (query) => query.state.data?.some(isScanning) ? 2000 : 15000,
 });
-export function asset(id: string, role: string) {
-  return base + "/items/" + encodeURIComponent(id) + "/" + role;
-}
-export function detailUrl(id: string, season?: number) {
-  return (
-    "/media/detail?" +
-    new URLSearchParams({
-      id,
-      ...(season === undefined ? {} : { season: String(season) }),
-    })
+
+export const mediaScrapeProvidersQuery = queryOptions({
+  queryKey: ["media", "scrape-providers"],
+  queryFn: ({ signal }) =>
+    request<ScraperProvider[]>(base + "/scrape/providers", { signal }),
+  staleTime: 30_000,
+});
+
+export function scrapeMediaSearch(req: ScrapeSearchRequest) {
+  return request<ScrapeSearchResult>(
+    base + "/scrape/search",
+    jsonBody("POST", req),
   );
 }
-export function playUrl(id: string) {
-  return "/media/play?id=" + encodeURIComponent(id);
+
+export function scrapeMediaFetch(req: ScrapeFetchRequest) {
+  return request<VideoMetadata>(
+    base + "/scrape/fetch",
+    jsonBody("POST", req),
+  );
 }
+
+export function applyMediaScrape(itemId: string, req: ApplyScrapeRequest) {
+  return request<ApplyScrapeResult>(
+    base + "/items/" + encodeURIComponent(itemId) + "/scrape",
+    jsonBody("POST", req),
+  );
+}
+
 export function recordPlayback(
   id: string,
   position: number,
@@ -100,6 +221,23 @@ export function recordPlayback(
     cache: "no-store",
     keepalive,
   }).catch(() => undefined);
+}
+
+export function asset(id: string, role: string, rev?: number) {
+  const url = base + "/items/" + encodeURIComponent(id) + "/" + role;
+  return rev ? url + "?v=" + rev : url;
+}
+export function detailUrl(id: string, season?: number) {
+  return (
+    "/media/detail?" +
+    new URLSearchParams({
+      id,
+      ...(season === undefined ? {} : { season: String(season) }),
+    })
+  );
+}
+export function playUrl(id: string) {
+  return "/media/play?id=" + encodeURIComponent(id);
 }
 export function numberLabel(item: MediaItem) {
   if (item.kind !== "episode" || item.season < 0 || item.episode < 0) return "";

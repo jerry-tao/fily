@@ -6,7 +6,7 @@ import Link from "next/link";
 import Image from "next/image";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, Download, Play } from "lucide-react";
+import { ArrowLeft, Download, Play, Sparkles } from "lucide-react";
 import { Loading, QueryError } from "@/components/workspace";
 import { request } from "@/lib/api-client";
 import {
@@ -16,11 +16,13 @@ import {
   numberLabel,
   playUrl,
   recordPlayback,
+  type ApplyScrapeResult,
   type Detail,
   type MediaItem,
 } from "./api";
 import { Poster } from "./library";
 import { MediaPlayer } from "./media-player";
+import { MediaScrapeDialog } from "./scrape-dialog";
 
 function Location({ data }: { data: Detail }) {
   const tr = useTranslation();
@@ -79,6 +81,8 @@ function Player({ data }: { data: Detail }) {
   const tr = useTranslation();
   const router = useRouter();
   const queryClient = useQueryClient();
+  const [scraping, setScraping] = useState(false);
+  const [scrapeNotice, setScrapeNotice] = useState("");
   const { item, show, history } = data;
   const allEpisodes = (data.children ?? []).filter((v) => v.kind === "episode");
   const episodes = allEpisodes.filter((v) => v.season === item.season);
@@ -112,7 +116,36 @@ function Player({ data }: { data: Detail }) {
               .join(" · ")}
           </p>
         </div>
+        <button
+          type="button"
+          className="btn"
+          onClick={() => {
+            setScrapeNotice("");
+            setScraping(true);
+          }}
+        >
+          <Sparkles size={15} />
+          {tr("手动刮削")}
+        </button>
       </div>
+      {scrapeNotice && (
+        <p role="status" className="media-scan-status">
+          {scrapeNotice}
+        </p>
+      )}
+      {scraping && (
+        <MediaScrapeDialog
+          data={data}
+          close={() => setScraping(false)}
+          onApplied={(res) => {
+            setScrapeNotice(
+              res.warnings?.length
+                ? tr("已保存 NFO（部分提示：{0}）", res.warnings[0])
+                : tr("已保存元数据到本地 NFO。"),
+            );
+          }}
+        />
+      )}
       <MediaPlayer
         key={item.id}
         id={item.id}
@@ -160,9 +193,11 @@ function Player({ data }: { data: Detail }) {
 function EpisodeList({
   data,
   selected,
+  artRev,
 }: {
   data: Detail;
   selected: number | null;
+  artRev: number;
 }) {
   const tr = useTranslation();
   function seasonTitle(item: MediaItem) {
@@ -202,7 +237,7 @@ function EpisodeList({
       {active.poster && (
         <Image
           className="media-season-art"
-          src={asset(active.id, "poster")}
+          src={asset(active.id, "poster", artRev)}
           alt={seasonTitle(active)}
           width={90}
           height={135}
@@ -216,7 +251,7 @@ function EpisodeList({
           <Link href={playUrl(ep.id)} key={ep.id} className="media-episode">
             {ep.poster && (
               <Image
-                src={asset(ep.id, "poster")}
+                src={asset(ep.id, "poster", artRev)}
                 alt=""
                 width={100}
                 height={56}
@@ -235,24 +270,51 @@ function EpisodeList({
 }
 function Overview({ data, season }: { data: Detail; season: number | null }) {
   const tr = useTranslation();
+  const [scraping, setScraping] = useState(false);
+  const [artRev, setArtRev] = useState(0);
+  const [scrapeNotice, setScrapeNotice] = useState("");
   const { item } = data;
+
+  function handleApplied(res: ApplyScrapeResult) {
+    setArtRev(Date.now());
+    const parts = [tr("已保存元数据到本地 NFO")];
+    if (res.updatedSeasons || res.updatedEpisodes) {
+      parts.push(
+        tr(
+          "已更新 {0} 季、{1} 集",
+          res.updatedSeasons ?? 0,
+          res.updatedEpisodes ?? 0,
+        ),
+      );
+    }
+    if (res.warnings?.length) {
+      parts.push(res.warnings[0]);
+    }
+    setScrapeNotice(parts.join(" · "));
+  }
+
   return (
     <>
       <Link className="crumbs" href="/media">
         <ArrowLeft size={15} />
         {tr("媒体库")}
       </Link>
+      {scrapeNotice && (
+        <p role="status" className="media-scan-status">
+          {scrapeNotice}
+        </p>
+      )}
       <section className="panel media-overview">
         {item.backdrop && (
           <Image
             className="media-backdrop"
-            src={asset(item.id, "backdrop")}
+            src={asset(item.id, "backdrop", artRev)}
             alt=""
             fill
             unoptimized
           />
         )}
-        <Poster item={item} />
+        <Poster key={`${item.id}-${artRev}`} item={item} rev={artRev} />
         <div className="media-info">
           <h1>{item.title}</h1>
           {item.original && <p>{item.original}</p>}
@@ -280,16 +342,36 @@ function Overview({ data, season }: { data: Detail; season: number | null }) {
               </p>
             </details>
           ) : null}
-          {item.kind === "movie" && (
-            <Link className="btn primary" href={playUrl(item.id)}>
-              <Play size={16} />
-              {tr("播放")}
-            </Link>
-          )}
+          <div className="actions media-overview-actions">
+            {item.kind === "movie" && (
+              <Link className="btn primary" href={playUrl(item.id)}>
+                <Play size={16} />
+                {tr("播放")}
+              </Link>
+            )}
+            <button
+              type="button"
+              className="btn"
+              onClick={() => {
+                setScrapeNotice("");
+                setScraping(true);
+              }}
+            >
+              <Sparkles size={16} />
+              {tr("手动刮削")}
+            </button>
+          </div>
         </div>
       </section>
+      {scraping && (
+        <MediaScrapeDialog
+          data={data}
+          close={() => setScraping(false)}
+          onApplied={handleApplied}
+        />
+      )}
       {item.kind === "show" ? (
-        <EpisodeList data={data} selected={season} />
+        <EpisodeList data={data} selected={season} artRev={artRev} />
       ) : (
         <Location data={data} />
       )}

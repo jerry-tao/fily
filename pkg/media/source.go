@@ -16,6 +16,10 @@ import (
 	"github.com/jerry-tao/fily/pkg/db"
 	"github.com/jerry-tao/fily/pkg/fs"
 	"github.com/jerry-tao/fily/pkg/log"
+	"github.com/jerry-tao/fily/pkg/scraper"
+	"github.com/jerry-tao/fily/pkg/scraper/tmdb"
+	"github.com/jerry-tao/fily/pkg/scraper/tvmaze"
+	"net/http"
 )
 
 var ErrOffline = errors.New("媒体来源离线或目录身份已变化")
@@ -26,6 +30,9 @@ type Service struct {
 	buckets            db.Database
 	requestBucketIndex func(int) error
 	configMu           sync.Mutex
+	scrapeMu           sync.Mutex
+	scrapers           *scraper.Registry
+	downloadClient     *http.Client
 	posterSlots        chan struct{}
 	mu                 sync.Mutex
 	// A nil set requests the whole source. Otherwise rescan these top-level folders.
@@ -44,8 +51,12 @@ func New(root string, buckets db.Database, requestBucketIndex func(int) error) (
 		return nil, err
 	}
 	ctx, cancel := context.WithCancel(context.Background())
+	reg := scraper.NewRegistry()
+	_ = reg.Register(tmdb.New())
+	_ = reg.Register(tvmaze.New())
 	s := &Service{
 		db: catalog, buckets: buckets, requestBucketIndex: requestBucketIndex,
+		scrapers: reg,
 		snapshots: make(map[int]directorySnapshot), pending: make(map[int]map[string]bool),
 		posterSlots: make(chan struct{}, 2), wake: make(chan struct{}, 1), cancel: cancel, done: make(chan struct{}),
 	}

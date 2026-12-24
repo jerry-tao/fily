@@ -31,7 +31,15 @@ function formatClock(seconds: number) {
   return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${m}:${pad(s)}`;
 }
 
-export function Poster({ item, progress }: { item: MediaItem; progress?: number }) {
+export function Poster({
+  item,
+  progress,
+  rev,
+}: {
+  item: MediaItem;
+  progress?: number;
+  rev?: number;
+}) {
   const [failed, setFailed] = useState(false);
   const ratio = progress !== undefined ? Math.min(1, Math.max(0, progress)) : 0;
   return (
@@ -41,7 +49,7 @@ export function Poster({ item, progress }: { item: MediaItem; progress?: number 
           fill
           unoptimized
           sizes="(max-width: 600px) 40vw, 180px"
-          src={asset(item.id, "poster")}
+          src={asset(item.id, "poster", rev)}
           alt=""
           onError={() => setFailed(true)}
         />

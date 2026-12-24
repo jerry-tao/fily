@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/jerry-tao/fily/pkg/media"
+	"github.com/jerry-tao/fily/pkg/scraper"
 )
 
 func NewMediaAPI(s *media.Service, indexing func(int) bool) http.Handler {
@@ -84,6 +85,39 @@ func NewMediaAPI(s *media.Service, indexing func(int) bool) http.Handler {
 			rows = rows[:60]
 		}
 		mediaResult(w, map[string]any{"items": rows, "more": more}, err)
+	})
+	m.HandleFunc("GET /scrape/providers", func(w http.ResponseWriter, r *http.Request) {
+		mediaResult(w, s.ScraperProviders(), nil)
+	})
+	m.HandleFunc("POST /scrape/search", func(w http.ResponseWriter, r *http.Request) {
+		var input media.ScrapeSearchRequest
+		typ, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
+		if typ != "application/json" || json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&input) != nil {
+			ErrorResponse(ErrInvalidParam, w)
+			return
+		}
+		out, err := s.ScrapeSearch(r.Context(), input)
+		mediaResult(w, out, err)
+	})
+	m.HandleFunc("POST /scrape/fetch", func(w http.ResponseWriter, r *http.Request) {
+		var input media.ScrapeFetchRequest
+		typ, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
+		if typ != "application/json" || json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&input) != nil {
+			ErrorResponse(ErrInvalidParam, w)
+			return
+		}
+		out, err := s.ScrapeFetch(r.Context(), input)
+		mediaResult(w, out, err)
+	})
+	m.HandleFunc("POST /items/{id}/scrape", func(w http.ResponseWriter, r *http.Request) {
+		var input media.ApplyScrapeRequest
+		typ, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
+		if typ != "application/json" || json.NewDecoder(http.MaxBytesReader(w, r.Body, 2<<20)).Decode(&input) != nil {
+			ErrorResponse(ErrInvalidParam, w)
+			return
+		}
+		out, err := s.ApplyScrape(r.Context(), mediaAccountID(r), r.PathValue("id"), input)
+		mediaResult(w, out, err)
 	})
 	m.HandleFunc("GET /items/{id}", func(w http.ResponseWriter, r *http.Request) {
 		v, err := s.DetailForAccount(r.PathValue("id"), mediaAccountID(r))
@@ -182,11 +216,15 @@ func mediaResult(w http.ResponseWriter, value any, err error) {
 	}
 	code := 500
 	switch {
-	case errors.Is(err, media.ErrTrack), errors.Is(err, media.ErrNotPlayable):
+	case errors.Is(err, media.ErrTrack), errors.Is(err, media.ErrNotPlayable), errors.Is(err, scraper.ErrNotConfigured):
 		code = 400
+	case errors.Is(err, scraper.ErrUnauthorized):
+		code = 401
 	case errors.Is(err, media.ErrTrackRead):
 		code = 422
-	case errors.Is(err, sql.ErrNoRows), errors.Is(err, os.ErrNotExist):
+	case errors.Is(err, scraper.ErrRateLimited):
+		code = 429
+	case errors.Is(err, sql.ErrNoRows), errors.Is(err, os.ErrNotExist), errors.Is(err, scraper.ErrNotFound):
 		code = 404
 	case errors.Is(err, os.ErrPermission):
 		code = 403
