@@ -65,6 +65,20 @@ type ArtistAlbum = {
   cover: Track;
   tracks: Track[];
 };
+function albumFolderName(track: Track): string {
+  const parts = track.path.split("/").filter(Boolean);
+  parts.pop();
+  while (parts.length > 1) {
+    const last = parts[parts.length - 1].toLowerCase();
+    const match = /^(?:disc|disk|cd)[\s\-_.]*(\d+)$/.exec(last);
+    if (match && Number(match[1]) > 0) {
+      parts.pop();
+    } else {
+      break;
+    }
+  }
+  return parts[parts.length - 1] || "";
+}
 function sortTracks(tracks: Track[]) {
   return tracks
     .slice()
@@ -167,13 +181,17 @@ function MusicLibraryView({
     );
   };
   const keyOf = (t: Track) =>
-    tab === "专辑"
+    tab === "专辑" || tab === "待整理"
       ? t.group
       : tab === "艺术家"
         ? t.artist || "\0"
         : t.bucket + " · " + (t.path.slice(0, t.path.lastIndexOf("/")) || "/");
   const groupTitle = (t: Track) =>
-    tab === "专辑" ? t.album || tr("未归档专辑") : t.artist || tr("未知艺术家");
+    tab === "专辑"
+      ? t.album || tr("未归档专辑")
+      : tab === "待整理"
+        ? t.album || albumFolderName(t) || tr("未归档专辑")
+        : t.artist || tr("未知艺术家");
   const term = search.trim().toLocaleLowerCase();
   const filtered = songs.filter((t) =>
     [trackTitle(t, tr), t.artist, t.album, t.albumArtist].some((v) =>
@@ -195,22 +213,39 @@ function MusicLibraryView({
       if (sep < 0) direct.push(t);
       else childFolders.add(prefix + rest.slice(0, sep));
     }
-  const grouped = !term && ["专辑", "艺术家"].includes(tab);
+  const grouped = !term && ["专辑", "艺术家", "待整理"].includes(tab);
   const groups = new Map<string, Track[]>();
-  if (grouped)
-    for (const t of filtered) {
-      const k = keyOf(t);
-      if (!groups.has(k)) groups.set(k, []);
-      groups.get(k)!.push(t);
+  if (grouped) {
+    if (tab === "待整理") {
+      const reviewGroups = new Set(
+        filtered.filter((t) => !t.album || !t.artist).map((t) => t.group),
+      );
+      for (const t of filtered) {
+        if (!reviewGroups.has(t.group)) continue;
+        const k = t.group;
+        if (!groups.has(k)) groups.set(k, []);
+        groups.get(k)!.push(t);
+      }
+    } else {
+      for (const t of filtered) {
+        const k = keyOf(t);
+        if (!groups.has(k)) groups.set(k, []);
+        groups.get(k)!.push(t);
+      }
     }
-  const playlist = tab === "歌单" && group !== null && !term;
+  }
+  const activeGroup =
+    tab === "待整理" && group !== null && !groups.has(group) ? null : group;
+  const playlist = tab === "歌单" && activeGroup !== null && !term;
   const ids = playlist
-    ? group === "favorites"
+    ? activeGroup === "favorites"
       ? favorites
       : list?.tracks || []
     : [];
   const artistTracks =
-    tab === "艺术家" && group !== null && !term ? groups.get(group) || [] : [];
+    tab === "艺术家" && activeGroup !== null && !term
+      ? groups.get(activeGroup) || []
+      : [];
   const artistAlbums =
     artistTracks.length > 0
       ? groupAlbums(artistTracks, tr("未归档专辑"))
@@ -220,9 +255,9 @@ function MusicLibraryView({
       ? artistAlbums.find((a) => a.key === artistAlbum)
       : undefined;
   const inArtistDetail =
-    tab === "艺术家" && group !== null && !term && !selectedArtistAlbum;
+    tab === "艺术家" && activeGroup !== null && !term && !selectedArtistAlbum;
   const inArtistAlbum =
-    tab === "艺术家" && group !== null && !term && !!selectedArtistAlbum;
+    tab === "艺术家" && activeGroup !== null && !term && !!selectedArtistAlbum;
   const rows: (Track | undefined)[] = folders
     ? direct
     : playlist
@@ -231,14 +266,13 @@ function MusicLibraryView({
         ? selectedArtistAlbum.tracks
         : inArtistDetail
           ? artistAlbums.flatMap((a) => a.tracks)
-          : grouped && group !== null
-            ? sortTracks(groups.get(group) || [])
-            : filtered.filter(
-                (t) => tab !== "待整理" || term || !t.album || !t.artist,
-              );
-  const showingGroups = !term && group === null && (grouped || tab === "歌单");
+          : grouped && activeGroup !== null
+            ? sortTracks(groups.get(activeGroup) || [])
+            : filtered;
+  const showingGroups =
+    !term && activeGroup === null && (grouped || tab === "歌单");
   const playableTracks: Track[] = showingGroups
-    ? tab === "专辑"
+    ? tab === "专辑" || tab === "待整理"
       ? Array.from(groups.values(), sortTracks)
           .flat()
           .filter((t) => !t.offline)
@@ -254,11 +288,11 @@ function MusicLibraryView({
       : rows.filter((t): t is Track => !!t && !t.offline);
   const title = inArtistAlbum
     ? selectedArtistAlbum.title
-    : folders && group
-      ? group
+    : folders && activeGroup
+      ? activeGroup
       : playlist
         ? list?.name || tr("我的收藏")
-        : group && grouped && rows[0]
+        : activeGroup && grouped && rows[0]
           ? groupTitle(rows[0])
           : term
             ? tr("搜索结果")
@@ -275,7 +309,10 @@ function MusicLibraryView({
         ].join(" · ")
       : "";
   const canEditAlbum =
-    (tab === "专辑" && group !== null && !term && rows.length > 0) ||
+    ((tab === "专辑" || tab === "待整理") &&
+      activeGroup !== null &&
+      !term &&
+      rows.length > 0) ||
     (inArtistAlbum &&
       selectedArtistAlbum.tracks.length ===
         songs.filter((t) => t.group === selectedArtistAlbum.key).length);
@@ -406,7 +443,7 @@ function MusicLibraryView({
         </p>
       )}
       <header className="collection-heading">
-        {group !== null && !term && (
+        {activeGroup !== null && !term && (
           <button
             className="icon-btn"
             aria-label={tr("返回列表")}
@@ -416,8 +453,8 @@ function MusicLibraryView({
                 return;
               }
               setGroup(
-                folders && group.includes("/")
-                  ? group.slice(0, group.lastIndexOf("/"))
+                folders && activeGroup.includes("/")
+                  ? activeGroup.slice(0, activeGroup.lastIndexOf("/"))
                   : null,
               );
             }}
@@ -529,7 +566,14 @@ function MusicLibraryView({
               <strong>{groupTitle(items[0])}</strong>
               <small>
                 {[
-                  tab === "专辑" ? items[0].albumArtist : "",
+                  tab === "专辑"
+                    ? items[0].albumArtist
+                    : tab === "待整理"
+                      ? items[0].albumArtist ||
+                        (!items[0].album && albumFolderName(items[0])
+                          ? tr("未归档专辑")
+                          : "")
+                      : "",
                   tab === "艺术家"
                     ? tr("{0} 张专辑", new Set(items.map((t) => t.group)).size)
                     : "",
@@ -575,7 +619,10 @@ function MusicLibraryView({
                     </button>
                   </h4>
                 ) : null}
-                {((tab === "专辑" && group && !term) || inArtistAlbum) &&
+                {(((tab === "专辑" || tab === "待整理") &&
+                  activeGroup &&
+                  !term) ||
+                  inArtistAlbum) &&
                 t?.disc &&
                 t.disc !== rows[i - 1]?.disc ? (
                   <h3 className="disc-header">{tr("第 {0} 张碟", t.disc)}</h3>
@@ -594,7 +641,7 @@ function MusicLibraryView({
                           ? tr("来源离线")
                           : inArtistDetail
                             ? t?.album || tr("未归档专辑")
-                            : tab === "专辑" || inArtistAlbum
+                            : tab === "专辑" || tab === "待整理" || inArtistAlbum
                               ? t?.artist || t?.bucket
                               : [t?.artist, t?.album].filter(Boolean).join(" · ") ||
                                 t?.bucket}
@@ -813,7 +860,8 @@ function MusicLibraryView({
               setSaved(message);
               if (nextGroup) {
                 if (artistAlbum) setArtistAlbum(nextGroup);
-                else if (group && tab === "专辑") setGroup(nextGroup);
+                else if (group && (tab === "专辑" || tab === "待整理"))
+                  setGroup(nextGroup);
               }
             }
           }}
