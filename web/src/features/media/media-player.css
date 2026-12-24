@@ -52,22 +52,6 @@
 .media-player .movie-playback-button[data-control="rewind"] { order: -1; }
 .media-player .movie-playback-button[data-control="forward"] { order: 1; }
 .media-player .movie-playback-button[data-control="next"] { order: 2; }
-.media-player .movie-seek-icon {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 24px;
-  height: 24px;
-}
-.media-player .movie-seek-icon span {
-  position: absolute;
-  font-size: 9px;
-  font-weight: 700;
-  line-height: 1;
-  letter-spacing: -0.02em;
-  transform: translateY(0.5px);
-}
 .media-player .movie-track-buttons,
 .media-player .movie-track-buttons button,
 .media-player .movie-track-panel button,

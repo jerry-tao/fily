@@ -4,7 +4,7 @@ import { useTranslation } from "@/i18n/provider";
 import { useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, Download, Play } from "lucide-react";
 import { Loading, QueryError } from "@/components/workspace";
@@ -77,14 +77,16 @@ function Location({ data }: { data: Detail }) {
 }
 function Player({ data }: { data: Detail }) {
   const tr = useTranslation();
+  const router = useRouter();
   const queryClient = useQueryClient();
   const { item, show, history } = data;
-  const episodes = (data.children ?? []).filter(
-    (v) => v.kind === "episode" && v.season === item.season,
-  );
-  const index = episodes.findIndex((v) => v.id === item.id);
-  const prev = index > 0 ? episodes[index - 1] : undefined;
-  const next = index >= 0 ? episodes[index + 1] : undefined;
+  const allEpisodes = (data.children ?? []).filter((v) => v.kind === "episode");
+  const episodes = allEpisodes.filter((v) => v.season === item.season);
+  const playlist =
+    item.season > 0 ? allEpisodes.filter((v) => v.season > 0) : episodes;
+  const index = playlist.findIndex((v) => v.id === item.id);
+  const prev = index > 0 ? playlist[index - 1] : undefined;
+  const next = index >= 0 ? playlist[index + 1] : undefined;
   const isEpisode = item.kind === "episode";
   const initialTime =
     history &&
@@ -135,7 +137,7 @@ function Player({ data }: { data: Detail }) {
             {tr("当季选集")}{" "}
             <select
               value={item.id}
-              onChange={(e) => window.location.assign(playUrl(e.target.value))}
+              onChange={(e) => router.push(playUrl(e.target.value))}
             >
               {episodes.map((ep) => (
                 <option key={ep.id} value={ep.id}>

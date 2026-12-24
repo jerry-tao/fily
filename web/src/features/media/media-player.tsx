@@ -1,7 +1,8 @@
 "use client";
 
 import { useTranslation } from "@/i18n/provider";
-import { RotateCcw, RotateCw, SkipBack, SkipForward } from "lucide-react";
+import { FastForward, Rewind, SkipBack, SkipForward } from "lucide-react";
+import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type Artplayer from "artplayer";
@@ -37,12 +38,14 @@ function PlaybackControls({
   showEpisodeControls,
   prevEpisodeUrl,
   nextEpisodeUrl,
+  onNavigate,
   onSeek,
 }: {
   container: HTMLElement;
   showEpisodeControls?: boolean;
   prevEpisodeUrl?: string;
   nextEpisodeUrl?: string;
+  onNavigate: (url: string) => void;
   onSeek: (delta: number) => void;
 }) {
   const tr = useTranslation();
@@ -57,7 +60,7 @@ function PlaybackControls({
           title={tr("上一集")}
           disabled={!prevEpisodeUrl}
           onClick={() => {
-            if (prevEpisodeUrl) window.location.assign(prevEpisodeUrl);
+            if (prevEpisodeUrl) onNavigate(prevEpisodeUrl);
           }}
         >
           <SkipBack size={18} />
@@ -71,10 +74,7 @@ function PlaybackControls({
         title={tr("快退 30 秒")}
         onClick={() => onSeek(-SEEK_SECONDS)}
       >
-        <span className="movie-seek-icon" aria-hidden="true">
-          <RotateCcw size={21} />
-          <span>30</span>
-        </span>
+        <Rewind size={18} />
       </button>
       <button
         type="button"
@@ -84,10 +84,7 @@ function PlaybackControls({
         title={tr("快进 30 秒")}
         onClick={() => onSeek(SEEK_SECONDS)}
       >
-        <span className="movie-seek-icon" aria-hidden="true">
-          <RotateCw size={21} />
-          <span>30</span>
-        </span>
+        <FastForward size={18} />
       </button>
       {showEpisodeControls && (
         <button
@@ -98,7 +95,7 @@ function PlaybackControls({
           title={tr("下一集")}
           disabled={!nextEpisodeUrl}
           onClick={() => {
-            if (nextEpisodeUrl) window.location.assign(nextEpisodeUrl);
+            if (nextEpisodeUrl) onNavigate(nextEpisodeUrl);
           }}
         >
           <SkipForward size={18} />
@@ -131,12 +128,21 @@ export function VideoPlayer({
   onProgress?: (position: number, duration: number, keepalive?: boolean) => void;
 }) {
   const tr = useTranslation();
+  const router = useRouter();
   const resume = useRef<{ src: string; time: number; paused: boolean; rate: number; muted: boolean }>(null);
   const initialTimeRef = useRef(initialTime);
   const onProgressRef = useRef(onProgress);
+  const nextEpisodeUrlRef = useRef(nextEpisodeUrl);
+  const routerRef = useRef(router);
   useEffect(() => {
     onProgressRef.current = onProgress;
   }, [onProgress]);
+  useEffect(() => {
+    nextEpisodeUrlRef.current = nextEpisodeUrl;
+  }, [nextEpisodeUrl]);
+  useEffect(() => {
+    routerRef.current = router;
+  }, [router]);
   const playerRef = useRef<Artplayer>(null);
   const [instance, setInstance] = useState<Artplayer>();
   const container = useRef<HTMLDivElement>(null);
@@ -150,6 +156,7 @@ export function VideoPlayer({
     const { signal } = controller;
     let player: Artplayer | undefined;
     let started = false;
+    let endedHandled = false;
     let lastSavedAt = 0;
 
     const saveProgress = (keepalive = false) => {
@@ -284,6 +291,10 @@ export function VideoPlayer({
       art.on("video:ended", () => {
         started = true;
         saveProgress();
+        if (!endedHandled && nextEpisodeUrlRef.current) {
+          endedHandled = true;
+          routerRef.current.push(nextEpisodeUrlRef.current);
+        }
       });
       art.on("setting", (show) => {
         if (show) clearHideTimer();
@@ -346,6 +357,7 @@ export function VideoPlayer({
             showEpisodeControls={showEpisodeControls}
             prevEpisodeUrl={prevEpisodeUrl}
             nextEpisodeUrl={nextEpisodeUrl}
+            onNavigate={(url) => routerRef.current.push(url)}
             onSeek={(delta) => {
               const current = playerRef.current;
               if (!current) return;
