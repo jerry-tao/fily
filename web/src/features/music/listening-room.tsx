@@ -345,9 +345,20 @@ export function ListeningRoom() {
     ? "/music?" + new URLSearchParams({ tab: "album", group: albumGroup })
     : undefined;
   const artistName = t.artist || t.albumArtist || tr("未知艺术家");
+  const artistTarget = t.artist || t.albumArtist;
+  const needsTrackArtist = !!(
+    t.artist &&
+    t.albumArtist &&
+    t.artist !== t.albumArtist
+  );
   const artistHref =
-    libraryTrack && t.artist
-      ? "/music?" + new URLSearchParams({ tab: "artist", group: t.artist })
+    libraryTrack && artistTarget
+      ? "/music?" +
+        new URLSearchParams({
+          tab: "artist",
+          group: artistTarget,
+          ...(needsTrackArtist ? { trackArtist: "1" } : {}),
+        })
       : undefined;
   const normalizedPath = t.path
     ? t.path.startsWith("/")

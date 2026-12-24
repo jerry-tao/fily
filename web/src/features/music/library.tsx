@@ -112,20 +112,24 @@ export function MusicLibrary() {
   const initialTab: Tab =
     searchParams.get("tab") === "artist" ? "艺术家" : "专辑";
   const initialGroup = searchParams.get("group");
+  const initialShowTrackArtists = searchParams.get("trackArtist") === "1";
   return (
     <MusicLibraryView
       key={searchParams.toString()}
       initialTab={initialTab}
       initialGroup={initialGroup}
+      initialShowTrackArtists={initialShowTrackArtists}
     />
   );
 }
 function MusicLibraryView({
   initialTab,
   initialGroup,
+  initialShowTrackArtists,
 }: {
   initialTab: Tab;
   initialGroup: string | null;
+  initialShowTrackArtists: boolean;
 }) {
   const tr = useTranslation();
   const library = useQuery(libraryQuery);
@@ -134,6 +138,9 @@ function MusicLibraryView({
   const [tab, setTab] = useState<Tab>(initialTab);
   const [group, setGroup] = useState<string | null>(initialGroup);
   const [artistAlbum, setArtistAlbum] = useState<string | null>(null);
+  const [showTrackArtists, setShowTrackArtists] = useState(
+    initialShowTrackArtists,
+  );
   const [search, setSearch] = useState("");
   const [menu, setMenu] = useState<Track | null>(null);
   const [editing, setEditing] = useState<{
@@ -180,18 +187,22 @@ function MusicLibraryView({
         : undefined)
     );
   };
+  const artistNameOf = (t: Track) =>
+    showTrackArtists
+      ? t.artist || t.albumArtist
+      : t.albumArtist || t.artist;
   const keyOf = (t: Track) =>
     tab === "专辑" || tab === "待整理"
       ? t.group
       : tab === "艺术家"
-        ? t.artist || "\0"
+        ? artistNameOf(t) || "\0"
         : t.bucket + " · " + (t.path.slice(0, t.path.lastIndexOf("/")) || "/");
   const groupTitle = (t: Track) =>
     tab === "专辑"
       ? t.album || tr("未归档专辑")
       : tab === "待整理"
         ? t.album || albumFolderName(t) || tr("未归档专辑")
-        : t.artist || tr("未知艺术家");
+        : artistNameOf(t) || tr("未知艺术家");
   const term = search.trim().toLocaleLowerCase();
   const filtered = songs.filter((t) =>
     [trackTitle(t, tr), t.artist, t.album, t.albumArtist].some((v) =>
@@ -301,7 +312,7 @@ function MusicLibraryView({
             : tr(tab);
   const collectionMeta = inArtistAlbum
     ? [
-        artistTracks[0]?.artist || tr("未知艺术家"),
+        (artistTracks[0] && artistNameOf(artistTracks[0])) || tr("未知艺术家"),
         tr("{0} 首", selectedArtistAlbum.tracks.length),
       ].join(" · ")
     : inArtistDetail && artistAlbums.length > 0
@@ -402,6 +413,20 @@ function MusicLibraryView({
         <p role="status" className="notice">
           {typeof saved === "number" ? tr("已同步 {0} 个文件。", saved) : tr.message(saved)}
         </p>
+      )}
+      {tab === "艺术家" && !term && (
+        <label className="metadata-option">
+          <input
+            type="checkbox"
+            checked={showTrackArtists}
+            onChange={(e) => {
+              setShowTrackArtists(e.target.checked);
+              setGroup(null);
+              setArtistAlbum(null);
+            }}
+          />{" "}
+          {tr("显示歌曲艺术家")}
+        </label>
       )}
       {hasPreferences && (
         <label className="metadata-option">

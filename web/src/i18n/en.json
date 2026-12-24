@@ -537,6 +537,7 @@
   "搜索音乐库": "Search music library",
   "曲名、艺术家、专辑": "Song, artist or album",
   "仅看文件原始分组和封面": "Show original grouping and artwork only",
+  "显示歌曲艺术家": "Show track artists",
   "旧版整理记录（{0} 首）": "Previous edits ({0} {0:song:songs})",
   "曲库已使用文件信息。旧值仍保留，可逐首核对并选择要写入的字段。": "The library now uses file metadata. Review previous edits for each track and choose which fields to write.",
   "来源提示（{0}）": "Source warnings ({0})",
