@@ -351,11 +351,11 @@ func fit(spec StreamSpec, info *ProbeInfo) bool {
 		return true
 	}
 
-	// Same resolution tier: allow down-transcoding when target bitrate is lower than source.
+	// Same resolution tier: only allow when source bitrate is known to exceed target bitrate.
 	if (targetLong > 0 && srcLong == targetLong) || (targetShort > 0 && srcShort == targetShort) {
 		if spec.Bitrate > 0 {
 			srcBitrate := effectiveBitrate(info)
-			if srcBitrate == 0 || srcBitrate > spec.Bitrate {
+			if srcBitrate > spec.Bitrate {
 				return true
 			}
 		}

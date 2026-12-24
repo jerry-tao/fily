@@ -231,12 +231,14 @@ export function TrackControls({
   tracksUrl,
   streams,
   quality = "origin",
+  originUnsupported = false,
   onQualityChange,
 }: {
   art: Artplayer;
   tracksUrl: string;
   streams?: StreamCatalog;
   quality?: string;
+  originUnsupported?: boolean;
   onQualityChange?: (quality: string) => void;
 }) {
   const tr = useTranslation();
@@ -278,9 +280,17 @@ export function TrackControls({
       : "";
   const activeAudio = selected ?? automatic;
   const trackCount = audio.length;
-  const qualityOptions = streams?.options ?? [];
+  const qualityOptions = useMemo(() => {
+    const all = streams?.options ?? [];
+    if (originUnsupported) {
+      // Origin is not playable in this browser: default to Compatible + downscale presets.
+      return all.filter((opt) => !opt.direct);
+    }
+    // Origin is playable: show Origin + downscale presets (hide redundant Compatible unless currently active).
+    return all.filter((opt) => opt.id !== "compatible" || quality === "compatible");
+  }, [streams?.options, originUnsupported, quality]);
   const activeQuality = qualityOptions.find((opt) => opt.id === quality) ?? qualityOptions[0];
-  const showQuality = Boolean(onQualityChange && qualityOptions.length > 1);
+  const showQuality = Boolean(onQualityChange && qualityOptions.length > 0 && streams?.transcodeAvailable);
   useEffect(() => () => engine.destroy(), [engine]);
   useEffect(() => {
     const native = (video as HTMLVideoElement & { audioTracks?: ArrayLike<{ enabled: boolean }> })

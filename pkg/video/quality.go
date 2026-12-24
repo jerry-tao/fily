@@ -86,13 +86,10 @@ func BuildStreamCatalog(info *ProbeInfo, transcodeAvailable bool) StreamCatalog 
 			Bitrate: srcBitrate,
 		})
 		for _, preset := range DownscalePresets {
-			if info != nil && !fit(preset.Spec, info) {
+			if !fit(preset.Spec, info) {
 				continue
 			}
-			adjusted := preset.Spec
-			if info != nil {
-				adjusted = adjustSpec(preset.Spec, info)
-			}
+			adjusted := adjustSpec(preset.Spec, info)
 			options = append(options, StreamOption{
 				ID:      preset.ID,
 				Label:   preset.Label,

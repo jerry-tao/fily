@@ -41,6 +41,41 @@ async function playbackProblem(
 
 const SEEK_SECONDS = 30;
 
+function canDirectPlayCodec(videoCodec?: string): boolean {
+  if (!videoCodec || typeof document === "undefined") return true;
+  const codec = videoCodec.toLowerCase();
+  if (codec === "h264" || codec === "avc1") return true;
+  const video = document.createElement("video");
+  switch (codec) {
+    case "hevc":
+    case "h265":
+      return Boolean(
+        video.canPlayType('video/mp4; codecs="hvc1.1.6.L93.B0"') ||
+          video.canPlayType('video/mp4; codecs="hev1.1.6.L93.B0"'),
+      );
+    case "vp9":
+      return Boolean(video.canPlayType('video/webm; codecs="vp9"'));
+    case "vp8":
+      return Boolean(video.canPlayType('video/webm; codecs="vp8"'));
+    case "av1":
+      return Boolean(video.canPlayType('video/mp4; codecs="av01.0.04M.08"'));
+    case "mpeg2video":
+    case "mpeg4":
+    case "msmpeg4v3":
+    case "wmv1":
+    case "wmv2":
+    case "wmv3":
+    case "vc1":
+    case "rv30":
+    case "rv40":
+    case "flv1":
+    case "mjpeg":
+      return false;
+    default:
+      return true;
+  }
+}
+
 function PlaybackControls({
   container,
   showEpisodeControls,
@@ -160,7 +195,12 @@ export function VideoPlayer({
   const container = useRef<HTMLDivElement>(null);
   const [problem, setProblem] = useState("");
   const [attempt, setAttempt] = useState(0);
-  const [quality, setQuality] = useState("origin");
+  const [selectedQuality, setSelectedQuality] = useState<string | null>(null);
+  const [directPlayFailed, setDirectPlayFailed] = useState(false);
+  const hlsUrlRef = useRef(hlsUrl);
+  useEffect(() => {
+    hlsUrlRef.current = hlsUrl;
+  }, [hlsUrl]);
 
   const streams = useQuery({
     queryKey: ["media-streams", streamsUrl],
@@ -169,6 +209,21 @@ export function VideoPlayer({
     retry: false,
     staleTime: 60_000,
   });
+
+  const streamsDataRef = useRef<StreamCatalog | undefined>(undefined);
+  useEffect(() => {
+    streamsDataRef.current = streams.data;
+  }, [streams.data]);
+
+  const codecUnsupported = Boolean(
+    streams.data?.transcodeAvailable &&
+      hlsUrl &&
+      !canDirectPlayCodec(streams.data.videoCodec),
+  );
+  const originUnsupported = directPlayFailed || codecUnsupported;
+  const quality =
+    selectedQuality ??
+    (originUnsupported && streams.data?.transcodeAvailable && hlsUrl ? "compatible" : "origin");
 
   const isTranscode = quality !== "origin" && Boolean(hlsUrl);
   const activeSrc = isTranscode && hlsUrl ? hlsUrl(quality) : src;
@@ -195,6 +250,21 @@ export function VideoPlayer({
     window.addEventListener("pagehide", onPageHide);
 
     async function reportError(code?: number) {
+      if (
+        !isTranscode &&
+        hlsUrlRef.current &&
+        streamsDataRef.current?.transcodeAvailable &&
+        code !== MediaError.MEDIA_ERR_NETWORK
+      ) {
+        const probe = await fetch(src, { method: "HEAD", cache: "no-store", signal }).catch(() => null);
+        if (!signal.aborted && probe?.ok) {
+          setDirectPlayFailed(true);
+          setSelectedQuality(null);
+          setProblem("");
+          setInstance(undefined);
+          return;
+        }
+      }
       const message = await playbackProblem(src, code, missingMessage, signal, isTranscode).catch(
         () => "网络连接中断，请重试。",
       );
@@ -454,10 +524,11 @@ export function VideoPlayer({
             tracksUrl={tracksUrl}
             streams={streams.data}
             quality={quality}
+            originUnsupported={originUnsupported}
             onQualityChange={(next) => {
               setProblem("");
               setInstance(undefined);
-              setQuality(next);
+              setSelectedQuality(next);
             }}
           />
         </>
@@ -471,7 +542,8 @@ export function VideoPlayer({
               onClick={() => {
                 setProblem("");
                 setInstance(undefined);
-                setQuality("compatible");
+                setDirectPlayFailed(true);
+                setSelectedQuality("compatible");
               }}
             >
               {tr("切换兼容转码")}
