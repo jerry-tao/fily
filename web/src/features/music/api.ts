@@ -13,6 +13,8 @@ export type Track = {
   artist: string;
   album: string;
   albumArtist: string;
+  year?: string;
+  genre?: string;
   group: string;
   disc: number;
   number: number;
@@ -50,7 +52,7 @@ export type Playlist = { id: string; name: string; tracks: string[] };
 export type Edit = Partial<
   Pick<
     Track,
-    "title" | "artist" | "album" | "albumArtist" | "group" | "coverId"
+    "title" | "artist" | "album" | "albumArtist" | "year" | "genre" | "group" | "coverId"
   >
 >;
 export type Contents = {
@@ -171,6 +173,9 @@ export const tagLabels = {
   artist: "曲目艺术家",
   album: "专辑名",
   albumArtist: "专辑艺术家",
+  year: "年份",
+  genre: "流派",
+  trackNumber: "轨号",
 } as const;
 export type TagKey = keyof typeof tagLabels;
 export type Changes = Partial<Record<TagKey, string | null>>;
@@ -200,4 +205,105 @@ export function applyMetadata(
   items: { trackId: string; base: string; changes: Changes; writeSource?: boolean }[],
 ) {
   return request<EditResult[]>("/api/music/metadata/apply", jsonBody("POST", { items }));
+}
+
+export type ScrapeCandidate = {
+  providerId: string;
+  id: string;
+  kind: "track" | "album" | "artist";
+  title: string;
+  originalTitle?: string;
+  subtitle?: string;
+  year?: string;
+  posterUrl?: string;
+  externalIds?: Record<string, string>;
+  score?: number;
+};
+
+export type ScrapeSearchResult = {
+  candidates: ScrapeCandidate[];
+  errors?: Record<string, string>;
+};
+
+export type ScrapeMusicMetadata = {
+  providerId: string;
+  kind: "track" | "album" | "artist";
+  title?: string;
+  artist?: string;
+  album?: string;
+  albumArtist?: string;
+  year?: string;
+  releaseDate?: string;
+  genres?: string[];
+  tracks?: {
+    disc?: number;
+    number: number;
+    title: string;
+    artist?: string;
+    durationSec?: number;
+  }[];
+  externalIds?: Record<string, string>;
+  artworks?: { providerId: string; type: string; url: string }[];
+};
+
+export type LyricsFetchResult = {
+  trackId: string;
+  path?: string;
+  saved: boolean;
+  lyrics?: {
+    providerId: string;
+    synced?: string;
+    plain?: string;
+    instrumental?: boolean;
+  };
+};
+
+export function scrapeMusicSearch(body: {
+  trackId?: string;
+  kind?: "track" | "album";
+  title?: string;
+  artist?: string;
+  album?: string;
+  albumArtist?: string;
+}) {
+  return request<ScrapeSearchResult>(
+    "/api/music/scrape/search",
+    jsonBody("POST", body),
+  );
+}
+
+export function scrapeMusicFetch(body: {
+  providerId: string;
+  id: string;
+  kind: "track" | "album";
+  externalIds?: Record<string, string>;
+}) {
+  return request<ScrapeMusicMetadata>(
+    "/api/music/scrape/fetch",
+    jsonBody("POST", body),
+  );
+}
+
+export function fetchTrackLyrics(body: {
+  trackId: string;
+  title?: string;
+  artist?: string;
+  album?: string;
+  save?: boolean;
+}) {
+  return request<LyricsFetchResult>(
+    "/api/music/lyrics/fetch",
+    jsonBody("POST", body),
+  );
+}
+
+export function saveAlbumCover(body: {
+  trackId: string;
+  url?: string;
+  dataUrl?: string;
+}) {
+  return request<{ path: string; cover: string }>(
+    "/api/music/album/cover",
+    jsonBody("POST", body),
+  );
 }

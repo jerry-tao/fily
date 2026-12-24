@@ -24,6 +24,7 @@ import {
 import { Dialog, Loading, QueryError } from "@/components/workspace";
 import { usePlayer } from "./player";
 import { MetadataEditor } from "./metadata-editor";
+import { LyricsDialog } from "./lyrics-dialog";
 import {
   playlistId,
   trackTitle,
@@ -125,6 +126,7 @@ function MusicLibraryView({
     items: Track[];
     album: boolean;
   } | null>(null);
+  const [lyricsTrack, setLyricsTrack] = useState<Track | null>(null);
   const [original, setOriginal] = useState(false);
   const [saved, setSaved] = useState<string | number>("");
   const [playlistName, setPlaylistName] = useState("");
@@ -146,7 +148,7 @@ function MusicLibraryView({
     const old = coll.data.edits?.[t.id];
     return (
       old &&
-      (Object.keys(tagLabels) as TagKey[]).some(
+      (["title", "artist", "album", "albumArtist"] as const).some(
         (k) => old[k] !== undefined && old[k] !== t[k],
       )
     );
@@ -459,7 +461,7 @@ function MusicLibraryView({
               )
             }
           >
-            {tr("整理专辑")}
+            {tr("编辑专辑信息")}
           </button>
         )}
         {playableTracks.length > 0 && (
@@ -759,7 +761,17 @@ function MusicLibraryView({
               {tr("添加到队尾")}
             </button>
             <button className="btn" onClick={() => edit([menu])}>
-              {tr("整理曲目信息")}
+              {tr("编辑信息")}
+            </button>
+            <button
+              className="btn"
+              onClick={() => {
+                setLyricsTrack(menu);
+                setMenu(null);
+                setSaved("");
+              }}
+            >
+              {tr("获取歌词")}
             </button>
             <label>
               {tr("加入歌单")}
@@ -795,14 +807,24 @@ function MusicLibraryView({
         <MetadataEditor
           items={editing.items}
           album={editing.album}
-          songs={songs}
-          close={(message) => {
+          close={(message, nextGroup) => {
             setEditing(null);
             if (message) {
               setSaved(message);
-              setGroup(null);
-              setArtistAlbum(null);
+              if (nextGroup) {
+                if (artistAlbum) setArtistAlbum(nextGroup);
+                else if (group && tab === "专辑") setGroup(nextGroup);
+              }
             }
+          }}
+        />
+      )}
+      {lyricsTrack && (
+        <LyricsDialog
+          track={lyricsTrack}
+          close={(message) => {
+            setLyricsTrack(null);
+            if (message) setSaved(message);
           }}
         />
       )}
