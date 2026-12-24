@@ -1137,5 +1137,11 @@
   "兼容转码": "Compatible",
   "原分辨率 · H264 · AAC": "Original resolution · H264 · AAC",
   "转码播放失败，请重试或切换其他画质。": "Transcoded playback failed. Try again or switch quality.",
+  "影视刮削": "Video scraper",
+  "配置 TMDB API Key 与默认影视刮削语言。": "Configure TMDB API Key and default video scrape language.",
+  "前往 TMDB 申请 API Key": "Apply for a TMDB API Key",
+  "用于电影与剧集手动刮削（片名、简介、演职员、海报与背景图）。剧集也可免 Key 使用 TVMaze。": "Used for manual movie & TV scraping (titles, plots, cast, posters, backdrops). TV shows also work without a key via TVMaze.",
+  "已保存影视刮削配置。": "Saved video scraper configuration.",
+  "本产品使用 TMDB API，但未获得 TMDB 的认可或认证。": "This product uses the TMDB API but is not endorsed or certified by TMDB.",
   "切换兼容转码": "Switch to Compatible"
 }

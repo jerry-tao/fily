@@ -57,7 +57,9 @@ const titles: Record<string, Message> = {
   "/settings/listen": "监听地址",
   "/settings/media": "媒体来源",
   "/settings/music": "音乐来源",
+  "/settings/proxy": "网络代理",
   "/settings/schedules": "任务调度",
+  "/settings/scraper": "影视刮削",
   "/settings/sources": "照片来源",
 };
 

@@ -1,4 +1,4 @@
-import { Clock3, Database, FileClock, FolderCog, Globe, KeyRound, KeySquare, Network, ScanFace } from "lucide-react";
+import { Clock3, Database, FileClock, Film, FolderCog, Globe, KeyRound, KeySquare, Network, ScanFace } from "lucide-react";
 
 const entries = [
   // 内容库来源与识别（顺序与左侧导航「照片 → 媒体 → 音乐」一致）
@@ -19,6 +19,12 @@ const entries = [
     name: "媒体来源",
     description: "管理电影、剧集来源和扫描结果。",
     icon: FolderCog,
+  },
+  {
+    href: "/settings/scraper",
+    name: "影视刮削",
+    description: "配置 TMDB API Key 与默认影视刮削语言。",
+    icon: Film,
   },
   {
     href: "/settings/music",

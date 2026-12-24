@@ -205,7 +205,7 @@ export function MediaScrapeDialog({ data, close, onApplied }: Props) {
             <span>
               {tr("尚未配置 TMDB API Key，配置后可搜索电影与中文剧集信息。")}
             </span>
-            <Link className="btn" href="/settings/proxy" onClick={close}>
+            <Link className="btn" href="/settings/scraper" onClick={close}>
               <Settings size={14} />
               {tr("前往配置")}
             </Link>
