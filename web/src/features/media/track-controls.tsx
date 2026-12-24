@@ -279,7 +279,9 @@ export function TrackControls({
       ? primary.id
       : "";
   const activeAudio = selected ?? automatic;
+  const displayedAudio = activeAudio || primary?.id;
   const trackCount = audio.length;
+  const showAudio = trackCount > 1;
   const qualityOptions = useMemo(() => {
     const all = streams?.options ?? [];
     if (originUnsupported) {
@@ -290,7 +292,11 @@ export function TrackControls({
     return all.filter((opt) => opt.id !== "compatible" || quality === "compatible");
   }, [streams?.options, originUnsupported, quality]);
   const activeQuality = qualityOptions.find((opt) => opt.id === quality) ?? qualityOptions[0];
-  const showQuality = Boolean(onQualityChange && qualityOptions.length > 0 && streams?.transcodeAvailable);
+  const showQuality = Boolean(
+    onQualityChange &&
+      streams?.transcodeAvailable &&
+      (qualityOptions.length > 1 || transcoding),
+  );
   useEffect(() => () => engine.destroy(), [engine]);
   useEffect(() => {
     const native = (video as HTMLVideoElement & { audioTracks?: ArrayLike<{ enabled: boolean }> })
@@ -384,17 +390,19 @@ export function TrackControls({
             <Captions />
             <span>{tr("字幕")}</span>
           </button>
-          <button
-            type="button"
-            aria-label={tr("音轨")}
-            title={tr("音轨")}
-            aria-expanded={panel === "audio"}
-            data-active={!!activeAudio}
-            onClick={() => toggle("audio")}
-          >
-            <Languages />
-            <span>{tr("音轨")}</span>
-          </button>
+          {showAudio && (
+            <button
+              type="button"
+              aria-label={tr("音轨")}
+              title={tr("音轨")}
+              aria-expanded={panel === "audio"}
+              data-active={!!activeAudio}
+              onClick={() => toggle("audio")}
+            >
+              <Languages />
+              <span>{tr("音轨")}</span>
+            </button>
+          )}
         </div>,
         $controlsRight
       )}
@@ -449,27 +457,24 @@ export function TrackControls({
                 <button onClick={() => tracks.refetch()}>{tr("读取轨道失败，点击重试")}</button>
               ) : (
                 <div className="movie-track-options">
-                  <button
-                    aria-pressed={isSub ? !sub : !activeAudio}
-                    onClick={() => {
-                      if (isSub) setCaption("");
-                      else {
-                        setSelected("");
-                        setFailure("");
-                      }
-                    }}
-                  >
-                    {isSub ? tr("关闭字幕") : tr("原片直放")}
-                    <Check />
-                  </button>
+                  {isSub && (
+                    <button
+                      aria-pressed={!sub}
+                      onClick={() => setCaption("")}
+                    >
+                      {tr("关闭字幕")}
+                      <Check />
+                    </button>
+                  )}
                   {list.map((track, i) => (
                     <button
                       key={track.id}
-                      aria-pressed={track.id === (isSub ? sub?.id : activeAudio)}
+                      aria-pressed={track.id === (isSub ? sub?.id : displayedAudio)}
                       onClick={() => {
-                        if (isSub) setCaption(track.id);
-                        else {
-                          setSelected(track.id);
+                        if (isSub) {
+                          setCaption(track.id);
+                        } else {
+                          setSelected(track.id === primary?.id && !automatic ? "" : track.id);
                           setFailure("");
                         }
                       }}
