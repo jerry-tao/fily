@@ -21,6 +21,7 @@ const (
 type nfoTrack struct {
 	File        string  `xml:"file,attr"`
 	Number      int     `xml:"number,attr,omitempty"`
+	TrackNumber *string `xml:"tracknumber,omitempty"`
 	Title       *string `xml:"title"`
 	Artist      *string `xml:"artist"`
 	Album       *string `xml:"album"`
@@ -28,8 +29,23 @@ type nfoTrack struct {
 }
 
 type musicNFO struct {
-	XMLName xml.Name   `xml:"album"`
-	Tracks  []nfoTrack `xml:"tracks>track,omitempty"`
+	XMLName     xml.Name   `xml:"album"`
+	Title       *string    `xml:"title"`
+	AlbumArtist *string    `xml:"albumartist"`
+	Year        *string    `xml:"year"`
+	Genre       *string    `xml:"genre"`
+	Cover       *string    `xml:"cover"`
+	Tracks      []nfoTrack `xml:"tracks>track,omitempty"`
+}
+
+func nfoAlbumValue(trackOverride, albumOverride *string, base string) string {
+	if trackOverride != nil {
+		return *trackOverride
+	}
+	if albumOverride != nil {
+		return *albumOverride
+	}
+	return base
 }
 
 func nfoRelPath(audioPath string) string {
@@ -53,17 +69,25 @@ func (n musicNFO) entry(file string, number int) nfoTrack {
 }
 
 func (t nfoTrack) empty() bool {
-	return t.Title == nil && t.Artist == nil && t.Album == nil && t.AlbumArtist == nil
+	return t.TrackNumber == nil && t.Title == nil && t.Artist == nil && t.Album == nil && t.AlbumArtist == nil
 }
 
 func (n musicNFO) clone() musicNFO {
-	out := musicNFO{XMLName: xml.Name{Local: "album"}}
+	out := musicNFO{
+		XMLName:     xml.Name{Local: "album"},
+		Title:       cloneStrPtr(n.Title),
+		AlbumArtist: cloneStrPtr(n.AlbumArtist),
+		Year:        cloneStrPtr(n.Year),
+		Genre:       cloneStrPtr(n.Genre),
+		Cover:       cloneStrPtr(n.Cover),
+	}
 	if len(n.Tracks) > 0 {
 		out.Tracks = make([]nfoTrack, len(n.Tracks))
 		for i, t := range n.Tracks {
 			out.Tracks[i] = nfoTrack{
 				File:        t.File,
 				Number:      t.Number,
+				TrackNumber: cloneStrPtr(t.TrackNumber),
 				Title:       cloneStrPtr(t.Title),
 				Artist:      cloneStrPtr(t.Artist),
 				Album:       cloneStrPtr(t.Album),
@@ -181,11 +205,52 @@ func (n *musicNFO) upsertTrack(file string, number int, update func(*nfoTrack)) 
 	}
 }
 
-func patchMusicNFO(existing musicNFO, file string, cue bool, trackNumber int, baseValues map[string]string, changes tagChanges) musicNFO {
+func patchMusicNFO(existing musicNFO, file string, album bool, cue bool, trackNumber int, baseValues map[string]string, changes tagChanges) musicNFO {
 	next := existing.clone()
+	if album {
+		if v, ok := changes["album"]; ok {
+			applyNFOChange(&next.Title, v, baseValues["album"])
+			for i := range next.Tracks {
+				next.Tracks[i].Album = nil
+			}
+		}
+		if v, ok := changes["albumArtist"]; ok {
+			applyNFOChange(&next.AlbumArtist, v, baseValues["albumArtist"])
+			for i := range next.Tracks {
+				next.Tracks[i].AlbumArtist = nil
+			}
+		}
+		if v, ok := changes["year"]; ok {
+			applyNFOChange(&next.Year, v, baseValues["year"])
+		}
+		if v, ok := changes["genre"]; ok {
+			applyNFOChange(&next.Genre, v, baseValues["genre"])
+		}
+		if hasKey(changes, "title") || hasKey(changes, "artist") || hasKey(changes, "trackNumber") {
+			num := 0
+			if cue {
+				num = trackNumber
+			}
+			if !cue || num > 0 {
+				next.upsertTrack(file, num, func(tr *nfoTrack) {
+					if v, ok := changes["title"]; ok {
+						applyNFOChange(&tr.Title, v, baseValues["title"])
+					}
+					if v, ok := changes["artist"]; ok {
+						applyNFOChange(&tr.Artist, v, baseValues["artist"])
+					}
+					if v, ok := changes["trackNumber"]; ok {
+						applyNFOChange(&tr.TrackNumber, v, baseValues["trackNumber"])
+					}
+				})
+			}
+		}
+		next.Tracks = slices.DeleteFunc(next.Tracks, func(t nfoTrack) bool { return t.empty() })
+		return next
+	}
 	if !cue {
 		next.upsertTrack(file, 0, func(tr *nfoTrack) {
-			for _, k := range tagFields {
+			for _, k := range []string{"title", "artist", "album", "albumArtist", "trackNumber"} {
 				v, ok := changes[k]
 				if !ok {
 					continue
@@ -196,15 +261,17 @@ func patchMusicNFO(existing musicNFO, file string, cue bool, trackNumber int, ba
 				case "artist":
 					applyNFOChange(&tr.Artist, v, baseValues[k])
 				case "album":
-					applyNFOChange(&tr.Album, v, baseValues[k])
+					applyNFOChange(&tr.Album, v, nfoValue(next.Title, baseValues[k]))
 				case "albumArtist":
-					applyNFOChange(&tr.AlbumArtist, v, baseValues[k])
+					applyNFOChange(&tr.AlbumArtist, v, nfoValue(next.AlbumArtist, baseValues[k]))
+				case "trackNumber":
+					applyNFOChange(&tr.TrackNumber, v, baseValues[k])
 				}
 			}
 		})
 		return next
 	}
-	if _, hasAlbum := changes["album"]; hasAlbum || changes["albumArtist"] != nil || hasKey(changes, "albumArtist") {
+	if hasKey(changes, "album") || hasKey(changes, "albumArtist") {
 		next.upsertTrack(file, 0, func(tr *nfoTrack) {
 			for _, k := range []string{"album", "albumArtist"} {
 				v, ok := changes[k]
@@ -212,24 +279,27 @@ func patchMusicNFO(existing musicNFO, file string, cue bool, trackNumber int, ba
 					continue
 				}
 				if k == "album" {
-					applyNFOChange(&tr.Album, v, baseValues[k])
+					applyNFOChange(&tr.Album, v, nfoValue(next.Title, baseValues[k]))
 				} else {
-					applyNFOChange(&tr.AlbumArtist, v, baseValues[k])
+					applyNFOChange(&tr.AlbumArtist, v, nfoValue(next.AlbumArtist, baseValues[k]))
 				}
 			}
 		})
 	}
-	if trackNumber > 0 && (hasKey(changes, "title") || hasKey(changes, "artist")) {
+	if trackNumber > 0 && (hasKey(changes, "title") || hasKey(changes, "artist") || hasKey(changes, "trackNumber")) {
 		next.upsertTrack(file, trackNumber, func(tr *nfoTrack) {
-			for _, k := range []string{"title", "artist"} {
+			for _, k := range []string{"title", "artist", "trackNumber"} {
 				v, ok := changes[k]
 				if !ok {
 					continue
 				}
-				if k == "title" {
+				switch k {
+				case "title":
 					applyNFOChange(&tr.Title, v, baseValues[k])
-				} else {
+				case "artist":
 					applyNFOChange(&tr.Artist, v, baseValues[k])
+				case "trackNumber":
+					applyNFOChange(&tr.TrackNumber, v, baseValues[k])
 				}
 			}
 		})

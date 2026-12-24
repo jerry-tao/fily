@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -693,10 +694,46 @@ func (s *Service) commitStreamCache(f sourceFile, tmpName, target string) {
 		s.cache.trimLocked(target)
 	}
 }
+func serveCoverFile(w http.ResponseWriter, filePath string) (bool, error) {
+	file, e := os.Open(filePath)
+	if e != nil {
+		return false, nil
+	}
+	defer file.Close()
+	prefix := make([]byte, 512)
+	n, _ := file.Read(prefix)
+	mime := http.DetectContentType(prefix[:n])
+	if mime != "image/jpeg" && mime != "image/png" && mime != "image/webp" {
+		return false, nil
+	}
+	if _, e = file.Seek(0, io.SeekStart); e != nil {
+		return false, e
+	}
+	w.Header().Set("Content-Type", mime)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Cache-Control", "no-cache")
+	_, e = io.Copy(w, file)
+	return true, e
+}
+
 func (s *Service) Cover(w http.ResponseWriter, r *http.Request, id int) error {
 	f, err := s.file(id)
 	if err != nil {
 		return err
+	}
+	// Prefer explicit cover declared in album.nfo so user-edited covers override embedded tags.
+	if nfoPath, e := safePath(f.bucket.Location, nfoRelPath(f.row.Path)); e == nil {
+		if nfo, _, e := readMusicNFO(nfoPath); e == nil && nfo.Cover != nil {
+			coverName := strings.TrimSpace(*nfo.Cover)
+			if coverName != "" && path.Base(coverName) == coverName && !strings.ContainsAny(coverName, "/\\") {
+				coverRel := path.Join(path.Dir(f.row.Path), coverName)
+				if coverPath, e := safePath(f.bucket.Location, coverRel); e == nil {
+					if served, e := serveCoverFile(w, coverPath); served || e != nil {
+						return e
+					}
+				}
+			}
+		}
 	}
 	m, err := s.inspect(r.Context(), f)
 	if err != nil {
@@ -704,26 +741,9 @@ func (s *Service) Cover(w http.ResponseWriter, r *http.Request, id int) error {
 	}
 	if m.Picture < 0 {
 		for _, c := range diskCoverCandidates(f.bucket.Location, f.row.Path, f.path) {
-			file, e := os.Open(c.path)
-			if e != nil {
-				continue
-			}
-			prefix := make([]byte, 512)
-			n, _ := file.Read(prefix)
-			mime := http.DetectContentType(prefix[:n])
-			if mime != "image/jpeg" && mime != "image/png" {
-				file.Close()
-				continue
-			}
-			if _, e = file.Seek(0, io.SeekStart); e != nil {
-				file.Close()
+			if served, e := serveCoverFile(w, c.path); served || e != nil {
 				return e
 			}
-			w.Header().Set("Content-Type", mime)
-			w.Header().Set("X-Content-Type-Options", "nosniff")
-			_, e = io.Copy(w, file)
-			file.Close()
-			return e
 		}
 		return os.ErrNotExist
 	}

@@ -130,7 +130,11 @@ func (s *Service) BucketChanged(id int, indexed []string, changes fs.PathChanges
 		add := func(p string) {
 			name := strings.ToLower(path.Base(p))
 			if IsAudio(name) || strings.HasSuffix(name, ".cue") || strings.HasSuffix(name, ".lrc") || strings.HasSuffix(name, ".nfo") || isCoverName(name) {
-				dirs[path.Dir("/"+strings.TrimPrefix(p, "/"))] = true
+				d := path.Dir("/" + strings.TrimPrefix(p, "/"))
+				dirs[d] = true
+				if strings.HasSuffix(name, ".lrc") && strings.EqualFold(path.Base(d), lyricsDirName) {
+					dirs[path.Dir(d)] = true
+				}
 			}
 		}
 		for _, p := range indexed {

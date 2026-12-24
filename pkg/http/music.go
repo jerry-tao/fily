@@ -20,6 +20,7 @@ import (
 	"github.com/jerry-tao/fily/pkg/db"
 	"github.com/jerry-tao/fily/pkg/fs"
 	"github.com/jerry-tao/fily/pkg/music"
+	"github.com/jerry-tao/fily/pkg/scraper"
 )
 
 type accountContextKey struct{}
@@ -33,8 +34,10 @@ func musicResponse(w http.ResponseWriter, v any, err error) {
 	switch {
 	case errors.Is(err, music.ErrRepresentation):
 		code = 415
-	case errors.Is(err, sql.ErrNoRows), errors.Is(err, os.ErrNotExist):
+	case errors.Is(err, sql.ErrNoRows), errors.Is(err, os.ErrNotExist), errors.Is(err, scraper.ErrNotFound):
 		code = 404
+	case errors.Is(err, scraper.ErrRateLimited):
+		code = 429
 	case errors.Is(err, fs.ErrBucketOffline):
 		code = 409
 	case errors.Is(err, context.Canceled):
@@ -172,6 +175,67 @@ func NewMusicAPI(s *music.Service, store *db.MusicStore) http.Handler {
 			return
 		}
 		musicResponse(w, s.ApplyMetadata(r.Context(), account, input.Items), nil)
+	}).Methods("POST")
+	router.HandleFunc("/scrape/providers", func(w http.ResponseWriter, r *http.Request) {
+		musicResponse(w, s.ScraperProviders(), nil)
+	}).Methods("GET")
+	router.HandleFunc("/scrape/test", func(w http.ResponseWriter, r *http.Request) {
+		var input music.ScraperTestRequest
+		if r.ContentLength != 0 {
+			if !musicBody(w, r, &input) {
+				return
+			}
+		}
+		out, err := s.TestScrapers(r.Context(), input)
+		musicResponse(w, out, err)
+	}).Methods("POST")
+	router.HandleFunc("/scrape/search", func(w http.ResponseWriter, r *http.Request) {
+		var input music.ScrapeSearchRequest
+		if !musicBody(w, r, &input) {
+			return
+		}
+		out, err := s.ScrapeSearch(r.Context(), input)
+		musicResponse(w, out, err)
+	}).Methods("POST")
+	router.HandleFunc("/scrape/fetch", func(w http.ResponseWriter, r *http.Request) {
+		var input music.ScrapeFetchRequest
+		if !musicBody(w, r, &input) {
+			return
+		}
+		out, err := s.ScrapeFetch(r.Context(), input)
+		musicResponse(w, out, err)
+	}).Methods("POST")
+	router.HandleFunc("/lyrics/fetch", func(w http.ResponseWriter, r *http.Request) {
+		account, ok := r.Context().Value(accountContextKey{}).(int)
+		if !ok {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		var input music.LyricsFetchRequest
+		if !musicBody(w, r, &input) {
+			return
+		}
+		out, err := s.FetchLyrics(r.Context(), account, input)
+		musicResponse(w, out, err)
+	}).Methods("POST")
+	router.HandleFunc("/album/cover", func(w http.ResponseWriter, r *http.Request) {
+		account, ok := r.Context().Value(accountContextKey{}).(int)
+		if !ok {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		contentType, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
+		if contentType != "application/json" {
+			w.WriteHeader(http.StatusUnsupportedMediaType)
+			return
+		}
+		var input music.AlbumCoverRequest
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<20)).Decode(&input); err != nil {
+			ErrorResponse(ErrInvalidParam, w)
+			return
+		}
+		out, err := s.SaveAlbumCover(r.Context(), account, input)
+		musicResponse(w, out, err)
 	}).Methods("POST")
 	// Older clients can still manage directory-scoped sources.
 	router.HandleFunc("/source", func(w http.ResponseWriter, r *http.Request) {

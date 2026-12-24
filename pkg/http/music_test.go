@@ -2,6 +2,7 @@ package http
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -10,6 +11,9 @@ import (
 
 	"github.com/jerry-tao/fily/pkg/db"
 	"github.com/jerry-tao/fily/pkg/music"
+	"github.com/jerry-tao/fily/pkg/scraper"
+	"github.com/jerry-tao/fily/pkg/scraper/lrclib"
+	"github.com/jerry-tao/fily/pkg/scraper/musicbrainz"
 	"github.com/stretchr/testify/require"
 )
 
@@ -91,4 +95,85 @@ func TestMusicFilesRejectsInvalidRangeParams(t *testing.T) {
 		handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/Music/song.m4a?"+query, nil))
 		require.Equal(t, http.StatusBadRequest, w.Code, query)
 	}
+}
+
+type mockRoundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f mockRoundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func mockScraperClient(handler http.HandlerFunc) *http.Client {
+	return &http.Client{
+		Transport: mockRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+			w := httptest.NewRecorder()
+			handler(w, r)
+			return w.Result(), nil
+		}),
+	}
+}
+
+func TestMusicScrapeEndpoints(t *testing.T) {
+	mbClient := mockScraperClient(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/recording":
+			w.Write([]byte(`{"recordings":[{"id":"rec-1","title":"晴天","score":99,"artist-credit":[{"name":"周杰伦"}],"releases":[{"id":"rel-1","title":"叶惠美","status":"Official","date":"2003-07-31"}]}]}`))
+		case "/recording/rec-1":
+			w.Write([]byte(`{"id":"rec-1","title":"晴天","length":269000,"artist-credit":[{"name":"周杰伦"}],"releases":[{"id":"rel-1","title":"叶惠美","status":"Official","date":"2003-07-31","artist-credit":[{"name":"周杰伦"}]}]}`))
+		default:
+			http.NotFound(w, r)
+		}
+	})
+
+	lrcClient := mockScraperClient(func(w http.ResponseWriter, r *http.Request) {
+		http.NotFound(w, r)
+	})
+
+	database, err := db.Initialize(":memory:")
+	require.NoError(t, err)
+	defer database.Close()
+
+	s := music.New(t.TempDir(), database)
+	reg := scraper.NewRegistry()
+	require.NoError(t, reg.Register(musicbrainz.New(musicbrainz.Options{BaseURL: "https://mock.mb", HTTPClient: mbClient, MinInterval: 0})))
+	require.NoError(t, reg.Register(lrclib.New(lrclib.Options{BaseURL: "https://mock.lrc", HTTPClient: lrcClient})))
+	s.SetScrapers(reg)
+
+	api := NewMusicAPI(s, database.Music())
+
+	// 1. List providers.
+	w := httptest.NewRecorder()
+	api.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/scrape/providers", nil))
+	require.Equal(t, http.StatusOK, w.Code)
+	var providers []scraper.ProviderInfo
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &providers))
+	require.Len(t, providers, 2)
+
+	// 2. Search track candidates.
+	req := httptest.NewRequest(http.MethodPost, "/scrape/search", strings.NewReader(`{"title":"晴天","artist":"周杰伦"}`))
+	req.Header.Set("Content-Type", "application/json")
+	w = httptest.NewRecorder()
+	api.ServeHTTP(w, req)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	var searchRes music.ScrapeSearchResult
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &searchRes))
+	require.Len(t, searchRes.Candidates, 1)
+	require.Equal(t, "rec-1", searchRes.Candidates[0].ID)
+
+	// 3. Fetch track detail.
+	req = httptest.NewRequest(http.MethodPost, "/scrape/fetch", strings.NewReader(`{"providerId":"musicbrainz","id":"rec-1","kind":"track"}`))
+	req.Header.Set("Content-Type", "application/json")
+	w = httptest.NewRecorder()
+	api.ServeHTTP(w, req)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	var meta scraper.MusicMetadata
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &meta))
+	require.Equal(t, "晴天", meta.Title)
+	require.Equal(t, "叶惠美", meta.Album)
+
+	// 4. Lyrics fetch requires auth.
+	req = httptest.NewRequest(http.MethodPost, "/lyrics/fetch", strings.NewReader(`{"trackId":"1"}`))
+	req.Header.Set("Content-Type", "application/json")
+	w = httptest.NewRecorder()
+	api.ServeHTTP(w, req)
+	require.Equal(t, http.StatusUnauthorized, w.Code)
 }

@@ -136,16 +136,15 @@ func (s *Service) remember(account int, album bool, t *editTarget) EditPreview {
 
 func (s *Service) PreviewMetadata(ctx context.Context, account int, ids []string, album bool) []EditPreview {
 	var result []EditPreview
-	seen := map[int]bool{}
+	seen := map[string]bool{}
 	for _, id := range ids {
 		if ctx.Err() != nil {
 			break
 		}
-		num, _ := trackFileID(id)
-		if seen[num] {
+		if seen[id] {
 			continue
 		}
-		seen[num] = true
+		seen[id] = true
 		t, err := s.editTarget(ctx, id, album)
 		if err != nil {
 			result = append(result, EditPreview{TrackID: id, Error: editError(err)})
@@ -331,9 +330,25 @@ func (t *editTarget) findSheet() error {
 	return nil
 }
 
+var allEditFields = []string{"title", "artist", "album", "albumArtist", "year", "genre", "trackNumber"}
+
 func tagValue(m metadata, key string) string {
-	if key == "albumArtist" {
+	switch key {
+	case "albumArtist":
 		return first(m.Tags["album_artist"], m.Tags["albumartist"], m.Tags["album artist"])
+	case "year":
+		raw := first(m.Tags["year"], m.Tags["date"])
+		if len(raw) >= 4 {
+			return raw[:4]
+		}
+		return raw
+	case "genre":
+		return m.Tags["genre"]
+	case "trackNumber":
+		if n := ordinal(first(m.Tags["track"], m.Tags["tracknumber"])); n > 0 {
+			return strconv.Itoa(n)
+		}
+		return ""
 	}
 	return m.Tags[tagKeys[key]]
 }
@@ -347,19 +362,27 @@ func (t *editTarget) describe(track string, album bool) error {
 		if track != strconv.Itoa(a.row.ID) {
 			return errors.New("分轨已变化，请重新扫描")
 		}
-		for _, k := range tagFields {
+		for _, k := range allEditFields {
 			base := tagValue(t.meta, k)
 			t.baseValues[k] = base
-			if !album || k == "album" || k == "albumArtist" {
-				switch k {
-				case "title":
-					v[k] = nfoValue(fileNFO.Title, base)
-				case "artist":
-					v[k] = nfoValue(fileNFO.Artist, base)
-				case "album":
-					v[k] = nfoValue(fileNFO.Album, base)
-				case "albumArtist":
-					v[k] = nfoValue(fileNFO.AlbumArtist, base)
+			switch k {
+			case "title":
+				v[k] = nfoValue(fileNFO.Title, base)
+			case "artist":
+				v[k] = nfoValue(fileNFO.Artist, base)
+			case "album":
+				v[k] = nfoAlbumValue(fileNFO.Album, t.nfo.Title, base)
+			case "albumArtist":
+				v[k] = nfoAlbumValue(fileNFO.AlbumArtist, t.nfo.AlbumArtist, base)
+			case "trackNumber":
+				v[k] = nfoValue(fileNFO.TrackNumber, base)
+			case "year":
+				if album {
+					v[k] = nfoValue(t.nfo.Year, base)
+				}
+			case "genre":
+				if album {
+					v[k] = nfoValue(t.nfo.Genre, base)
 				}
 			}
 		}
@@ -372,7 +395,7 @@ func (t *editTarget) describe(track string, album bool) error {
 		}
 	} else {
 		matched := false
-		effCueArtist := nfoValue(fileNFO.AlbumArtist, t.sheet.Artist)
+		effCueArtist := nfoAlbumValue(fileNFO.AlbumArtist, t.nfo.AlbumArtist, t.sheet.Artist)
 		for _, c := range t.sheet.Tracks {
 			if c.Start >= t.meta.Duration {
 				return errors.New("CUE 分轨时间无效")
@@ -380,15 +403,15 @@ func (t *editTarget) describe(track string, album bool) error {
 			identity += fmt.Sprintf("/%d@%f", c.Number, c.Start)
 			if track == fmt.Sprintf("%d.%d", a.row.ID, c.Number) {
 				matched = true
-				if !album {
-					t.number = c.Number
-					nt := t.nfo.entry(a.row.Name, c.Number)
-					t.baseValues["title"], t.baseValues["artist"] = c.Title, c.Artist
-					v["title"] = nfoValue(nt.Title, c.Title)
-					v["artist"] = nfoValue(nt.Artist, c.Artist)
-					p.Fallback["artist"] = first(effCueArtist, t.meta.Tags["artist"])
-					p.Fallback["title"] = fmt.Sprintf("第 %d 首", c.Number)
-				}
+				t.number = c.Number
+				nt := t.nfo.entry(a.row.Name, c.Number)
+				t.baseValues["title"], t.baseValues["artist"] = c.Title, c.Artist
+				t.baseValues["trackNumber"] = strconv.Itoa(c.Number)
+				v["title"] = nfoValue(nt.Title, c.Title)
+				v["artist"] = nfoValue(nt.Artist, c.Artist)
+				v["trackNumber"] = nfoValue(nt.TrackNumber, strconv.Itoa(c.Number))
+				p.Fallback["artist"] = first(effCueArtist, t.meta.Tags["artist"])
+				p.Fallback["title"] = fmt.Sprintf("第 %d 首", c.Number)
 			}
 		}
 		if !matched {
@@ -397,8 +420,11 @@ func (t *editTarget) describe(track string, album bool) error {
 		if album {
 			p.Affected = len(t.sheet.Tracks)
 			t.baseValues["album"], t.baseValues["albumArtist"] = t.sheet.Album, t.sheet.Artist
-			v["album"] = nfoValue(fileNFO.Album, t.sheet.Album)
-			v["albumArtist"] = nfoValue(fileNFO.AlbumArtist, t.sheet.Artist)
+			t.baseValues["year"], t.baseValues["genre"] = tagValue(t.meta, "year"), tagValue(t.meta, "genre")
+			v["album"] = nfoAlbumValue(fileNFO.Album, t.nfo.Title, t.sheet.Album)
+			v["albumArtist"] = nfoAlbumValue(fileNFO.AlbumArtist, t.nfo.AlbumArtist, t.sheet.Artist)
+			v["year"] = nfoValue(t.nfo.Year, t.baseValues["year"])
+			v["genre"] = nfoValue(t.nfo.Genre, t.baseValues["genre"])
 			p.Fallback["album"], p.Fallback["albumArtist"] = tagValue(t.meta, "album"), tagValue(t.meta, "albumArtist")
 		}
 	}
@@ -408,16 +434,14 @@ func (t *editTarget) describe(track string, album bool) error {
 
 func (s *Service) ApplyMetadata(ctx context.Context, account int, items []EditItem) []EditResult {
 	var results []EditResult
-	count := map[int]int{}
+	count := map[string]int{}
 	for _, item := range items {
-		id, _ := trackFileID(item.TrackID)
-		count[id]++
+		count[item.TrackID]++
 	}
 	for _, item := range items {
-		id, _ := trackFileID(item.TrackID)
 		r := EditResult{TrackID: item.TrackID}
-		if count[id] > 1 {
-			r.Error = "同一文件只能提交一次"
+		if count[item.TrackID] > 1 {
+			r.Error = "同一曲目只能提交一次"
 		} else {
 			s.editMu.Lock()
 			err := s.applyOne(ctx, account, item, &r)
@@ -458,7 +482,8 @@ func (s *Service) applyOne(ctx context.Context, account int, item EditItem, r *E
 		return errors.New("音频或分轨结构已变化，请重新打开编辑器")
 	}
 	changes := tagChanges{}
-	for _, k := range tagFields {
+	sourceChanges := tagChanges{}
+	for _, k := range allEditFields {
 		v, ok := item.Changes[k]
 		if !ok {
 			continue
@@ -468,6 +493,9 @@ func (s *Service) applyOne(ctx context.Context, account int, item EditItem, r *E
 			want = *v
 		}
 		current, original := t.preview.Values[k], base.preview.Values[k]
+		if item.WriteSource && slices.Contains(tagFields, k) && t.baseValues[k] != want {
+			sourceChanges[k] = v
+		}
 		if original == want || current == want {
 			continue
 		}
@@ -485,21 +513,21 @@ func (s *Service) applyOne(ctx context.Context, account int, item EditItem, r *E
 		}
 		return errors.New("磁盘上的同一字段已更改")
 	}
-	if len(changes) > 0 {
-		if item.WriteSource {
-			if err = t.writeSource(ctx, s, account, changes); err != nil {
-				return err
-			}
-			// Re-resolve audio/CUE metadata after source modification so NFO publishing checks pass.
-			if !t.preview.Cue {
-				if updated, e := s.file(t.audio.row.ID); e == nil {
-					t.audio = updated
-				}
+	if item.WriteSource && len(sourceChanges) > 0 {
+		if err = t.writeSource(ctx, s, account, sourceChanges); err != nil {
+			return err
+		}
+		// Re-resolve audio/CUE metadata after source modification so NFO publishing checks pass.
+		if !t.preview.Cue {
+			if updated, e := s.file(t.audio.row.ID); e == nil {
+				t.audio = updated
 			}
 		}
+	}
+	if len(changes) > 0 {
 		existed := t.nfoExists
 		previous := t.nfoInfo
-		err = t.writeNFO(ctx, s, changes)
+		err = t.writeNFO(ctx, s, base.album, changes)
 		if audit.Enabled() {
 			action := "modify"
 			if !existed {
@@ -826,9 +854,9 @@ func (t *editTarget) verifyAudio(ctx context.Context, s *Service, name string, i
 	return nil
 }
 
-func (t *editTarget) writeNFO(ctx context.Context, s *Service, changes tagChanges) error {
+func (t *editTarget) writeNFO(ctx context.Context, s *Service, album bool, changes tagChanges) error {
 	a := t.audio
-	nextNFO := patchMusicNFO(t.nfo, a.row.Name, t.preview.Cue, t.number, t.baseValues, changes)
+	nextNFO := patchMusicNFO(t.nfo, a.row.Name, album, t.preview.Cue, t.number, t.baseValues, changes)
 	encoded, err := encodeMusicNFO(nextNFO)
 	if err != nil {
 		return err
@@ -917,20 +945,32 @@ func (t *editTarget) verifyNFO(parsed musicNFO, changes tagChanges) bool {
 			case "artist":
 				got = nfoValue(fileNFO.Artist, t.baseValues[k])
 			case "album":
-				got = nfoValue(fileNFO.Album, t.baseValues[k])
+				got = nfoAlbumValue(fileNFO.Album, parsed.Title, t.baseValues[k])
 			case "albumArtist":
-				got = nfoValue(fileNFO.AlbumArtist, t.baseValues[k])
+				got = nfoAlbumValue(fileNFO.AlbumArtist, parsed.AlbumArtist, t.baseValues[k])
+			case "year":
+				got = nfoValue(parsed.Year, t.baseValues[k])
+			case "genre":
+				got = nfoValue(parsed.Genre, t.baseValues[k])
+			case "trackNumber":
+				got = nfoValue(fileNFO.TrackNumber, t.baseValues[k])
 			}
 		} else {
 			switch k {
 			case "album":
-				got = nfoValue(fileNFO.Album, t.baseValues[k])
+				got = nfoAlbumValue(fileNFO.Album, parsed.Title, t.baseValues[k])
 			case "albumArtist":
-				got = nfoValue(fileNFO.AlbumArtist, t.baseValues[k])
+				got = nfoAlbumValue(fileNFO.AlbumArtist, parsed.AlbumArtist, t.baseValues[k])
+			case "year":
+				got = nfoValue(parsed.Year, t.baseValues[k])
+			case "genre":
+				got = nfoValue(parsed.Genre, t.baseValues[k])
 			case "title":
 				got = nfoValue(parsed.entry(t.audio.row.Name, t.number).Title, t.baseValues[k])
 			case "artist":
 				got = nfoValue(parsed.entry(t.audio.row.Name, t.number).Artist, t.baseValues[k])
+			case "trackNumber":
+				got = nfoValue(parsed.entry(t.audio.row.Name, t.number).TrackNumber, t.baseValues[k])
 			}
 		}
 		if got != want {
@@ -1002,11 +1042,7 @@ func (s *Service) refreshEdit(t *editTarget) ([]Track, error) {
 		return nil, err
 	}
 	cover := findDiskCover(a.bucket.Location, a.row.Path, a.path)
-	var lyrics string
-	rel := strings.TrimSuffix(a.row.Path, path.Ext(a.row.Path)) + ".lrc"
-	if _, e := safePath(a.bucket.Location, rel); e == nil {
-		lyrics = rel
-	}
+	lyrics := findDiskLyrics(a.bucket.Location, a.row.Path)
 	rec := makeRecord(a, m, sheet, nfo, cover, lyrics)
 	data, err := json.Marshal(rec)
 	if err != nil {

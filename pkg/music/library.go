@@ -22,6 +22,10 @@ import (
 
 	"github.com/jerry-tao/fily/pkg/db"
 	"github.com/jerry-tao/fily/pkg/fs"
+	"github.com/jerry-tao/fily/pkg/scraper"
+	"github.com/jerry-tao/fily/pkg/scraper/itunes"
+	"github.com/jerry-tao/fily/pkg/scraper/lrclib"
+	"github.com/jerry-tao/fily/pkg/scraper/musicbrainz"
 	"golang.org/x/text/encoding/simplifiedchinese"
 	"golang.org/x/text/encoding/unicode"
 )
@@ -35,14 +39,30 @@ type Service struct {
 	editMu   sync.Mutex
 	bases    map[string]editBase
 	indexMu  sync.Mutex
+	scrapers *scraper.Registry
 }
 
 func New(root string, database db.Database) *Service {
+	reg := scraper.NewRegistry()
+	_ = reg.Register(itunes.New())
+	_ = reg.Register(musicbrainz.New())
+	_ = reg.Register(lrclib.New())
 	return &Service{
 		database: database, store: database.Music(),
 		cache: newCache(filepath.Join(root, "cache", "music")),
 		scans: newScanQueue(), probes: make(chan struct{}, 3),
+		scrapers: reg,
 	}
+}
+
+// SetScrapers replaces the metadata/lyrics scraper registry (useful for custom configuration or tests).
+func (s *Service) SetScrapers(reg *scraper.Registry) {
+	s.editMu.Lock()
+	defer s.editMu.Unlock()
+	if reg == nil {
+		reg = scraper.NewRegistry()
+	}
+	s.scrapers = reg
 }
 
 type Track struct {
@@ -55,6 +75,8 @@ type Track struct {
 	Artist         string  `json:"artist"`
 	Album          string  `json:"album"`
 	AlbumArtist    string  `json:"albumArtist"`
+	Year           string  `json:"year,omitempty"`
+	Genre          string  `json:"genre,omitempty"`
 	Group          string  `json:"group"`
 	Disc           int     `json:"disc"`
 	Number         int     `json:"number"`
@@ -226,26 +248,29 @@ func makeRecord(f sourceFile, m metadata, cue cueSheet, nfo musicNFO, cover, lyr
 	fileNFO := nfo.entry(f.row.Name, 0)
 	var album, artist string
 	if isMultiCue {
-		effCueAlbum := nfoValue(fileNFO.Album, cue.Album)
-		effCueArtist := nfoValue(fileNFO.AlbumArtist, cue.Artist)
+		effCueAlbum := nfoAlbumValue(fileNFO.Album, nfo.Title, cue.Album)
+		effCueArtist := nfoAlbumValue(fileNFO.AlbumArtist, nfo.AlbumArtist, cue.Artist)
 		album = first(effCueAlbum, tags["album"])
 		artist = first(effCueArtist, tagValue(m, "albumArtist"))
 	} else {
-		album = nfoValue(fileNFO.Album, tags["album"])
-		artist = nfoValue(fileNFO.AlbumArtist, tagValue(m, "albumArtist"))
+		album = nfoAlbumValue(fileNFO.Album, nfo.Title, tags["album"])
+		artist = nfoAlbumValue(fileNFO.AlbumArtist, nfo.AlbumArtist, tagValue(m, "albumArtist"))
 		if cue.wholeFile() {
 			album = first(album, cue.Album)
 			artist = first(artist, cue.Artist)
 		}
 	}
+	effYear := nfoValue(nfo.Year, tagValue(m, "year"))
+	effGenre := nfoValue(nfo.Genre, tagValue(m, "genre"))
 	group := first(tags["musicbrainz_albumid"], strings.Join([]string{strconv.Itoa(f.bucket.ID), dir, artist, album, tags["edition"], tags["date"]}, " | "))
 	effTitle := nfoValue(fileNFO.Title, tags["title"])
 	effArtist := nfoValue(fileNFO.Artist, tags["artist"])
+	effNumber := ordinal(nfoValue(fileNFO.TrackNumber, first(tags["track"], tags["tracknumber"])))
 	t := Track{
 		FileID: f.row.ID, Bucket: f.bucket.Name, Path: f.row.Path, ID: fmt.Sprint(f.row.ID),
 		Title:  first(effTitle, strings.TrimSuffix(f.row.Name, path.Ext(f.row.Name))),
-		Artist: effArtist, Album: album, AlbumArtist: artist, Group: group,
-		Disc: disc, Number: ordinal(first(tags["track"], tags["tracknumber"])), End: m.Duration, Cover: m.Picture >= 0 || cover != "",
+		Artist: effArtist, Album: album, AlbumArtist: artist, Year: effYear, Genre: effGenre, Group: group,
+		Disc: disc, Number: effNumber, End: m.Duration, Cover: m.Picture >= 0 || cover != "",
 	}
 	rec := record{Meta: m, SourceVersion: f.version, CoverPath: cover, LyricsPath: lyrics}
 	if cue.wholeFile() {
@@ -260,14 +285,18 @@ func makeRecord(f sourceFile, m metadata, cue cueSheet, nfo musicNFO, cover, lyr
 		rec.Tracks = []Track{t}
 		return rec
 	}
-	effCueArtist := nfoValue(fileNFO.AlbumArtist, cue.Artist)
+	effCueArtist := nfoAlbumValue(fileNFO.AlbumArtist, nfo.AlbumArtist, cue.Artist)
 	for i, c := range cue.Tracks {
 		nt := nfo.entry(f.row.Name, c.Number)
 		ctTitle := nfoValue(nt.Title, c.Title)
 		ctArtist := nfoValue(nt.Artist, c.Artist)
+		ctNumber := ordinal(nfoValue(nt.TrackNumber, strconv.Itoa(c.Number)))
+		if ctNumber <= 0 {
+			ctNumber = c.Number
+		}
 		ct := t
 		ct.ID = fmt.Sprintf("%d.%d", t.FileID, c.Number)
-		ct.Number = c.Number
+		ct.Number = ctNumber
 		ct.Artist = first(ctArtist, effCueArtist, tags["artist"])
 		ct.GeneratedTitle = strings.TrimSpace(ctTitle) == ""
 		ct.Title = first(ctTitle, fmt.Sprintf("第 %d 首", c.Number))
@@ -341,7 +370,7 @@ func pickCue(target string, candidates []cueCandidate) cueCandidate {
 	return candidates[0]
 }
 
-var coverNames = []string{"cover.jpg", "cover.png", "folder.jpg", "folder.png"}
+var coverNames = []string{"cover.jpg", "cover.png", "cover.webp", "folder.jpg", "folder.png"}
 
 func isCoverName(name string) bool {
 	return slices.Contains(coverNames, strings.ToLower(name))
@@ -466,7 +495,20 @@ func (s *Service) scanBucket(ctx context.Context, id int, dirs []string, out *sc
 		return nil
 	}
 	extensions := append(AudioExtensions(), ".cue", ".lrc", ".nfo")
-	rows, err := s.store.Files(ctx, id, extensions, dirs)
+	queryDirs := dirs
+	if len(dirs) > 0 {
+		seen := make(map[string]bool, len(dirs)*2)
+		queryDirs = make([]string, 0, len(dirs)*2)
+		for _, d := range dirs {
+			for _, cand := range []string{d, path.Join(d, lyricsDirName)} {
+				if !seen[cand] {
+					seen[cand] = true
+					queryDirs = append(queryDirs, cand)
+				}
+			}
+		}
+	}
+	rows, err := s.store.Files(ctx, id, extensions, queryDirs)
 	if err != nil {
 		return err
 	}
@@ -561,7 +603,9 @@ func (s *Service) scanBucket(ctx context.Context, id int, dirs []string, out *sc
 				break
 			}
 		}
-		if l := byName[strings.TrimSuffix(row.Path, path.Ext(row.Path))+".lrc"]; l != nil {
+		if l := byName[lyricsRelPath(row.Path)]; l != nil {
+			side.lyrics = l.Path
+		} else if l := byName[legacyLyricsRelPath(row.Path)]; l != nil {
 			side.lyrics = l.Path
 		}
 		dn, loaded := nfoByDir[dir]
@@ -693,20 +737,31 @@ func (s *Service) Playback(ctx context.Context, id int, trackID string) (Playbac
 	}
 	t.Path = f.row.Path
 	t.Bucket = f.bucket.Name
-	side := first(rec.LyricsPath, strings.TrimSuffix(f.row.Path, path.Ext(f.row.Path))+".lrc")
 	trackLyrics := false
 	if t.ID != fmt.Sprint(id) && path.Base(t.Title) == t.Title && !strings.ContainsAny(t.Title, "/\\") {
-		if p, e := safePath(f.bucket.Location, path.Join(path.Dir(f.row.Path), t.Title+".lrc")); e == nil {
-			if data, e := readText(p); e == nil {
-				lyrics = data
-				trackLyrics = true
+		for _, rel := range []string{
+			path.Join(path.Dir(f.row.Path), lyricsDirName, t.Title+".lrc"),
+			path.Join(path.Dir(f.row.Path), t.Title+".lrc"),
+		} {
+			if p, e := safePath(f.bucket.Location, rel); e == nil {
+				if data, e := readText(p); e == nil {
+					lyrics = data
+					trackLyrics = true
+					break
+				}
 			}
 		}
 	}
 	if !trackLyrics {
-		if p, e := safePath(f.bucket.Location, side); e == nil {
-			if data, e := readText(p); e == nil {
-				lyrics = data
+		for _, rel := range []string{rec.LyricsPath, lyricsRelPath(f.row.Path), legacyLyricsRelPath(f.row.Path)} {
+			if rel == "" {
+				continue
+			}
+			if p, e := safePath(f.bucket.Location, rel); e == nil {
+				if data, e := readText(p); e == nil {
+					lyrics = data
+					break
+				}
 			}
 		}
 	}
