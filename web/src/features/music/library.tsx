@@ -218,7 +218,9 @@ function MusicLibraryView({
   if (grouped) {
     if (tab === "待整理") {
       const reviewGroups = new Set(
-        filtered.filter((t) => !t.album || !t.artist).map((t) => t.group),
+        filtered
+          .filter((t) => !t.album || !(t.artist || t.albumArtist))
+          .map((t) => t.group),
       );
       for (const t of filtered) {
         if (!reviewGroups.has(t.group)) continue;
@@ -569,10 +571,17 @@ function MusicLibraryView({
                   tab === "专辑"
                     ? items[0].albumArtist
                     : tab === "待整理"
-                      ? items[0].albumArtist ||
-                        (!items[0].album && albumFolderName(items[0])
-                          ? tr("未归档专辑")
-                          : "")
+                      ? [
+                          items.some((t) => !t.album) &&
+                          (items[0].album || albumFolderName(items[0]))
+                            ? tr("未归档专辑")
+                            : "",
+                          items.some((t) => !(t.artist || t.albumArtist))
+                            ? tr("未知艺术家")
+                            : items[0].albumArtist,
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")
                       : "",
                   tab === "艺术家"
                     ? tr("{0} 张专辑", new Set(items.map((t) => t.group)).size)
@@ -642,9 +651,10 @@ function MusicLibraryView({
                           : inArtistDetail
                             ? t?.album || tr("未归档专辑")
                             : tab === "专辑" || tab === "待整理" || inArtistAlbum
-                              ? t?.artist || t?.bucket
-                              : [t?.artist, t?.album].filter(Boolean).join(" · ") ||
-                                t?.bucket}
+                              ? t?.artist || t?.albumArtist || t?.bucket
+                              : [t?.artist || t?.albumArtist, t?.album]
+                                  .filter(Boolean)
+                                  .join(" · ") || t?.bucket}
                       </small>
                     </span>
                   </button>
