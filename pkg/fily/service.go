@@ -274,6 +274,16 @@ func (s *Service) startHTTPServer(addr string, staticFS iofs.FS, needsSetup bool
 	file := http.NewFileService(s.fs)
 	s.fileTransfers = file.Transfers()
 	api.RegisterFileTransfers(s.fileTransfers)
+	mobileBackup := http.NewMobileBackupService(s.fs, s.db, s.root)
+	mobileBackup.CleanupExpired(0)
+	_ = cron.UpdateTask(&cron.Job{
+		Name:     "cleanupMobileUploads",
+		Spec:     "@hourly",
+		LogLevel: -1,
+		Task:     func(log.Logger) { mobileBackup.CleanupExpired(0) },
+	})
+	httpService.Register("/api/mobile-backup/", s.auth.ProtectFileAPI(mobileBackup.BackupRoutes()))
+	httpService.Register("/api/uploads/", s.auth.ProtectFileAPI(mobileBackup.UploadRoutes()))
 	httpService.Register("/api/music/", s.auth.Protect(http.NewMusicAPI(s.music, s.db.Music())))
 	httpService.Register("/api/auth/", s.auth.Routes())
 	httpService.Register("/api/media/", s.auth.Protect(http.NewMediaAPI(s.media, s.bucketIndexing)))

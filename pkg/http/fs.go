@@ -379,6 +379,18 @@ func (s *FileService) handleUpload(request *http.Request, writer http.ResponseWr
 		return
 	}
 	defer part.Close()
+	if request.URL.Query().Get("mkdirp") == "1" {
+		if bucket, rel, ok := splitVirtualEntryPath(fileName); ok {
+			parentRel := path.Dir(rel)
+			if parentRel != "/" && parentRel != "." && parentRel != "" {
+				if err := s.fs.MkdirAll("/"+bucket+parentRel, 0o755); err != nil {
+					log.Error("mkdirp upload parent:", err)
+					writer.WriteHeader(http.StatusInternalServerError)
+					return
+				}
+			}
+		}
+	}
 	var targetFile fs.File
 	if request.URL.Query().Get("overwrite") == "1" {
 		targetFile, err = s.fs.Create(fileName)
