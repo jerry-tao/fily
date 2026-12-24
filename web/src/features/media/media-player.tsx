@@ -227,39 +227,41 @@ export function VideoPlayer({
       const art = new Artplayer({
         container: target,
         url: activeSrc,
-        type: isTranscode ? "m3u8" : "",
-        customType: isTranscode
+        ...(isTranscode
           ? {
-              m3u8(video: HTMLVideoElement, url: string, instanceArt: Artplayer) {
-                if (Hls?.isSupported()) {
-                  usedHlsStartPosition = restoreTime !== undefined;
-                  const hls = new Hls({
-                    startPosition: restoreTime ?? -1,
-                    maxBufferLength: 30,
-                    maxMaxBufferLength: 60,
-                  });
-                  hls.loadSource(url);
-                  hls.attachMedia(video);
-                  hls.on(Hls.Events.ERROR, (_event, data) => {
-                    if (data.fatal) {
-                      if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
-                        void reportError(MediaError.MEDIA_ERR_NETWORK);
-                      } else {
-                        void reportError(MediaError.MEDIA_ERR_DECODE);
+              type: "m3u8",
+              customType: {
+                m3u8(video: HTMLVideoElement, url: string, instanceArt: Artplayer) {
+                  if (Hls?.isSupported()) {
+                    usedHlsStartPosition = restoreTime !== undefined;
+                    const hls = new Hls({
+                      startPosition: restoreTime ?? -1,
+                      maxBufferLength: 30,
+                      maxMaxBufferLength: 60,
+                    });
+                    hls.loadSource(url);
+                    hls.attachMedia(video);
+                    hls.on(Hls.Events.ERROR, (_event, data) => {
+                      if (data.fatal) {
+                        if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
+                          void reportError(MediaError.MEDIA_ERR_NETWORK);
+                        } else {
+                          void reportError(MediaError.MEDIA_ERR_DECODE);
+                        }
                       }
-                    }
-                  });
-                  instanceArt.on("destroy", () => {
-                    hls.destroy();
-                  });
-                } else if (video.canPlayType("application/vnd.apple.mpegurl")) {
-                  video.src = url;
-                } else {
-                  void reportError(MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED);
-                }
+                    });
+                    instanceArt.on("destroy", () => {
+                      hls.destroy();
+                    });
+                  } else if (video.canPlayType("application/vnd.apple.mpegurl")) {
+                    video.src = url;
+                  } else {
+                    void reportError(MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED);
+                  }
+                },
               },
             }
-          : undefined,
+          : {}),
         lang: tr.locale === "en" ? "en" : "zh-cn",
         theme: "#a3d59c",
         cssVar: { "--art-border-radius": "12px" },
@@ -411,7 +413,8 @@ export function VideoPlayer({
       setInstance(art);
       art.video.setAttribute("aria-label", title);
       art.once("video:error", () => void reportError(art.video.error?.code));
-    }).catch(() => {
+    }).catch((err) => {
+      console.error("Failed to initialize video player:", err);
       if (!signal.aborted) setProblem("播放器加载失败，请重试。");
     });
 
