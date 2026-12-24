@@ -80,6 +80,8 @@ const config: NextConfig = staticExport ? {
         source: "/api/photos/sources/:id(\\d+)",
         destination: `${backend}/api/photos/sources/:id`,
       },
+      { source: "/api/mobile-backup/:path*", destination: `${backend}/api/mobile-backup/:path*` },
+      { source: "/api/uploads/:path*", destination: `${backend}/api/uploads/:path*` },
       { source: "/api/media/:path*", destination: `${backend}/api/media/:path*` },
       { source: "/api/music/:path*", destination: `${backend}/api/music/:path*` },
       { source: "/api/files/:id(\\d+)", destination: `${backend}/api/files/:id` },
