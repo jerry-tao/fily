@@ -127,6 +127,20 @@ var defaultSettings = map[string]*settings.Setting{
 			},
 		},
 	},
+	"Scraper": {
+		Version:     1,
+		Group:       "Scraper",
+		Description: "刮削与网络代理",
+		Items: []*settings.SettingItem{
+			{
+				Name:        "网络代理地址",
+				Key:         "proxy_url",
+				Type:        settings.SettingTypeString,
+				Value:       "",
+				Description: "可选，刮削元数据、歌词与封面时使用的 HTTP/SOCKS5 代理（如 http://127.0.0.1:7897），留空则直连或使用环境变量",
+			},
+		},
+	},
 	"Advanced": {
 		Version:     1,
 		Order:       settings.MaxOrder,

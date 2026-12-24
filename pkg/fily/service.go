@@ -26,6 +26,7 @@ import (
 	"github.com/jerry-tao/fily/pkg/photos"
 	"github.com/jerry-tao/fily/pkg/pprof"
 	"github.com/jerry-tao/fily/pkg/s3"
+	"github.com/jerry-tao/fily/pkg/scraper"
 	"github.com/jerry-tao/fily/pkg/settings"
 	"gopkg.in/natefinch/lumberjack.v2"
 )
@@ -285,6 +286,9 @@ func (s *Service) startHTTPServer(addr string, staticFS iofs.FS, needsSetup bool
 	if err := s.configureS3(); err != nil {
 		log.Error("start S3 server: ", err)
 	}
+	if err := s.configureScraper(); err != nil {
+		log.Error("configure scraper proxy: ", err)
+	}
 
 	return nil
 }
@@ -308,7 +312,20 @@ func (s *Service) onSettingUpdate() func(i ...interface{}) {
 				log.Error("configure S3 server: ", err)
 			}
 		}
+		if len(i) == 0 || i[0] == "Scraper" {
+			if err := s.configureScraper(); err != nil {
+				log.Error("configure scraper proxy: ", err)
+			}
+		}
 	}
+}
+
+func (s *Service) configureScraper() error {
+	st, err := settings.Get("Scraper")
+	if err != nil {
+		return nil
+	}
+	return scraper.SetProxyURL(st.String("proxy_url"))
 }
 
 func (s *Service) configureProfiling() error {
