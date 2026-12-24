@@ -41,13 +41,44 @@ type Stream struct {
 }
 
 func newStream(spec StreamSpec, context *Context, info *ProbeInfo) *Stream {
+	w, h, br := spec.Width, spec.Height, spec.Bitrate
+	if info != nil {
+		if w == 0 {
+			w = info.Width
+		}
+		if h == 0 {
+			h = info.Height
+		}
+		if br == 0 {
+			br = effectiveBitrate(info)
+		}
+	}
 	return &Stream{
 		spec:    spec,
 		probe:   info,
 		context: context,
 		format:  context.contextConfig.Format,
+		width:   w,
+		height:  h,
+		bitrate: br,
 		chunks:  map[int]*tsChunk{},
 	}
+}
+
+func (s *Stream) Spec() StreamSpec {
+	return s.spec
+}
+
+func (s *Stream) Width() int {
+	return s.width
+}
+
+func (s *Stream) Height() int {
+	return s.height
+}
+
+func (s *Stream) Bitrate() int {
+	return s.bitrate
 }
 
 func (s *Stream) TranscodeReason() string {
@@ -201,9 +232,25 @@ func (s *Stream) waitForChunk(index int) (io.ReadCloser, error) {
 	return chunk.open()
 }
 
+func (s *Stream) segmentDir() string {
+	name := strings.Map(func(r rune) rune {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_' {
+			return r
+		}
+		return '_'
+	}, s.spec.Name)
+	if name == "" {
+		name = "default"
+	}
+	return filepath.Join(s.context.contextConfig.TmpPath, name)
+}
+
 func (s *Stream) restartAtChunk(index int) (io.ReadCloser, error) {
 	s.stopProcess()
 	s.goal = index + s.context.contextConfig.MaxBuffer
+	if err := os.MkdirAll(s.segmentDir(), 0o700); err != nil {
+		return nil, err
+	}
 
 	args := s.buildFFMpegArgs(index, s.needTranscode(), s.context.contextConfig.Format, false)
 	restartCMD := exec.Command(s.context.contextConfig.FFMpegPath, args...)
@@ -226,11 +273,12 @@ func (s *Stream) restartAtChunk(index int) (io.ReadCloser, error) {
 	s.m.Unlock()
 
 	if err = restartCMD.Start(); err != nil {
+		c.finish("", err)
 		log.Println(err)
 		return nil, err
 	}
 
-	go s.monitorChunk(stdout, stderr)
+	go s.monitorChunk(stdout, stderr, restartCMD)
 	go s.monitorProcess(restartCMD)
 	s.cmd = restartCMD
 
@@ -250,10 +298,13 @@ func (s *Stream) needTranscode() bool {
 	if s.spec.Height > 0 && s.spec.Height != s.probe.Height {
 		return true
 	}
-	if s.spec.Bitrate > 0 && s.spec.Bitrate != s.bitrate {
-		return true
+	if s.spec.Bitrate > 0 {
+		srcBitrate := effectiveBitrate(s.probe)
+		if srcBitrate == 0 || s.spec.Bitrate < srcBitrate {
+			return true
+		}
 	}
-	if s.spec.Scale > 0 {
+	if s.spec.Scale > 0 && s.spec.Scale < 1 {
 		return true
 	}
 
@@ -285,8 +336,18 @@ func (s *Stream) resolveChunkID(line []byte) (int, string, error) {
 	return -1, "", ErrNoChunkID
 }
 
-func (s *Stream) monitorChunk(_ io.ReadCloser, stderr io.ReadCloser) {
+func (s *Stream) monitorChunk(_ io.ReadCloser, stderr io.ReadCloser, cmd *exec.Cmd) {
 	out := bufio.NewReader(stderr)
+	defer func() {
+		// Unblock any request waiting for a chunk if ffmpeg exited early.
+		s.m.Lock()
+		if s.cmd == cmd {
+			for _, chunk := range s.chunks {
+				chunk.finish("", ErrChunkAborted)
+			}
+		}
+		s.m.Unlock()
+	}()
 
 	for {
 		line, err := out.ReadBytes('\n')
@@ -315,16 +376,15 @@ func (s *Stream) monitorChunk(_ io.ReadCloser, stderr io.ReadCloser) {
 		chunk, ok := s.chunks[id]
 
 		if ok {
-			chunk.path = segment
 			log.Infof("chunk %d is ready with file:%s", id, segment)
-			close(chunk.done)
+			chunk.finish(segment, nil)
 		} else {
-			chunk = &tsChunk{id: id, path: segment, done: make(chan bool)}
+			chunk = &tsChunk{id: id, done: make(chan bool)}
 			s.chunks[id] = chunk
-			close(chunk.done)
+			chunk.finish(segment, nil)
 		}
-		if id >= s.goal {
-			err = suspendProcess(s.cmd.Process.Pid)
+		if id >= s.goal && cmd.Process != nil {
+			err = suspendProcess(cmd.Process.Pid)
 			// pause the process
 			if err != nil {
 				log.Error(err)

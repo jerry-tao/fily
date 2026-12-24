@@ -20,14 +20,18 @@ const (
 )
 
 var (
-	Origin          = StreamSpec{Name: "Origin", Width: 0, Height: 0, Force: false}
-	Compatible      = StreamSpec{Name: "Compatible", Width: 0, Height: 0, Force: true}
-	Resolution2160P = StreamSpec{Name: "2160P", Width: 3840, Height: 2160, Force: false}
-	Resolution1080P = StreamSpec{Name: "1080P", Width: 1920, Height: 1080, Force: false}
+	Origin             = StreamSpec{Name: "Origin", Width: 0, Height: 0, Force: false}
+	Compatible         = StreamSpec{Name: "Compatible", Width: 0, Height: 0, Force: true}
+	Resolution2160P    = StreamSpec{Name: "2160P", Width: 3840, Height: 2160, Force: false}
+	Resolution1080P    = StreamSpec{Name: "1080P", Width: 1920, Height: 1080, Force: false}
 	// TODO 10M 5M or 6M 3M
 	Resolution1080P10M = StreamSpec{Name: "1080P6M", Width: 1920, Height: 1080, Force: true, Bitrate: 10000000}
 	Resolution1080P5M  = StreamSpec{Name: "1080P3M", Width: 1920, Height: 1080, Force: true, Bitrate: 5000000}
+	Resolution1080P8M  = StreamSpec{Name: "1080P(8Mb)", Width: 1920, Height: 1080, Force: false, Bitrate: 8000000}
 	Resolution720P     = StreamSpec{Name: "720P", Width: 1280, Height: 720, Force: false}
+	Resolution720P4M   = StreamSpec{Name: "720P(4Mb)", Width: 1280, Height: 720, Force: false, Bitrate: 4000000}
+	Resolution540P     = StreamSpec{Name: "540P", Width: 960, Height: 540, Force: false}
+	Resolution540P2M   = StreamSpec{Name: "540P(2Mb)", Width: 960, Height: 540, Force: false, Bitrate: 2000000}
 	Resolution480P     = StreamSpec{Name: "480P", Width: 854, Height: 480, Force: false}
 	Scale75            = StreamSpec{Name: "Scale75", Scale: 0.75, Force: false}
 	Scale50            = StreamSpec{Name: "Scale50", Scale: 0.5, Force: false}
@@ -292,6 +296,10 @@ func (c *Context) ID() string {
 	return c.id
 }
 
+func (c *Context) Path() string {
+	return c.path
+}
+
 func (c *Context) ProbeInfo() *ProbeInfo {
 	return c.info
 }
@@ -305,8 +313,14 @@ const (
 type ListGenerator func(index int, stream *Stream) string
 
 func DefaultListGenerator(index int, stream *Stream) string {
-	// TODO bitrate w,d should not be empty
-	l := fmt.Sprintf("#EXT-X-STREAM-INF:BANDWIDTH=%d,RESOLUTION=%dx%d,CODECS=\"avc1.42e00a,mp4a.40.2\"\n", index*5000, stream.width, stream.height)
+	bw := stream.bitrate
+	if bw <= 0 {
+		bw = stream.spec.Bitrate
+	}
+	if bw <= 0 {
+		bw = (index + 1) * 5000
+	}
+	l := fmt.Sprintf("#EXT-X-STREAM-INF:BANDWIDTH=%d,RESOLUTION=%dx%d,CODECS=\"avc1.42e00a,mp4a.40.2\"\n", bw, stream.width, stream.height)
 	l = l + fmt.Sprintf("index.m3u8?spec=%s\n", stream.spec.Name)
 
 	return l
@@ -321,8 +335,30 @@ func fit(spec StreamSpec, info *ProbeInfo) bool {
 		return true
 	}
 
-	if spec.Width < info.Width {
+	if info == nil || info.Width <= 0 || info.Height <= 0 {
+		return false
+	}
+
+	srcLong := max(info.Width, info.Height)
+	srcShort := min(info.Width, info.Height)
+	targetLong := max(spec.Width, spec.Height)
+	targetShort := min(spec.Width, spec.Height)
+
+	if targetLong > 0 && srcLong > targetLong {
 		return true
+	}
+	if targetShort > 0 && srcShort > targetShort {
+		return true
+	}
+
+	// Same resolution tier: allow down-transcoding when target bitrate is lower than source.
+	if (targetLong > 0 && srcLong == targetLong) || (targetShort > 0 && srcShort == targetShort) {
+		if spec.Bitrate > 0 {
+			srcBitrate := effectiveBitrate(info)
+			if srcBitrate == 0 || srcBitrate > spec.Bitrate {
+				return true
+			}
+		}
 	}
 
 	return false
@@ -353,12 +389,12 @@ func (c *Context) checkAlive() {
 // H264 硬解硬编原始码率下降的很厉害。
 // This is not final.
 func adjustSpec(spec StreamSpec, info *ProbeInfo) StreamSpec {
-	if spec.Force && spec.Bitrate > 0 {
+	if spec.Force && spec.Bitrate > 0 && spec.Width == 0 && spec.Height == 0 && spec.Scale == 0 {
 		// they know what they are doing, we ignore the spec.
 		return spec
 	}
 
-	originBitrate := info.VideoBitrate
+	originBitrate := effectiveBitrate(info)
 
 	// try give it more bitrate if it's not h264
 	if info.VideoCodec != "h264" {
@@ -381,6 +417,21 @@ func adjustSpec(spec StreamSpec, info *ProbeInfo) StreamSpec {
 	case spec.Scale != 0:
 		spec.Width = int(float64(info.Width) * spec.Scale)
 		spec.Height = int(float64(info.Height) * spec.Scale)
+	case spec.Width != 0 && spec.Height != 0:
+		boxW, boxH := spec.Width, spec.Height
+		// Match portrait source orientation so 1080x1920 scales to 720x1280, not 406x720.
+		if info.Height > info.Width && boxW > boxH {
+			boxW, boxH = boxH, boxW
+		}
+		scaleW := float64(boxW) / float64(info.Width)
+		scaleH := float64(boxH) / float64(info.Height)
+		scale := min(scaleW, scaleH)
+		if scale > 1 {
+			scale = 1
+		}
+		spec.Scale = scale
+		spec.Width = int(float64(info.Width) * scale)
+		spec.Height = int(float64(info.Height) * scale)
 	case spec.Width != 0:
 		spec.Scale = float64(spec.Width) / float64(info.Width)
 		spec.Height = int(float64(info.Height) * spec.Scale)
@@ -397,8 +448,10 @@ func adjustSpec(spec StreamSpec, info *ProbeInfo) StreamSpec {
 		spec.Width++
 	}
 
-	ratio := (float64(spec.Width) / float64(info.Width)) * (float64(spec.Height) / float64(info.Height))
-	spec.Bitrate = int(ratio * float64(originBitrate))
+	if spec.Bitrate == 0 {
+		ratio := (float64(spec.Width) / float64(info.Width)) * (float64(spec.Height) / float64(info.Height))
+		spec.Bitrate = int(ratio * float64(originBitrate))
+	}
 
 	return spec
 }

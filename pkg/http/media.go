@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"mime"
 	"net/http"
 	"os"
@@ -139,6 +141,41 @@ func NewMediaAPI(s *media.Service, indexing func(int) bool) http.Handler {
 		tracks, err := s.Tracks(r.Context(), r.PathValue("id"))
 		mediaResult(w, tracks, err)
 	})
+	m.HandleFunc("GET /items/{id}/streams", func(w http.ResponseWriter, r *http.Request) {
+		streams, err := s.Streams(r.PathValue("id"))
+		mediaResult(w, streams, err)
+	})
+	m.HandleFunc("GET /items/{id}/hls/{quality}/index.m3u8", func(w http.ResponseWriter, r *http.Request) {
+		data, err := s.HLSPlaylist(r.PathValue("id"), r.PathValue("quality"), func(ctxID string, index int) string {
+			return fmt.Sprintf("ts/%s/%d.ts", ctxID, index)
+		})
+		if err != nil {
+			mediaResult(w, nil, err)
+			return
+		}
+		w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
+		w.Header().Set("Cache-Control", "private, no-store")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		_, _ = w.Write(data)
+	})
+	m.HandleFunc("GET /items/{id}/hls/{quality}/ts/{ctx}/{segment}", func(w http.ResponseWriter, r *http.Request) {
+		seg := strings.TrimSuffix(r.PathValue("segment"), ".ts")
+		index, err := strconv.Atoi(seg)
+		if err != nil || index < 0 {
+			mediaResult(w, nil, media.ErrSession)
+			return
+		}
+		chunk, err := s.HLSChunk(r.PathValue("id"), r.PathValue("ctx"), r.PathValue("quality"), index)
+		if err != nil {
+			mediaResult(w, nil, err)
+			return
+		}
+		defer chunk.Close()
+		w.Header().Set("Content-Type", "video/MP2T")
+		w.Header().Set("Cache-Control", "private, no-store")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		_, _ = io.Copy(w, chunk)
+	})
 	m.HandleFunc("GET /items/{id}/tracks/{key}", func(w http.ResponseWriter, r *http.Request) {
 		start, err := strconv.Atoi(r.URL.Query().Get("start"))
 		if err != nil {
@@ -216,7 +253,7 @@ func mediaResult(w http.ResponseWriter, value any, err error) {
 	}
 	code := 500
 	switch {
-	case errors.Is(err, media.ErrTrack), errors.Is(err, media.ErrNotPlayable), errors.Is(err, scraper.ErrNotConfigured):
+	case errors.Is(err, media.ErrTrack), errors.Is(err, media.ErrQuality), errors.Is(err, media.ErrNotPlayable), errors.Is(err, scraper.ErrNotConfigured):
 		code = 400
 	case errors.Is(err, scraper.ErrUnauthorized):
 		code = 401
@@ -224,11 +261,11 @@ func mediaResult(w http.ResponseWriter, value any, err error) {
 		code = 422
 	case errors.Is(err, scraper.ErrRateLimited):
 		code = 429
-	case errors.Is(err, sql.ErrNoRows), errors.Is(err, os.ErrNotExist), errors.Is(err, scraper.ErrNotFound):
+	case errors.Is(err, sql.ErrNoRows), errors.Is(err, os.ErrNotExist), errors.Is(err, scraper.ErrNotFound), errors.Is(err, media.ErrSession):
 		code = 404
 	case errors.Is(err, os.ErrPermission):
 		code = 403
-	case errors.Is(err, media.ErrOffline):
+	case errors.Is(err, media.ErrOffline), errors.Is(err, media.ErrTranscodeUnavailable):
 		code = 503
 	}
 	jsonResponse(code, Error{Code: code, Err: err.Error()}, w)

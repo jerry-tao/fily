@@ -12,12 +12,14 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"unicode"
 
 	"github.com/jerry-tao/fily/pkg/audit"
 	"github.com/jerry-tao/fily/pkg/fs"
 	"github.com/jerry-tao/fily/pkg/log"
+	"github.com/jerry-tao/fily/pkg/video"
 )
 
 func NewFileService(fs fs.FileSystem) *FileService {
@@ -27,6 +29,8 @@ func NewFileService(fs fs.FileSystem) *FileService {
 type FileService struct {
 	fs        fs.FileSystem
 	transfers *FileTransferManager
+	vsOnce    sync.Once
+	vs        *video.Service
 }
 
 func (s *FileService) Transfers() *FileTransferManager {
@@ -86,6 +90,15 @@ func (s *FileService) GetFile(writer http.ResponseWriter, request *http.Request)
 		return
 	case "tracks":
 		s.servePreviewTracks(writer, request, fileStat)
+		return
+	case "streams":
+		s.servePreviewStreams(writer, request, fileStat)
+		return
+	case "hls":
+		s.servePreviewHLS(writer, request, fileStat)
+		return
+	case "ts":
+		s.servePreviewTS(writer, request, fileStat)
 		return
 	}
 	file, err := s.fs.Open(path)

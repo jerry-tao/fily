@@ -1,11 +1,61 @@
 import { useTranslation, type Translator } from "@/i18n/provider";
 import type Artplayer from "artplayer";
 import { useQuery } from "@tanstack/react-query";
-import { Check, Captions, Languages, X } from "lucide-react";
+import { Check, Captions, Languages, SlidersHorizontal, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { fetchResponse, request } from "@/lib/api-client";
 import { TrackAudio } from "./track-audio";
+
+export type StreamOption = {
+  id: string;
+  label: string;
+  width?: number;
+  height?: number;
+  bitrate?: number;
+  direct?: boolean;
+};
+
+export type StreamCatalog = {
+  width?: number;
+  height?: number;
+  bitrate?: number;
+  videoCodec?: string;
+  audioCodec?: string;
+  duration?: number;
+  transcodeAvailable: boolean;
+  options: StreamOption[];
+};
+
+function formatBitrate(bps?: number) {
+  if (!bps || bps <= 0) return "";
+  const mbps = bps / 1_000_000;
+  return mbps >= 1 ? `${mbps >= 10 ? mbps.toFixed(0) : mbps.toFixed(1).replace(/\.0$/, "")} Mb` : `${Math.round(bps / 1000)} Kb`;
+}
+
+function qualityDetail(option: StreamOption, catalog: StreamCatalog | undefined, tr: Translator) {
+  if (option.direct) {
+    const parts: string[] = [];
+    if (option.width && option.height) parts.push(`${option.width}×${option.height}`);
+    const br = formatBitrate(option.bitrate);
+    if (br) parts.push(br);
+    if (catalog?.videoCodec) parts.push(catalog.videoCodec.toUpperCase());
+    return parts.length ? parts.join(" · ") : tr("原片直放");
+  }
+  if (option.id === "compatible") {
+    return tr("原分辨率 · H264 · AAC");
+  }
+  const parts: string[] = [];
+  if (option.width && option.height) parts.push(`${option.width}×${option.height}`);
+  parts.push("H264", "AAC");
+  return parts.join(" · ");
+}
+
+function qualityTitle(option: StreamOption, tr: Translator) {
+  if (option.direct) return tr("原画");
+  if (option.id === "compatible") return tr("兼容转码");
+  return option.label;
+}
 
 function trackDataUrl(tracksUrl: string, key: string) {
   return tracksUrl.includes("?")
@@ -30,7 +80,7 @@ type Track = {
   bitmap?: boolean;
 };
 type Cue = { at: number; end: number; text?: string; png?: string };
-type Panel = "audio" | "subtitle";
+type Panel = "audio" | "subtitle" | "quality";
 const languages: Record<string, string> = {
   chi: "中文",
   zho: "中文",
@@ -176,7 +226,19 @@ function CaptionLayer({
   );
 }
 
-export function TrackControls({ art, tracksUrl }: { art: Artplayer; tracksUrl: string }) {
+export function TrackControls({
+  art,
+  tracksUrl,
+  streams,
+  quality = "origin",
+  onQualityChange,
+}: {
+  art: Artplayer;
+  tracksUrl: string;
+  streams?: StreamCatalog;
+  quality?: string;
+  onQualityChange?: (quality: string) => void;
+}) {
   const tr = useTranslation();
   const video = art.video;
   const { $controlsRight, $player } = art.template;
@@ -204,7 +266,9 @@ export function TrackControls({ art, tracksUrl }: { art: Artplayer; tracksUrl: s
       : subtitles.find((t) => t.id === caption);
   const primary = audio.find((t) => t.default) ?? audio[0];
   const codec = primary?.codec;
+  const transcoding = quality !== "origin";
   const automatic =
+    !transcoding &&
     primary &&
     (codec === "dts" ||
       codec === "truehd" ||
@@ -214,6 +278,9 @@ export function TrackControls({ art, tracksUrl }: { art: Artplayer; tracksUrl: s
       : "";
   const activeAudio = selected ?? automatic;
   const trackCount = audio.length;
+  const qualityOptions = streams?.options ?? [];
+  const activeQuality = qualityOptions.find((opt) => opt.id === quality) ?? qualityOptions[0];
+  const showQuality = Boolean(onQualityChange && qualityOptions.length > 1);
   useEffect(() => () => engine.destroy(), [engine]);
   useEffect(() => {
     const native = (video as HTMLVideoElement & { audioTracks?: ArrayLike<{ enabled: boolean }> })
@@ -277,11 +344,25 @@ export function TrackControls({ art, tracksUrl }: { art: Artplayer; tracksUrl: s
     setPanel(panel === which ? null : which);
   }
   const isSub = panel === "subtitle";
+  const isQuality = panel === "quality";
   const list = isSub ? subtitles : audio;
   return (
     <>
       {createPortal(
         <div className="movie-track-buttons" ref={buttons}>
+          {showQuality && activeQuality && (
+            <button
+              type="button"
+              aria-label={tr("画质")}
+              title={tr("画质")}
+              aria-expanded={isQuality}
+              data-active={transcoding}
+              onClick={() => toggle("quality")}
+            >
+              <SlidersHorizontal />
+              <span>{qualityTitle(activeQuality, tr)}</span>
+            </button>
+          )}
           <button
             type="button"
             aria-label={tr("字幕")}
@@ -321,19 +402,38 @@ export function TrackControls({ art, tracksUrl }: { art: Artplayer; tracksUrl: s
             <div
               ref={root}
               role="dialog"
-              aria-label={isSub ? tr("字幕设置") : tr("选择音轨")}
+              aria-label={isQuality ? tr("画质选择") : isSub ? tr("字幕设置") : tr("选择音轨")}
               className="movie-track-panel"
               onKeyDown={(e) => {
                 if (e.key !== "Escape") e.stopPropagation();
               }}
             >
               <header>
-                <strong>{isSub ? tr("字幕") : tr("音轨")}</strong>
+                <strong>{isQuality ? tr("画质") : isSub ? tr("字幕") : tr("音轨")}</strong>
                 <button aria-label={tr("关闭面板")} onClick={() => setPanel(null)}>
                   <X size={18} />
                 </button>
               </header>
-              {tracks.isPending ? (
+              {isQuality ? (
+                <div className="movie-track-options">
+                  {qualityOptions.map((option) => (
+                    <button
+                      key={option.id}
+                      aria-pressed={option.id === quality}
+                      onClick={() => {
+                        setPanel(null);
+                        if (option.id !== quality) onQualityChange?.(option.id);
+                      }}
+                    >
+                      <span>
+                        <strong>{qualityTitle(option, tr)}</strong>
+                        <small>{qualityDetail(option, streams, tr)}</small>
+                      </span>
+                      <Check />
+                    </button>
+                  ))}
+                </div>
+              ) : tracks.isPending ? (
                 <p>{tr("正在读取轨道…")}</p>
               ) : tracks.isError ? (
                 <button onClick={() => tracks.refetch()}>{tr("读取轨道失败，点击重试")}</button>

@@ -33,6 +33,7 @@ func (s *Stream) buildFFMpegArgs(start int, transcode bool, format string, pipe 
 	}
 
 	args = append(args, "-i", s.context.path)
+	args = append(args, "-map", "0:v:0", "-map", "0:a:0?")
 	args = append(args, "-y", "-copyts", "-fflags", "+genpts")
 	// args = append(args, "-start_at_zero")
 	if format == FormatHLS {
@@ -42,17 +43,30 @@ func (s *Stream) buildFFMpegArgs(start int, transcode bool, format string, pipe 
 		args = append(args, "-c", "copy")
 	} else {
 		// if transcode, we only support h264 and aac
+		encoderArgs := hwAccel.encoderArgs
+		if s.spec.Bitrate > 0 && hwAccel.codec == HWAccelVTB {
+			// Prefer target bitrate over constant-quality -q:v on VideoToolbox.
+			encoderArgs = []string{"h264_videotoolbox"}
+		}
 		args = append(args, "-c:v")
-		args = append(args, hwAccel.encoderArgs...)
+		args = append(args, encoderArgs...)
 
 		if s.spec.Bitrate > 0 {
-			args = append(args, "-b:v", strconv.Itoa(int(float64(s.spec.Bitrate)*hwAccel.encodeFactor)))
+			bitrate := s.spec.Bitrate
+			maxrate := bitrate * 5 / 4
+			bufsize := bitrate * 2
+			args = append(args,
+				"-b:v", strconv.Itoa(bitrate),
+				"-maxrate", strconv.Itoa(maxrate),
+				"-bufsize", strconv.Itoa(bufsize),
+			)
 		}
 
-		args = append(args, "-c:a", "aac")
-		if s.spec.Width > 0 {
-			// if width>0, we must set height already
+		args = append(args, "-c:a", "aac", "-ac", "2", "-b:a", "128k")
+		if s.spec.Width > 0 && s.spec.Height > 0 {
 			args = append(args, hwAccel.scaleArgs(s.spec.Width, s.spec.Height)...)
+		} else if hwAccel.codec == HWAccelNone {
+			args = append(args, "-pix_fmt", "yuv420p")
 		}
 	}
 
@@ -74,19 +88,20 @@ func (s *Stream) buildFFMpegArgs(start int, transcode bool, format string, pipe 
 }
 
 func (s *Stream) buildHLSArgs(start int, transcode bool) []string {
+	dir := s.segmentDir()
 	args := []string{
 		"-max_delay", "5000000",
 		"-avoid_negative_ts", "disabled",
 		"-f", "segment",
 		"-segment_format", "mpegts",
-		"-segment_list", filepath.Join(s.context.contextConfig.TmpPath, "index.m3u8"),
+		"-segment_list", filepath.Join(dir, "index.m3u8"),
 		"-segment_list_type", "m3u8",
 		"-segment_time", formatTime(s.context.contextConfig.ChunkDuration),
 		"-segment_start_number", strconv.Itoa(start),
 		"-break_non_keyframes", "1",
 		"-individual_header_trailer", "0",
 		"-write_header_trailer", "0",
-		filepath.Join(s.context.contextConfig.TmpPath, "%d.ts"),
+		filepath.Join(dir, "%d.ts"),
 	}
 	if transcode {
 		args = append(args, "-force_key_frames", "expr:gte(t,n_forced*3)")

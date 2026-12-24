@@ -19,6 +19,7 @@ import (
 	"github.com/jerry-tao/fily/pkg/scraper"
 	"github.com/jerry-tao/fily/pkg/scraper/tmdb"
 	"github.com/jerry-tao/fily/pkg/scraper/tvmaze"
+	"github.com/jerry-tao/fily/pkg/video"
 	"net/http"
 )
 
@@ -26,6 +27,7 @@ var ErrOffline = errors.New("媒体来源离线或目录身份已变化")
 var ErrOverlap = errors.New("与已有媒体来源重叠")
 
 type Service struct {
+	dataRoot           string
 	db                 *sql.DB
 	buckets            db.Database
 	requestBucketIndex func(int) error
@@ -34,6 +36,8 @@ type Service struct {
 	scrapers           *scraper.Registry
 	downloadClient     *http.Client
 	posterSlots        chan struct{}
+	vsOnce             sync.Once
+	vs                 *video.Service
 	mu                 sync.Mutex
 	// A nil set requests the whole source. Otherwise rescan these top-level folders.
 	snapshots map[int]directorySnapshot
@@ -55,7 +59,7 @@ func New(root string, buckets db.Database, requestBucketIndex func(int) error) (
 	_ = reg.Register(tmdb.New())
 	_ = reg.Register(tvmaze.New())
 	s := &Service{
-		db: catalog, buckets: buckets, requestBucketIndex: requestBucketIndex,
+		dataRoot: root, db: catalog, buckets: buckets, requestBucketIndex: requestBucketIndex,
 		scrapers: reg,
 		snapshots: make(map[int]directorySnapshot), pending: make(map[int]map[string]bool),
 		posterSlots: make(chan struct{}, 2), wake: make(chan struct{}, 1), cancel: cancel, done: make(chan struct{}),
@@ -69,7 +73,14 @@ func New(root string, buckets db.Database, requestBucketIndex func(int) error) (
 	go s.work(ctx)
 	return s, nil
 }
-func (s *Service) Close() error { s.cancel(); <-s.done; return s.db.Close() }
+func (s *Service) Close() error {
+	s.cancel()
+	<-s.done
+	if s.vs != nil {
+		_ = s.vs.Stop()
+	}
+	return s.db.Close()
+}
 
 func within(root, file string) bool {
 	rel, err := filepath.Rel(root, file)

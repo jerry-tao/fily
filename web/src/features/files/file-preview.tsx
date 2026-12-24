@@ -102,6 +102,8 @@ export function FilePreview({
           key={src}
           src={src}
           tracksUrl={original + "?preview=tracks"}
+          streamsUrl={original + "?preview=streams"}
+          hlsUrl={(quality) => original + "?preview=hls&quality=" + encodeURIComponent(quality)}
           title={file.name}
           missingMessage="文件已不存在，请刷新目录。"
         />

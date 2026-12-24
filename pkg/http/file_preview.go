@@ -2,9 +2,11 @@ package http
 
 import (
 	"bytes"
+	"fmt"
 	"io"
 	"mime"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -19,6 +21,7 @@ import (
 	"github.com/jerry-tao/fily/pkg/media"
 	"github.com/jerry-tao/fily/pkg/music"
 	"github.com/jerry-tao/fily/pkg/photos"
+	"github.com/jerry-tao/fily/pkg/video"
 	textunicode "golang.org/x/text/encoding/unicode"
 	"golang.org/x/text/transform"
 )
@@ -230,6 +233,92 @@ func (s *FileService) servePreviewTracks(w http.ResponseWriter, r *http.Request,
 	w.Header().Set("Cache-Control", "private, no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	_, _ = w.Write(data)
+}
+
+func (s *FileService) videoService() *video.Service {
+	s.vsOnce.Do(func() {
+		vs, err := media.NewVideoService(filepath.Join(os.TempDir(), "fily-preview-transcode"))
+		if err == nil {
+			s.vs = vs
+		}
+	})
+	return s.vs
+}
+
+func (s *FileService) resolvePreviewVideoPath(w http.ResponseWriter, r *http.Request, info fs.FileInfo) (string, bool) {
+	if r.Method != http.MethodGet {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return "", false
+	}
+	if !info.Mode().IsRegular() || !strings.HasPrefix(previewFor(info.Name()).mediaType, "video/") {
+		w.WriteHeader(http.StatusUnsupportedMediaType)
+		return "", false
+	}
+	absPath := info.AbsPath()
+	if absPath == "" {
+		w.WriteHeader(http.StatusUnsupportedMediaType)
+		return "", false
+	}
+	observed, err := os.Lstat(absPath)
+	if err != nil {
+		mediaResult(w, nil, err)
+		return "", false
+	}
+	if !observed.Mode().IsRegular() {
+		w.WriteHeader(http.StatusUnsupportedMediaType)
+		return "", false
+	}
+	return absPath, true
+}
+
+func (s *FileService) servePreviewStreams(w http.ResponseWriter, r *http.Request, info fs.FileInfo) {
+	absPath, ok := s.resolvePreviewVideoPath(w, r, info)
+	if !ok {
+		return
+	}
+	mediaResult(w, media.StreamsFromFile(s.videoService(), absPath), nil)
+}
+
+func (s *FileService) servePreviewHLS(w http.ResponseWriter, r *http.Request, info fs.FileInfo) {
+	absPath, ok := s.resolvePreviewVideoPath(w, r, info)
+	if !ok {
+		return
+	}
+	quality := r.URL.Query().Get("quality")
+	data, err := media.StartHLSFromFile(s.videoService(), absPath, quality, func(ctxID string, index int) string {
+		return fmt.Sprintf("?preview=ts&quality=%s&ctx=%s&index=%d", url.QueryEscape(quality), url.QueryEscape(ctxID), index)
+	})
+	if err != nil {
+		mediaResult(w, nil, err)
+		return
+	}
+	w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
+	w.Header().Set("Cache-Control", "private, no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	_, _ = w.Write(data)
+}
+
+func (s *FileService) servePreviewTS(w http.ResponseWriter, r *http.Request, info fs.FileInfo) {
+	absPath, ok := s.resolvePreviewVideoPath(w, r, info)
+	if !ok {
+		return
+	}
+	q := r.URL.Query()
+	index, err := strconv.Atoi(q.Get("index"))
+	if err != nil || index < 0 {
+		mediaResult(w, nil, media.ErrSession)
+		return
+	}
+	chunk, err := media.HLSChunkFromFile(s.videoService(), absPath, q.Get("ctx"), q.Get("quality"), index)
+	if err != nil {
+		mediaResult(w, nil, err)
+		return
+	}
+	defer chunk.Close()
+	w.Header().Set("Content-Type", "video/MP2T")
+	w.Header().Set("Cache-Control", "private, no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	_, _ = io.Copy(w, chunk)
 }
 
 func setPreviewHeaders(w http.ResponseWriter, name, mediaType string) {

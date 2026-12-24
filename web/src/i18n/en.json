@@ -1129,5 +1129,12 @@
   "默认影视刮削语言": "Default video scrape language",
   "已保存代理与刮削配置。": "Saved proxy and scraper configuration.",
   "网络代理与刮削": "Network proxy & scrapers",
-  "配置对外请求使用的全局 HTTP / SOCKS5 代理及 TMDB 影视刮削密钥。": "Configure the global HTTP / SOCKS5 proxy and TMDB API key for movie & TV scraping."
+  "配置对外请求使用的全局 HTTP / SOCKS5 代理及 TMDB 影视刮削密钥。": "Configure the global HTTP / SOCKS5 proxy and TMDB API key for movie & TV scraping.",
+  "画质": "Quality",
+  "画质选择": "Select quality",
+  "原画": "Original",
+  "兼容转码": "Compatible",
+  "原分辨率 · H264 · AAC": "Original resolution · H264 · AAC",
+  "转码播放失败，请重试或切换其他画质。": "Transcoded playback failed. Try again or switch quality.",
+  "切换兼容转码": "Switch to Compatible"
 }
