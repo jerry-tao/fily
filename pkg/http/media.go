@@ -224,13 +224,43 @@ func NewMediaAPIWithTickets(s *media.Service, indexing func(int) bool, tickets *
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		_, _ = io.Copy(w, chunk)
 	})
+	m.HandleFunc("GET /items/{id}/download", func(w http.ResponseWriter, r *http.Request) {
+		mode := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("mode")))
+		if mode == "" || mode == "origin" {
+			serveMediaFile(s, r.PathValue("id"), "file", w, r)
+			return
+		}
+		quality := strings.TrimSpace(r.URL.Query().Get("quality"))
+		audioIdx := 0
+		if rawAudio := strings.TrimSpace(r.URL.Query().Get("audio")); rawAudio != "" {
+			if parsed, err := strconv.Atoi(rawAudio); err == nil && parsed >= 0 {
+				audioIdx = parsed
+			}
+		}
+		if err := s.StreamOfflineExport(r.Context(), r.PathValue("id"), mode, quality, audioIdx, w); err != nil {
+			mediaResult(w, nil, err)
+		}
+	})
 	m.HandleFunc("GET /items/{id}/tracks/{key}", func(w http.ResponseWriter, r *http.Request) {
+		key := r.PathValue("key")
+		if r.URL.Query().Get("full") == "1" && strings.HasPrefix(key, "p") {
+			data, err := s.FullBitmapSubtitle(r.Context(), r.PathValue("id"), key)
+			if err != nil {
+				mediaResult(w, nil, err)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("Cache-Control", "private, no-store")
+			w.Header().Set("X-Content-Type-Options", "nosniff")
+			_, _ = w.Write(data)
+			return
+		}
 		start, err := strconv.Atoi(r.URL.Query().Get("start"))
 		if err != nil {
 			mediaResult(w, nil, media.ErrTrack)
 			return
 		}
-		data, kind, err := s.TrackData(r.Context(), r.PathValue("id"), r.PathValue("key"), start)
+		data, kind, err := s.TrackData(r.Context(), r.PathValue("id"), key, start)
 		if err != nil {
 			mediaResult(w, nil, err)
 			return

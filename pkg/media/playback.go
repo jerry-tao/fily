@@ -1,11 +1,17 @@
 package media
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
+	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strconv"
+	"strings"
 
 	"github.com/jerry-tao/fily/pkg/video"
 )
@@ -209,6 +215,85 @@ func (s *Service) HLSChunk(id, ctxID, quality string, index int) (io.ReadCloser,
 	path := f.Name()
 	_ = f.Close()
 	return HLSChunkFromFile(s.videoService(), path, ctxID, quality, index)
+}
+
+// StreamOfflineExport streams a single MP4 file (lossless remux or downscaled transcode)
+// directly to the HTTP response for mobile offline caching.
+func (s *Service) StreamOfflineExport(
+	ctx context.Context,
+	id string,
+	mode string,
+	quality string,
+	audioIdx int,
+	w http.ResponseWriter,
+) error {
+	vs := s.videoService()
+	if vs == nil {
+		return ErrTranscodeUnavailable
+	}
+	f, err := s.Open(id, "file")
+	if err != nil {
+		return err
+	}
+	path := f.Name()
+	_ = f.Close()
+
+	absPath, err := filepath.Abs(path)
+	if err != nil {
+		return err
+	}
+	info, err := vs.Probe(absPath)
+	if err != nil {
+		return err
+	}
+
+	var args []string
+	var spec video.StreamSpec
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case "remux":
+		if !video.SupportsAppleFMP4Remux(info) {
+			return ErrQuality
+		}
+		args = video.BuildOfflineRemuxMP4Args(absPath, info, audioIdx)
+	case "transcode":
+		var ok bool
+		spec, ok = video.SpecForQuality(quality, info)
+		if !ok {
+			return ErrQuality
+		}
+		args = video.BuildOfflineTranscodeMP4Args(absPath, info, spec, vs.HWAccel())
+	default:
+		return ErrQuality
+	}
+
+	cmd := exec.CommandContext(ctx, vs.FFmpegPath(), args...)
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return err
+	}
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+
+	estimated := video.EstimateOfflineExportBytes(info, mode, spec)
+	w.Header().Set("Content-Type", "video/mp4")
+	w.Header().Set("Cache-Control", "private, no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	if estimated > 0 {
+		w.Header().Set("X-Fily-Estimated-Bytes", strconv.FormatInt(estimated, 10))
+	}
+
+	_, copyErr := io.Copy(w, stdout)
+	waitErr := cmd.Wait()
+	if copyErr != nil {
+		return nil // 客户端主动取消或断开连接
+	}
+	if waitErr != nil && ctx.Err() == nil {
+		return fmt.Errorf("offline export failed: %w: %s", waitErr, strings.TrimSpace(stderr.String()))
+	}
+	return nil
 }
 
 func StreamsFromFile(vs *video.Service, path string) video.StreamCatalog {

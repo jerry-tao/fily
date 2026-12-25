@@ -56,7 +56,11 @@ func (b *cappedOutput) Write(p []byte) (int, error) {
 }
 
 func runTrackTool(ctx context.Context, file *os.File, tool string, before, after []string, limit int) ([]byte, []byte, error) {
-	ctx, cancel := context.WithTimeout(ctx, 35*time.Second)
+	return runTrackToolWithTimeout(ctx, file, tool, before, after, limit, 35*time.Second)
+}
+
+func runTrackToolWithTimeout(ctx context.Context, file *os.File, tool string, before, after []string, limit int, timeout time.Duration) ([]byte, []byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	select {
 	case trackJobs <- struct{}{}:
@@ -79,7 +83,7 @@ func runTrackTool(ctx context.Context, file *os.File, tool string, before, after
 	args := append([]string{"-v", "error"}, before...)
 	args = append(args, "-protocol_whitelist", "file", "-format_whitelist", containers, "-i", file.Name())
 	cmd := exec.CommandContext(ctx, binary, append(args, after...)...)
-	out, log := cappedOutput{maxBytes: limit}, cappedOutput{maxBytes: 512 << 10}
+	out, log := cappedOutput{maxBytes: limit}, cappedOutput{maxBytes: 2 << 20}
 	cmd.Stdout, cmd.Stderr = &out, &log
 	if err = cmd.Run(); err != nil {
 		return nil, nil, ErrTrackRead
@@ -240,7 +244,50 @@ func TrackDataFromFile(ctx context.Context, f *os.File, key string, start int) (
 	return data, "text/vtt; charset=utf-8", err
 }
 
+// FullBitmapSubtitle extracts all PGS/VOBSUB frames for the entire video as JSON
+// so mobile clients can cache Blu-ray bitmap subtitles for offline AVPlayer overlay.
+func (s *Service) FullBitmapSubtitle(ctx context.Context, id, key string) ([]byte, error) {
+	if !trackID.MatchString(key) || len(key) < 2 || key[0] != 'p' {
+		return nil, ErrTrack
+	}
+	f, err := s.Open(id, "file")
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return FullBitmapSubtitleFromFile(ctx, f, key)
+}
+
+func FullBitmapSubtitleFromFile(ctx context.Context, f *os.File, key string) ([]byte, error) {
+	if !trackID.MatchString(key) || len(key) < 2 || key[0] != 'p' {
+		return nil, ErrTrack
+	}
+	index := key[1:]
+	data, times, err := runTrackToolWithTimeout(
+		ctx,
+		f,
+		"ffmpeg",
+		[]string{"-nostdin", "-copyts", "-start_at_zero"},
+		[]string{
+			"-filter_complex", "[0:s:" + index + "]scale=1280:-2,format=rgba[out]",
+			"-map", "[out]",
+			"-c:v", "png", "-threads", "1", "-fps_mode", "passthrough", "-enc_time_base", "1:1000",
+			"-f", "tee", "[f=framecrc]pipe:2|[f=image2pipe]pipe:1",
+		},
+		64<<20,
+		5*time.Minute,
+	)
+	if err != nil {
+		return nil, err
+	}
+	return bitmapFramesWithLimit(data, times, 8192)
+}
+
 func bitmapFrames(data, times []byte) ([]byte, error) {
+	return bitmapFramesWithLimit(data, times, 1024)
+}
+
+func bitmapFramesWithLimit(data, times []byte, maxFrames int) ([]byte, error) {
 	type frame struct {
 		At  float64 `json:"at"`
 		PNG []byte  `json:"png"`
@@ -252,7 +299,7 @@ func bitmapFrames(data, times []byte) ([]byte, error) {
 		}
 		var pts int64
 		var size int
-		if _, err := fmt.Sscanf(line, "0, %d, %d, %d, %d,", new(int64), &pts, new(int64), &size); err != nil || size <= 0 || size > len(data) || len(frames) >= 1024 {
+		if _, err := fmt.Sscanf(line, "0, %d, %d, %d, %d,", new(int64), &pts, new(int64), &size); err != nil || size <= 0 || size > len(data) || len(frames) >= maxFrames {
 			return nil, ErrTrackRead
 		}
 		png := data[:size]
