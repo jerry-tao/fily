@@ -13,12 +13,18 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/jerry-tao/fily/pkg/media"
 	"github.com/jerry-tao/fily/pkg/scraper"
+	"github.com/jerry-tao/fily/pkg/video"
 )
 
 func NewMediaAPI(s *media.Service, indexing func(int) bool) http.Handler {
+	return NewMediaAPIWithTickets(s, indexing, NewMediaTicketStore())
+}
+
+func NewMediaAPIWithTickets(s *media.Service, indexing func(int) bool, tickets *MediaTicketStore) http.Handler {
 	m := http.NewServeMux()
 	m.HandleFunc("GET /sources", func(w http.ResponseWriter, r *http.Request) {
 		rows, err := s.Sources()
@@ -145,6 +151,48 @@ func NewMediaAPI(s *media.Service, indexing func(int) bool) http.Handler {
 		streams, err := s.Streams(r.PathValue("id"))
 		mediaResult(w, streams, err)
 	})
+	m.HandleFunc("POST /items/{id}/play-ticket", func(w http.ResponseWriter, r *http.Request) {
+		id := r.PathValue("id")
+		f, err := s.Open(id, "file")
+		if err != nil {
+			mediaResult(w, nil, err)
+			return
+		}
+		_ = f.Close()
+		token, expiresAt, err := tickets.Issue(id, defaultMediaTicketTTL)
+		if err != nil {
+			mediaResult(w, nil, err)
+			return
+		}
+		JSONResponse(map[string]any{
+			"ticket":    token,
+			"expiresAt": expiresAt.Format(time.RFC3339),
+			"directUrl": "/api/media/play/" + token + "/file",
+			"remuxUrl":  "/api/media/play/" + token + "/remux/index.m3u8",
+		}, w)
+	})
+	m.HandleFunc("GET /items/{id}/remux/index.m3u8", func(w http.ResponseWriter, r *http.Request) {
+		serveRemuxPlaylist(s, r.PathValue("id"), 0, w, r)
+	})
+	m.HandleFunc("GET /items/{id}/remux/{file}", func(w http.ResponseWriter, r *http.Request) {
+		serveRemuxSegment(s, r.PathValue("id"), r.PathValue("file"), 0, w, r)
+	})
+	m.HandleFunc("GET /items/{id}/remux/a/{audio}/index.m3u8", func(w http.ResponseWriter, r *http.Request) {
+		idx, err := strconv.Atoi(r.PathValue("audio"))
+		if err != nil || idx < 0 {
+			mediaResult(w, nil, media.ErrTrack)
+			return
+		}
+		serveRemuxPlaylist(s, r.PathValue("id"), idx, w, r)
+	})
+	m.HandleFunc("GET /items/{id}/remux/a/{audio}/{file}", func(w http.ResponseWriter, r *http.Request) {
+		idx, err := strconv.Atoi(r.PathValue("audio"))
+		if err != nil || idx < 0 {
+			mediaResult(w, nil, media.ErrTrack)
+			return
+		}
+		serveRemuxSegment(s, r.PathValue("id"), r.PathValue("file"), idx, w, r)
+	})
 	m.HandleFunc("GET /items/{id}/hls/{quality}/index.m3u8", func(w http.ResponseWriter, r *http.Request) {
 		data, err := s.HLSPlaylist(r.PathValue("id"), r.PathValue("quality"), func(ctxID string, index int) string {
 			return fmt.Sprintf("ts/%s/%d.ts", ctxID, index)
@@ -193,52 +241,121 @@ func NewMediaAPI(s *media.Service, indexing func(int) bool) http.Handler {
 		_, _ = w.Write(data)
 	})
 	m.HandleFunc("GET /items/{id}/{role}", func(w http.ResponseWriter, r *http.Request) {
-		role := r.PathValue("role")
-		f, err := s.Open(r.PathValue("id"), role)
+		serveMediaFile(s, r.PathValue("id"), r.PathValue("role"), w, r)
+	})
+	return m
+}
+
+func serveRemuxPlaylist(s *media.Service, itemID string, audioIdx int, w http.ResponseWriter, r *http.Request) {
+	data, err := s.RemuxPlaylistForAudio(r.Context(), itemID, audioIdx)
+	if err != nil {
+		mediaResult(w, nil, err)
+		return
+	}
+	w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
+	w.Header().Set("Cache-Control", "private, no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	_, _ = w.Write(data)
+}
+
+func serveRemuxSegment(s *media.Service, itemID, filename string, audioIdx int, w http.ResponseWriter, r *http.Request) {
+	if filename == "stream.m3u8" {
+		data, err := s.RemuxMediaPlaylistForAudio(r.Context(), itemID, audioIdx)
 		if err != nil {
 			mediaResult(w, nil, err)
 			return
 		}
-		defer f.Close()
-		st, err := f.Stat()
-		if err != nil {
-			mediaResult(w, nil, err)
-			return
-		}
-		ext := strings.ToLower(filepath.Ext(st.Name()))
-		typ := videoMIMETypes[ext]
-		if typ == "" && ext == ".tbn" {
-			typ = "image/jpeg"
-		}
-		if typ == "" {
-			typ = mime.TypeByExtension(ext)
-		}
-		if typ != "" {
-			w.Header().Set("Content-Type", typ)
-		}
-		disposition := "inline"
-		if role == "download" {
-			disposition = "attachment"
-		}
-		w.Header().Set("Content-Disposition", mime.FormatMediaType(disposition, map[string]string{"filename": st.Name()}))
+		w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
+		w.Header().Set("Cache-Control", "private, no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
-		w.Header().Set("Content-Security-Policy", "sandbox; default-src 'none'")
-		if role == "poster" {
-			data, err := s.Poster(r.Context(), r.PathValue("id"), f, st)
+		_, _ = w.Write(data)
+		return
+	}
+	if trackKey, kind, ok := media.ParseRemuxSubtitleFile(filename); ok {
+		if kind == "playlist" {
+			data, err := s.RemuxSubtitlePlaylistForAudio(r.Context(), itemID, trackKey, audioIdx)
 			if err != nil {
 				mediaResult(w, nil, err)
 				return
 			}
-			if len(data) > 0 {
-				w.Header().Set("Content-Type", "image/jpeg")
-				w.Header().Set("Content-Disposition", "inline")
-				http.ServeContent(w, r, "poster.jpg", st.ModTime(), bytes.NewReader(data))
-				return
-			}
+			w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
+			w.Header().Set("Cache-Control", "private, max-age=300")
+			w.Header().Set("X-Content-Type-Options", "nosniff")
+			_, _ = w.Write(data)
+			return
 		}
-		http.ServeContent(w, r, st.Name(), st.ModTime(), f)
-	})
-	return m
+		data, err := s.RemuxSubtitleVTTForAudio(r.Context(), itemID, trackKey, audioIdx)
+		if err != nil {
+			mediaResult(w, nil, err)
+			return
+		}
+		w.Header().Set("Content-Type", "text/vtt; charset=utf-8")
+		w.Header().Set("Cache-Control", "private, max-age=300")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		_, _ = w.Write(data)
+		return
+	}
+	f, contentType, err := s.RemuxSegmentForAudio(r.Context(), itemID, filename, audioIdx)
+	if err != nil {
+		mediaResult(w, nil, err)
+		return
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		mediaResult(w, nil, err)
+		return
+	}
+	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("Cache-Control", "private, max-age=300")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	http.ServeContent(w, r, filename, st.ModTime(), f)
+}
+
+func serveMediaFile(s *media.Service, itemID, role string, w http.ResponseWriter, r *http.Request) {
+	f, err := s.Open(itemID, role)
+	if err != nil {
+		mediaResult(w, nil, err)
+		return
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		mediaResult(w, nil, err)
+		return
+	}
+	ext := strings.ToLower(filepath.Ext(st.Name()))
+	typ := videoMIMETypes[ext]
+	if typ == "" && ext == ".tbn" {
+		typ = "image/jpeg"
+	}
+	if typ == "" {
+		typ = mime.TypeByExtension(ext)
+	}
+	if typ != "" {
+		w.Header().Set("Content-Type", typ)
+	}
+	disposition := "inline"
+	if role == "download" {
+		disposition = "attachment"
+	}
+	w.Header().Set("Content-Disposition", mime.FormatMediaType(disposition, map[string]string{"filename": st.Name()}))
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Content-Security-Policy", "sandbox; default-src 'none'")
+	if role == "poster" {
+		data, err := s.Poster(r.Context(), itemID, f, st)
+		if err != nil {
+			mediaResult(w, nil, err)
+			return
+		}
+		if len(data) > 0 {
+			w.Header().Set("Content-Type", "image/jpeg")
+			w.Header().Set("Content-Disposition", "inline")
+			http.ServeContent(w, r, "poster.jpg", st.ModTime(), bytes.NewReader(data))
+			return
+		}
+	}
+	http.ServeContent(w, r, st.Name(), st.ModTime(), f)
 }
 func mediaAccountID(r *http.Request) int {
 	if p, ok := principalFromRequest(r); ok {
@@ -253,7 +370,7 @@ func mediaResult(w http.ResponseWriter, value any, err error) {
 	}
 	code := 500
 	switch {
-	case errors.Is(err, media.ErrTrack), errors.Is(err, media.ErrQuality), errors.Is(err, media.ErrNotPlayable), errors.Is(err, scraper.ErrNotConfigured):
+	case errors.Is(err, media.ErrTrack), errors.Is(err, media.ErrQuality), errors.Is(err, media.ErrNotPlayable), errors.Is(err, scraper.ErrNotConfigured), errors.Is(err, video.ErrRemuxUnsupported), errors.Is(err, video.ErrRemuxSegment):
 		code = 400
 	case errors.Is(err, scraper.ErrUnauthorized):
 		code = 401

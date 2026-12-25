@@ -36,7 +36,23 @@ type StreamCatalog struct {
 	AudioCodec         string         `json:"audioCodec,omitempty"`
 	Duration           float64        `json:"duration,omitempty"`
 	TranscodeAvailable bool           `json:"transcodeAvailable"`
+	RemuxAvailable     bool           `json:"remuxAvailable,omitempty"`
+	PreferRemux        bool           `json:"preferRemux,omitempty"`
 	Options            []StreamOption `json:"options"`
+}
+
+// SupportsAppleFMP4Remux reports whether the probed video stream can be losslessly
+// remuxed (-c:v copy) into an Apple AVPlayer / AirPlay-compatible fMP4 HLS stream.
+func SupportsAppleFMP4Remux(info *ProbeInfo) bool {
+	if info == nil {
+		return false
+	}
+	switch strings.ToLower(strings.TrimSpace(info.VideoCodec)) {
+	case "h264", "hevc", "h265", "av1":
+		return true
+	default:
+		return false
+	}
 }
 
 func effectiveBitrate(info *ProbeInfo) int {
@@ -52,8 +68,14 @@ func effectiveBitrate(info *ProbeInfo) int {
 // BuildStreamCatalog returns the direct-play option, optional compatible transcode,
 // and all downscale presets that fit the source video without upscaling.
 func BuildStreamCatalog(info *ProbeInfo, transcodeAvailable bool) StreamCatalog {
+	remuxAvail := transcodeAvailable && SupportsAppleFMP4Remux(info)
+	preferRemux := remuxAvail && info != nil &&
+		(strings.EqualFold(info.VideoCodec, "hevc") || strings.EqualFold(info.VideoCodec, "h265")) &&
+		info.VideoExtradataSize > 0 && info.VideoExtradataSize <= 23
 	catalog := StreamCatalog{
 		TranscodeAvailable: transcodeAvailable,
+		RemuxAvailable:     remuxAvail,
+		PreferRemux:        preferRemux,
 	}
 	var srcBitrate int
 	if info != nil {

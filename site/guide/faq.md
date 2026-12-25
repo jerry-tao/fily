@@ -22,6 +22,16 @@
 加密备份使用你保存的全局密钥进行本地加密。如果丢失了创建该备份时的原密钥，即使在 Fily 中重新生成新密钥，也**无法解密旧备份**。请务必把密钥和备份存放在不同的地方。
 :::
 
+## 移动端播放与 HDR / 杜比视界兼容性
+
+- **Fily 移动端是否支持播放 HDR / Dolby Vision（杜比视界）视频？**
+  Fily 移动端（Pro）支持直接调用设备操作系统自带的原生播放引擎与硬件解码能力，本身不内置第三方杜比解码器，具体支持范围取决于您的设备硬件与操作系统：
+  - **iOS / iPadOS**：通过系统原生 `AVPlayer` 播放，在支持 HDR / EDR 的机型上可原生输出 HDR10、HLG 以及苹果系统原生兼容的单层 Dolby Vision（Profile 5 / Profile 8），并支持多声道空间音频、画中画（PiP）与 AirPlay 投屏；对于苹果系统暂不支持的蓝光双层 Profile 7 片源，将自动无损播放其自带的 HDR10 基层。
+  - **Android**：具体取决于设备硬件、系统 ROM 及芯片解码支持，不支持的格式会自动回退至内置播放器（`libmpv`）播放。
+  - **Web 端**：原生高动态范围与无损 Remux 播放仅在移动端提供，Web 端保持标准兼容播放逻辑。
+
+> **商标声明**：Dolby、Dolby Vision 及 Dolby Atmos 均为 Dolby Laboratories 的注册商标。Fily 为独立软件产品，与 Dolby Laboratories 无任何隶属或官方认证关系。
+
 ## 反馈问题
 
 欢迎前往 [GitHub Issues](https://github.com/jerry-tao/fily/issues) 提交建议或反馈问题。提问时请附上：

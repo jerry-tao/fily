@@ -1,6 +1,7 @@
 package media
 
 import (
+	"context"
 	"errors"
 	"io"
 	"os"
@@ -35,14 +36,159 @@ func (s *Service) videoService() *video.Service {
 	return s.vs
 }
 
+func (s *Service) remuxManager() *video.RemuxManager {
+	s.remuxOnce.Do(func() {
+		vs := s.videoService()
+		if vs != nil {
+			s.remux = video.NewRemuxManager(vs, filepath.Join(s.dataRoot, ".tmp", "remux"))
+		}
+	})
+	return s.remux
+}
+
+func (s *Service) RemuxPlaylist(ctx context.Context, id string) ([]byte, error) {
+	return s.RemuxPlaylistForAudio(ctx, id, 0)
+}
+
+func (s *Service) RemuxPlaylistForAudio(ctx context.Context, id string, audioIdx int) ([]byte, error) {
+	rm := s.remuxManager()
+	if rm == nil {
+		return nil, ErrTranscodeUnavailable
+	}
+	f, err := s.Open(id, "file")
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	path := f.Name()
+
+	// Ensure the fMP4 remux media playlist is ready first.
+	mediaPlaylist, err := rm.PlaylistWithAudio(ctx, path, audioIdx)
+	if err != nil {
+		return nil, err
+	}
+	_, info, err := rm.SessionInfoWithAudio(path, audioIdx)
+	if err != nil {
+		return mediaPlaylist, nil
+	}
+	tracks, err := TracksFromFile(ctx, f)
+	if err != nil {
+		return mediaPlaylist, nil
+	}
+	if master, ok := buildRemuxMasterPlaylist(info, tracks); ok {
+		return master, nil
+	}
+	return mediaPlaylist, nil
+}
+
+func (s *Service) RemuxMediaPlaylist(ctx context.Context, id string) ([]byte, error) {
+	return s.RemuxMediaPlaylistForAudio(ctx, id, 0)
+}
+
+func (s *Service) RemuxMediaPlaylistForAudio(ctx context.Context, id string, audioIdx int) ([]byte, error) {
+	rm := s.remuxManager()
+	if rm == nil {
+		return nil, ErrTranscodeUnavailable
+	}
+	f, err := s.Open(id, "file")
+	if err != nil {
+		return nil, err
+	}
+	path := f.Name()
+	_ = f.Close()
+	return rm.PlaylistWithAudio(ctx, path, audioIdx)
+}
+
+func (s *Service) RemuxSubtitlePlaylist(ctx context.Context, id, trackKey string) ([]byte, error) {
+	return s.RemuxSubtitlePlaylistForAudio(ctx, id, trackKey, 0)
+}
+
+func (s *Service) RemuxSubtitlePlaylistForAudio(ctx context.Context, id, trackKey string, audioIdx int) ([]byte, error) {
+	rm := s.remuxManager()
+	if rm == nil {
+		return nil, ErrTranscodeUnavailable
+	}
+	f, err := s.Open(id, "file")
+	if err != nil {
+		return nil, err
+	}
+	path := f.Name()
+	_ = f.Close()
+	_, info, err := rm.SessionInfoWithAudio(path, audioIdx)
+	if err != nil {
+		return nil, err
+	}
+	var dur float64
+	if info != nil {
+		dur = info.Duration
+	}
+	return buildSubtitleMediaPlaylist(trackKey, dur), nil
+}
+
+func (s *Service) RemuxSubtitleVTT(ctx context.Context, id, trackKey string) ([]byte, error) {
+	return s.RemuxSubtitleVTTForAudio(ctx, id, trackKey, 0)
+}
+
+func (s *Service) RemuxSubtitleVTTForAudio(ctx context.Context, id, trackKey string, audioIdx int) ([]byte, error) {
+	rm := s.remuxManager()
+	if rm == nil {
+		return nil, ErrTranscodeUnavailable
+	}
+	f, err := s.Open(id, "file")
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	dir, _, err := rm.SessionInfoWithAudio(f.Name(), audioIdx)
+	if err == nil && dir != "" {
+		cachePath := filepath.Join(dir, "sub_"+trackKey+".vtt")
+		if cached, readErr := os.ReadFile(cachePath); readErr == nil && len(cached) > 0 {
+			return cached, nil
+		}
+		data, err := FullSubtitleVTT(ctx, f, trackKey)
+		if err != nil {
+			return nil, err
+		}
+		tmp := cachePath + ".tmp"
+		if os.WriteFile(tmp, data, 0o600) == nil {
+			_ = os.Rename(tmp, cachePath)
+		}
+		return data, nil
+	}
+	return FullSubtitleVTT(ctx, f, trackKey)
+}
+
+func (s *Service) RemuxSegment(ctx context.Context, id, filename string) (*os.File, string, error) {
+	return s.RemuxSegmentForAudio(ctx, id, filename, 0)
+}
+
+func (s *Service) RemuxSegmentForAudio(ctx context.Context, id, filename string, audioIdx int) (*os.File, string, error) {
+	rm := s.remuxManager()
+	if rm == nil {
+		return nil, "", ErrTranscodeUnavailable
+	}
+	f, err := s.Open(id, "file")
+	if err != nil {
+		return nil, "", err
+	}
+	path := f.Name()
+	_ = f.Close()
+	return rm.SegmentWithAudio(ctx, path, filename, audioIdx)
+}
+
 func (s *Service) Streams(id string) (video.StreamCatalog, error) {
 	f, err := s.Open(id, "file")
 	if err != nil {
 		return video.StreamCatalog{}, err
 	}
-	path := f.Name()
-	_ = f.Close()
-	return StreamsFromFile(s.videoService(), path), nil
+	defer f.Close()
+	cat := StreamsFromFile(s.videoService(), f.Name())
+	if cat.RemuxAvailable && !cat.PreferRemux {
+		if extSubs, err := sidecars(f); err == nil && len(extSubs) > 0 {
+			cat.PreferRemux = true
+		}
+	}
+	return cat, nil
 }
 
 func (s *Service) HLSPlaylist(id, quality string, tsURL func(ctxID string, index int) string) ([]byte, error) {

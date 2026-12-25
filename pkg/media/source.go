@@ -38,6 +38,8 @@ type Service struct {
 	posterSlots        chan struct{}
 	vsOnce             sync.Once
 	vs                 *video.Service
+	remuxOnce          sync.Once
+	remux              *video.RemuxManager
 	mu                 sync.Mutex
 	// A nil set requests the whole source. Otherwise rescan these top-level folders.
 	snapshots map[int]directorySnapshot
@@ -76,6 +78,9 @@ func New(root string, buckets db.Database, requestBucketIndex func(int) error) (
 func (s *Service) Close() error {
 	s.cancel()
 	<-s.done
+	if s.remux != nil {
+		_ = s.remux.Close()
+	}
 	if s.vs != nil {
 		_ = s.vs.Stop()
 	}

@@ -223,22 +223,26 @@ func (s *Service) mergeConfig(config *ContextConfig) *ContextConfig {
 }
 
 type AudioTrack struct {
-	Index int
-	Codec string
-	Key   string
+	Index    int
+	Codec    string
+	Channels int
+	Key      string
 }
 
 type ProbeInfo struct {
-	Duration     float64
-	VideoBitrate int
-	AudioBitrate int
-	Bitrate      int
-	HasBFrame    bool
-	FrameRate    float64
-	Width        int
-	Height       int
-	AudioCodec   string
-	VideoCodec   string
+	Duration           float64
+	VideoBitrate       int
+	AudioBitrate       int
+	Bitrate            int
+	HasBFrame          bool
+	FrameRate          float64
+	Width              int
+	Height             int
+	AudioCodec         string
+	AudioChannels      int
+	VideoCodec         string
+	VideoExtradataSize int
+	DolbyVisionProfile int
 
 	// AudioBitrate int // Not always available
 	Format      string
@@ -339,6 +343,16 @@ func (s *Service) resolveProbeStream(info *ProbeResult, videoCount int, probe *P
 				probe.VideoBitrate = bitrate
 			}
 			probe.VideoCodec = stream.CodecName
+			probe.VideoExtradataSize = stream.ExtradataSize
+			for _, sd := range stream.SideDataList {
+				if sd.DVProfile > 0 || strings.Contains(strings.ToUpper(sd.SideDataType), "DOVI") {
+					if sd.DVProfile > 0 {
+						probe.DolbyVisionProfile = sd.DVProfile
+					} else if probe.DolbyVisionProfile == 0 {
+						probe.DolbyVisionProfile = 8
+					}
+				}
+			}
 			probe.Width = stream.Width
 			probe.Height = stream.Height
 			probe.FrameRate = resolveFrameRate(stream.RFrameRate)
@@ -347,7 +361,15 @@ func (s *Service) resolveProbeStream(info *ProbeResult, videoCount int, probe *P
 			}
 		}
 		if stream.CodecType == "audio" {
-			probe.AudioCodec = stream.CodecName
+			probe.AudioTracks = append(probe.AudioTracks, AudioTrack{
+				Index:    len(probe.AudioTracks),
+				Codec:    stream.CodecName,
+				Channels: stream.Channels,
+			})
+			if probe.AudioCodec == "" {
+				probe.AudioCodec = stream.CodecName
+				probe.AudioChannels = stream.Channels
+			}
 		}
 	}
 
@@ -405,14 +427,20 @@ func (s *Service) Context(id string) *Context {
 //nolint:tagliatelle
 type ProbeResult struct {
 	Streams []struct {
-		CodecType    string `json:"codec_type"`
-		CodecName    string `json:"codec_name"`
-		BitRate      string `json:"bit_rate"`
-		Width        int    `json:"width,omitempty"`
-		Height       int    `json:"height,omitempty"`
-		HasBFrames   int    `json:"has_b_frames,omitempty"`
-		RFrameRate   string `json:"r_frame_rate"`
-		AvgFrameRate string `json:"avg_frame_rate"`
+		CodecType     string `json:"codec_type"`
+		CodecName     string `json:"codec_name"`
+		BitRate       string `json:"bit_rate"`
+		Width         int    `json:"width,omitempty"`
+		Height        int    `json:"height,omitempty"`
+		Channels      int    `json:"channels,omitempty"`
+		HasBFrames    int    `json:"has_b_frames,omitempty"`
+		ExtradataSize int    `json:"extradata_size,omitempty"`
+		RFrameRate    string `json:"r_frame_rate"`
+		AvgFrameRate  string `json:"avg_frame_rate"`
+		SideDataList  []struct {
+			SideDataType string `json:"side_data_type"`
+			DVProfile    int    `json:"dv_profile,omitempty"`
+		} `json:"side_data_list,omitempty"`
 	} `json:"streams"`
 	Format struct {
 		FormatName string `json:"format_name"`
