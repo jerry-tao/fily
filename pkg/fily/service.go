@@ -15,6 +15,7 @@ import (
 	"github.com/jerry-tao/fily/pkg/audit"
 	"github.com/jerry-tao/fily/pkg/cron"
 	"github.com/jerry-tao/fily/pkg/db"
+	"github.com/jerry-tao/fily/pkg/discovery"
 	"github.com/jerry-tao/fily/pkg/eventbus"
 	"github.com/jerry-tao/fily/pkg/executable"
 	"github.com/jerry-tao/fily/pkg/fs"
@@ -118,6 +119,8 @@ type Service struct {
 	s3Server                           *http2.Server
 	s3Addr, s3CORS, s3ListenAddr       string
 	s3Backend                          *s3.Backend
+	mdnsMu                             sync.Mutex
+	mdns                               *discovery.Announcer
 	output                             *lumberjack.Logger
 }
 
@@ -316,8 +319,35 @@ func (s *Service) startHTTPServer(addr string, staticFS iofs.FS, needsSetup bool
 	if err := s.configureScraper(); err != nil {
 		log.Error("configure scraper proxy: ", err)
 	}
+	s.startMDNS(listener.Addr().String())
 
 	return nil
+}
+
+func (s *Service) startMDNS(listenAddr string) {
+	s.stopMDNS()
+	announcer, err := discovery.Start(listenAddr)
+	if err != nil {
+		log.Error("start mDNS announcer: ", err)
+		return
+	}
+	if announcer == nil {
+		return
+	}
+	s.mdnsMu.Lock()
+	s.mdns = announcer
+	s.mdnsMu.Unlock()
+	log.Infof("mDNS service advertised: %s (%s, port %d)", announcer.Instance(), discovery.ServiceType, announcer.Port())
+}
+
+func (s *Service) stopMDNS() {
+	s.mdnsMu.Lock()
+	announcer := s.mdns
+	s.mdns = nil
+	s.mdnsMu.Unlock()
+	if announcer != nil {
+		announcer.Stop()
+	}
 }
 
 func (s *Service) onSettingUpdate() func(i ...interface{}) {
@@ -401,6 +431,7 @@ func (s *Service) AddressChanged() <-chan struct{} {
 func (s *Service) UnavailableAddress() string { return s.unavailableAddress }
 
 func (s *Service) Stop() error {
+	s.stopMDNS()
 	s.stopS3()
 	if s.server != nil {
 		if err := s.server.Shutdown(context.Background()); err != nil {
