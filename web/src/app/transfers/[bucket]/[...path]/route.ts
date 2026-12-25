@@ -51,7 +51,7 @@ async function transfer(request: NextRequest, { params }: Params) {
     target.searchParams.set("file", "/" + parts.join("/"));
   }
   if (read && request.nextUrl.searchParams.has("preview")) {
-    for (const key of ["preview", "track", "start"]) {
+    for (const key of ["preview", "track", "start", "quality", "ctx", "index"]) {
       const value = request.nextUrl.searchParams.get(key);
       if (value !== null) target.searchParams.set(key, value);
     }
