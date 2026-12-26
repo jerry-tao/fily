@@ -1,0 +1,147 @@
+name: Desktop SDK cache
+
+# Populates native C/C++ SDK caches on the default branch (refs/heads/main)
+# so tagged release runs (v*) can hit them instead of rebuilding from scratch.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - packaging/desktop/opencv.cmake
+      - packaging/desktop/opencv_sdk.py
+      - packaging/desktop/heif.py
+      - packaging/desktop/libraw.py
+      - packaging/desktop/vips_sdk.py
+      - packaging/desktop/media.py
+      - packaging/desktop/build.py
+      - .github/workflows/desktop-sdk-cache.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-sdk-cache-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  warm-desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            target: macos
+          - os: windows-latest
+            target: windows
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Restore compiled OpenCV SDK
+        id: opencv
+        uses: actions/cache/restore@v5
+        with:
+          path: build/desktop-cache/opencv-*-${{ matrix.target }}-*
+          key: opencv-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packaging/desktop/opencv.cmake', 'packaging/desktop/opencv_sdk.py') }}
+      - name: Restore compiled media C/C++ SDKs
+        id: media-sdk
+        uses: actions/cache/restore@v5
+        with:
+          path: |
+            build/desktop-cache/heif-*-${{ matrix.target }}-*
+            build/desktop-cache/libraw-*-${{ matrix.target }}-*
+            build/desktop-cache/vips-*-${{ matrix.target }}-*
+          key: media-sdk-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packaging/desktop/heif.py', 'packaging/desktop/libraw.py', 'packaging/desktop/vips_sdk.py', 'packaging/desktop/media.py', 'packaging/desktop/opencv_sdk.py') }}
+      - if: runner.os == 'macOS' && (steps.opencv.outputs.cache-hit != 'true' || steps.media-sdk.outputs.cache-hit != 'true')
+        run: brew install pkg-config cmake meson ninja glib jpeg-turbo libpng libtiff webp aom libexif little-cms2 highway librsvg
+      - if: runner.os == 'Windows' && (steps.opencv.outputs.cache-hit != 'true' || steps.media-sdk.outputs.cache-hit != 'true')
+        uses: msys2/setup-msys2@v2
+        id: msys2
+        with:
+          msystem: UCRT64
+          install: mingw-w64-ucrt-x86_64-gcc
+      - if: runner.os == 'Windows' && (steps.opencv.outputs.cache-hit != 'true' || steps.media-sdk.outputs.cache-hit != 'true')
+        shell: pwsh
+        run: |
+          Join-Path '${{ steps.msys2.outputs.msys2-location }}' 'ucrt64\bin' >> $env:GITHUB_PATH
+          choco install ninja -y --no-progress
+      - name: Build missing native C/C++ SDKs
+        if: steps.opencv.outputs.cache-hit != 'true' || steps.media-sdk.outputs.cache-hit != 'true'
+        run: python packaging/desktop/build.py ${{ matrix.target }} --sdk-only
+      - name: Save OpenCV SDK
+        if: >-
+          !cancelled() && steps.opencv.outputs.cache-hit != 'true' &&
+          hashFiles('build/desktop-cache/opencv-*-*/OpenCV.LICENSE') != ''
+        uses: actions/cache/save@v5
+        with:
+          path: build/desktop-cache/opencv-*-${{ matrix.target }}-*
+          key: ${{ steps.opencv.outputs.cache-primary-key }}
+      - name: Save media C/C++ SDKs
+        if: >-
+          !cancelled() && steps.media-sdk.outputs.cache-hit != 'true' &&
+          hashFiles('build/desktop-cache/heif-*-*/.complete', 'build/desktop-cache/libraw-*-*/.complete') != ''
+        uses: actions/cache/save@v5
+        with:
+          path: |
+            build/desktop-cache/heif-*-${{ matrix.target }}-*
+            build/desktop-cache/libraw-*-${{ matrix.target }}-*
+            build/desktop-cache/vips-*-${{ matrix.target }}-*
+          key: ${{ steps.media-sdk.outputs.cache-primary-key }}
+
+  warm-linux:
+    runs-on: ubuntu-latest
+    container: ubuntu:22.04
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Restore compiled OpenCV SDK
+        id: opencv
+        uses: actions/cache/restore@v5
+        with:
+          path: build/desktop-cache/opencv-*-linux-*
+          key: opencv-ubuntu22.04-${{ runner.arch }}-${{ hashFiles('packaging/desktop/opencv.cmake', 'packaging/desktop/opencv_sdk.py') }}
+      - name: Restore compiled media C/C++ SDKs
+        id: media-sdk
+        uses: actions/cache/restore@v5
+        with:
+          path: |
+            build/desktop-cache/heif-*-linux-*
+            build/desktop-cache/libraw-*-linux-*
+            build/desktop-cache/vips-*-linux-*
+          key: media-sdk-ubuntu22.04-${{ runner.arch }}-${{ hashFiles('packaging/desktop/heif.py', 'packaging/desktop/libraw.py', 'packaging/desktop/vips_sdk.py', 'packaging/desktop/media.py', 'packaging/desktop/opencv_sdk.py') }}
+      - name: Install Linux build dependencies
+        if: steps.opencv.outputs.cache-hit != 'true' || steps.media-sdk.outputs.cache-hit != 'true'
+        run: |
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            build-essential ca-certificates cmake curl git meson ninja-build pkg-config python3 xz-utils \
+            libaom-dev libexif-dev libexpat1-dev libglib2.0-dev libjpeg-dev liblcms2-dev \
+            libpng-dev librsvg2-dev libtiff-dev libwebp-dev zlib1g-dev
+      - name: Build missing native C/C++ SDKs
+        if: steps.opencv.outputs.cache-hit != 'true' || steps.media-sdk.outputs.cache-hit != 'true'
+        run: python3 packaging/desktop/build.py linux --sdk-only
+      - name: Save OpenCV SDK
+        if: >-
+          !cancelled() && steps.opencv.outputs.cache-hit != 'true' &&
+          hashFiles('build/desktop-cache/opencv-*-*/OpenCV.LICENSE') != ''
+        uses: actions/cache/save@v5
+        with:
+          path: build/desktop-cache/opencv-*-linux-*
+          key: ${{ steps.opencv.outputs.cache-primary-key }}
+      - name: Save media C/C++ SDKs
+        if: >-
+          !cancelled() && steps.media-sdk.outputs.cache-hit != 'true' &&
+          hashFiles('build/desktop-cache/heif-*-*/.complete', 'build/desktop-cache/libraw-*-*/.complete', 'build/desktop-cache/vips-*-*/.complete') != ''
+        uses: actions/cache/save@v5
+        with:
+          path: |
+            build/desktop-cache/heif-*-linux-*
+            build/desktop-cache/libraw-*-linux-*
+            build/desktop-cache/vips-*-linux-*
+          key: ${{ steps.media-sdk.outputs.cache-primary-key }}

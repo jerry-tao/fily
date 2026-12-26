@@ -13,8 +13,8 @@ import tempfile
 from pathlib import Path
 from zipfile import ZipFile
 
-from heif import source_archives, stage_heif
-from libraw import libraw_source, stage_libraw
+from heif import build_heif_sdk, source_archives, stage_heif
+from libraw import build_libraw_sdk, libraw_source, stage_libraw
 from media import SOURCE, VIPS_VERSION, VIPS_WINDOWS, digest, stage_ffmpeg, stage_windows_vips, vips_source
 from opencv_sdk import build_sdk, compiler_env, link_sdk, stage_licenses, stage_windows_runtime
 from verify_face import verify_worker
@@ -310,11 +310,26 @@ def media_sources(installer, media, target):
     return path
 
 
+def build_sdks_only(work, target):
+    env = compiler_env(target)
+    if target == "windows":
+        vips_archive = stage_windows_vips(work / "media", CACHE)
+        build_heif_sdk(CACHE, env, vips_archive=vips_archive, target="windows")
+        build_libraw_sdk(CACHE, "windows", env)
+        build_sdk(CACHE, "windows", env)
+        return
+    heif_sdk = build_heif_sdk(CACHE, env, target=target)
+    build_libraw_sdk(CACHE, target, env)
+    build_unix_vips(work, None, CACHE, heif_sdk / "lib", env, target=target)
+    build_sdk(CACHE, target, env)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("target", choices=("macos", "windows", "linux"))
     parser.add_argument("--test", action="store_true", help="Run native Go tests with the build SDK.")
     parser.add_argument("--dist", type=Path, help="Use a pre-exported web/out directory instead of running npm.")
+    parser.add_argument("--sdk-only", action="store_true", help="Build and populate cached native C/C++ SDKs only.")
     args = parser.parse_args()
     if args.target == "macos" and sys.platform != "darwin":
         parser.error("Build the DMG on macOS.")
@@ -325,6 +340,11 @@ def main():
     if args.dist and not (args.dist / "index.html").is_file():
         parser.error(f"Missing index.html in --dist directory: {args.dist}")
     BUILD.mkdir(exist_ok=True)
+    if args.sdk_only:
+        print(f"Warming native C/C++ SDK cache for {args.target}", flush=True)
+        with tempfile.TemporaryDirectory(dir=BUILD, prefix="_sdk-") as tmp:
+            build_sdks_only(Path(tmp), args.target)
+        return
     commit = os.environ.get("FILY_BUILD_COMMIT") or subprocess.check_output(
         ["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
     base = re.search(r'^const Version = "(\d+\.\d+\.\d+)"$', (ROOT / "pkg/pkg.go").read_text(), re.M)[1]

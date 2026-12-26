@@ -108,6 +108,15 @@ jobs:
         with:
           path: build/desktop-cache/opencv-*-${{ matrix.target }}-*
           key: opencv-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packaging/desktop/opencv.cmake', 'packaging/desktop/opencv_sdk.py') }}
+      - name: Restore compiled media C/C++ SDKs
+        id: media-sdk
+        uses: actions/cache/restore@v5
+        with:
+          path: |
+            build/desktop-cache/heif-*-${{ matrix.target }}-*
+            build/desktop-cache/libraw-*-${{ matrix.target }}-*
+            build/desktop-cache/vips-*-${{ matrix.target }}-*
+          key: media-sdk-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packaging/desktop/heif.py', 'packaging/desktop/libraw.py', 'packaging/desktop/vips_sdk.py', 'packaging/desktop/media.py', 'packaging/desktop/opencv_sdk.py') }}
       - name: Build installer and run native Go tests
         env:
           FILY_DEV_RUN: ${{ github.event_name == 'workflow_dispatch' && !inputs.draft && github.run_number || '' }}
@@ -121,6 +130,17 @@ jobs:
         with:
           path: build/desktop-cache/opencv-*-${{ matrix.target }}-*
           key: ${{ steps.opencv.outputs.cache-primary-key }}
+      - name: Save media C/C++ SDKs even when a later packaging step failed
+        if: >-
+          !cancelled() && steps.media-sdk.outputs.cache-hit != 'true' &&
+          hashFiles('build/desktop-cache/heif-*-*/.complete', 'build/desktop-cache/libraw-*-*/.complete') != ''
+        uses: actions/cache/save@v5
+        with:
+          path: |
+            build/desktop-cache/heif-*-${{ matrix.target }}-*
+            build/desktop-cache/libraw-*-${{ matrix.target }}-*
+            build/desktop-cache/vips-*-${{ matrix.target }}-*
+          key: ${{ steps.media-sdk.outputs.cache-primary-key }}
       - if: runner.os == 'macOS'
         run: |
           hdiutil verify build/*.dmg
@@ -214,6 +234,15 @@ jobs:
         with:
           path: build/desktop-cache/opencv-*-linux-*
           key: opencv-ubuntu22.04-${{ runner.arch }}-${{ hashFiles('packaging/desktop/opencv.cmake', 'packaging/desktop/opencv_sdk.py') }}
+      - name: Restore compiled media C/C++ SDKs
+        id: media-sdk
+        uses: actions/cache/restore@v5
+        with:
+          path: |
+            build/desktop-cache/heif-*-linux-*
+            build/desktop-cache/libraw-*-linux-*
+            build/desktop-cache/vips-*-linux-*
+          key: media-sdk-ubuntu22.04-${{ runner.arch }}-${{ hashFiles('packaging/desktop/heif.py', 'packaging/desktop/libraw.py', 'packaging/desktop/vips_sdk.py', 'packaging/desktop/media.py', 'packaging/desktop/opencv_sdk.py') }}
       - name: Build Linux archive and run native Go tests
         env:
           FILY_BUILD_COMMIT: ${{ github.sha }}
@@ -227,6 +256,17 @@ jobs:
         with:
           path: build/desktop-cache/opencv-*-linux-*
           key: ${{ steps.opencv.outputs.cache-primary-key }}
+      - name: Save media C/C++ SDKs even when a later packaging step failed
+        if: >-
+          !cancelled() && steps.media-sdk.outputs.cache-hit != 'true' &&
+          hashFiles('build/desktop-cache/heif-*-*/.complete', 'build/desktop-cache/libraw-*-*/.complete', 'build/desktop-cache/vips-*-*/.complete') != ''
+        uses: actions/cache/save@v5
+        with:
+          path: |
+            build/desktop-cache/heif-*-linux-*
+            build/desktop-cache/libraw-*-linux-*
+            build/desktop-cache/vips-*-linux-*
+          key: ${{ steps.media-sdk.outputs.cache-primary-key }}
       - uses: actions/upload-artifact@v7
         with:
           name: Fily-linux

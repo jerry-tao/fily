@@ -31,9 +31,13 @@ def cmake_install(src, build, install, target, env, options):
     subprocess.run(["cmake", "--install", build, "--strip"], env=env, check=True)
 
 
-def build_sdk(cache, target, env):
+def compiler_identity(env):
     cxx = env["CXX"]
-    identity = subprocess.check_output([cxx, "--version"]) + subprocess.check_output([cxx, "-dumpmachine"])
+    return subprocess.check_output([cxx, "--version"]) + subprocess.check_output([cxx, "-dumpmachine"])
+
+
+def build_sdk(cache, target, env):
+    identity = compiler_identity(env)
     fingerprint = hashlib.sha256(CONFIG.read_bytes() + SOURCE_SHA.encode() + identity).hexdigest()[:16]
     sdk = cache / f"opencv-{VERSION}-{target}-{fingerprint}"
     if sdk.is_dir():

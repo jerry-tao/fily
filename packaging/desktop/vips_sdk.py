@@ -1,12 +1,15 @@
 """Build libvips on Unix targets for both govips and the packaged vips CLI."""
 
+import hashlib
 import json
 import os
 import shutil
 import subprocess
+import tempfile
 from pathlib import Path
 
 from media import VIPS_VERSION, vips_source
+from opencv_sdk import compiler_identity
 
 LINUX_SYSTEM_LIBS = (
     "linux-vdso.so", "linux-gate.so", "ld-linux",
@@ -18,40 +21,58 @@ LINUX_SYSTEM_LIBS = (
 
 
 def build_unix_vips(work, media, cache, heif_lib, env, target="macos"):
-    src = work / f"vips-{VIPS_VERSION}"
-    build = work / "build-vips"
-    prefix = work / "vips"
-    subprocess.run(["tar", "-xf", vips_source(cache), "-C", work], check=True)
+    cache.mkdir(parents=True, exist_ok=True)
+    # Include resolved cache and heif_lib paths because Meson embeds the prefix into pkg-config and dylibs.
+    fingerprint = hashlib.sha256(
+        Path(__file__).read_bytes()
+        + VIPS_VERSION.encode()
+        + compiler_identity(env)
+        + target.encode()
+        + str(heif_lib.resolve()).encode()
+        + str(cache.resolve()).encode()
+    ).hexdigest()[:16]
+    prefix = cache / f"vips-{VIPS_VERSION}-{target}-{fingerprint}"
     # Meson and Go's cgo must agree on both the custom HEIF backend and libvips.
     dirs = [str(prefix / "lib/pkgconfig"), str(heif_lib / "pkgconfig")]
     if env.get("PKG_CONFIG_PATH"):
         dirs.append(env["PKG_CONFIG_PATH"])
     env = {**env, "PKG_CONFIG_PATH": os.pathsep.join(dirs)}
-    # Opt in to codecs explicitly, so installing another package cannot silently
-    # enable a GPL dependency. GIF input uses libvips' built-in nsgif.
-    # Older Linux baselines (Ubuntu 22.04 / Debian 12) ship libhwy < 1.0.5, so
-    # disable highway there to keep the build reproducible across distros.
-    features = ["jpeg", "png", "webp", "tiff", "heif", "exif", "lcms", "zlib", "rsvg"]
-    disabled = ["fftw", "imagequant", "poppler"]
-    if target == "macos":
-        features.append("highway")
-    else:
-        disabled.append("highway")
-    subprocess.run([
-        "meson", "setup", build, src, "--prefix", prefix, "--libdir", "lib", "--buildtype", "release",
-        "--wrap-mode=nodownload", "-Ddefault_library=shared", "-Dauto_features=disabled",
-        "-Dmodules=disabled", "-Dexamples=false", "-Dcplusplus=false",
-        *(f"-D{name}=disabled" for name in disabled),
-        *(f"-D{name}=enabled" for name in features),
-    ], env=env, check=True)
-    jobs = env.get("CMAKE_BUILD_PARALLEL_LEVEL") or str(min(os.cpu_count() or 2, 6))
-    subprocess.run(["meson", "compile", "-C", build, "-j", jobs], env=env, check=True)
-    subprocess.run(["meson", "install", "-C", build, "--no-rebuild"], env=env, check=True)
+    if not (prefix / ".complete").is_file():
+        if prefix.exists():
+            shutil.rmtree(prefix)
+        with tempfile.TemporaryDirectory(dir=cache, prefix="vips-build-") as temporary:
+            temp = Path(temporary)
+            src = temp / f"vips-{VIPS_VERSION}"
+            build = temp / "build-vips"
+            subprocess.run(["tar", "-xf", vips_source(cache), "-C", temp], check=True)
+            # Opt in to codecs explicitly, so installing another package cannot silently
+            # enable a GPL dependency. GIF input uses libvips' built-in nsgif.
+            # Older Linux baselines (Ubuntu 22.04 / Debian 12) ship libhwy < 1.0.5, so
+            # disable highway there to keep the build reproducible across distros.
+            features = ["jpeg", "png", "webp", "tiff", "heif", "exif", "lcms", "zlib", "rsvg"]
+            disabled = ["fftw", "imagequant", "poppler"]
+            if target == "macos":
+                features.append("highway")
+            else:
+                disabled.append("highway")
+            subprocess.run([
+                "meson", "setup", build, src, "--prefix", prefix, "--libdir", "lib", "--buildtype", "release",
+                "--wrap-mode=nodownload", "-Ddefault_library=shared", "-Dauto_features=disabled",
+                "-Dmodules=disabled", "-Dexamples=false", "-Dcplusplus=false",
+                *(f"-D{name}=disabled" for name in disabled),
+                *(f"-D{name}=enabled" for name in features),
+            ], env=env, check=True)
+            jobs = env.get("CMAKE_BUILD_PARALLEL_LEVEL") or str(min(os.cpu_count() or 2, 6))
+            subprocess.run(["meson", "compile", "-C", build, "-j", jobs], env=env, check=True)
+            subprocess.run(["meson", "install", "-C", build, "--no-rebuild"], env=env, check=True)
+            shutil.copy(src / "LICENSE", prefix / "libvips.LICENSE")
+            (prefix / ".complete").write_text("ok\n", encoding="ascii")
     libdir = subprocess.check_output(["pkg-config", "--variable=libdir", "vips"], env=env, text=True)
     if Path(libdir.strip()).resolve() != (prefix / "lib").resolve():
         raise ValueError("pkg-config selected an external libvips")
-    media.mkdir(parents=True, exist_ok=True)
-    shutil.copy(src / "LICENSE", media / "libvips.LICENSE")
+    if media is not None:
+        media.mkdir(parents=True, exist_ok=True)
+        shutil.copy(prefix / "libvips.LICENSE", media / "libvips.LICENSE")
     return prefix, env
 
 
