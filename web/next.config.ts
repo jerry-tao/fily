@@ -40,6 +40,8 @@ const config: NextConfig = staticExport ? {
       { source: "/api/docs", destination: `${backend}/api/docs` },
       { source: "/api/docs.md", destination: `${backend}/api/docs.md` },
       { source: "/api/system/settings", destination: `${backend}/api/system/settings` },
+      { source: "/api/system/listen", destination: `${backend}/api/system/listen` },
+      { source: "/api/system/listen/ready", destination: `${backend}/api/system/listen/ready` },
       { source: "/api/system/sync-key", destination: `${backend}/api/system/sync-key` },
       { source: "/api/system/decrypt", destination: `${backend}/api/system/decrypt` },
       { source: "/api/system/decrypt/index", destination: `${backend}/api/system/decrypt/index` },

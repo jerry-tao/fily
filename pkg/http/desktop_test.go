@@ -258,3 +258,38 @@ func TestDesktopLiveRestart(t *testing.T) {
 	require.NoError(t, err)
 	free.Close()
 }
+
+func TestStandaloneListenPersistenceAndFallback(t *testing.T) {
+	root := t.TempDir()
+	database, err := db.Initialize(root)
+	require.NoError(t, err)
+	accounts := database.Accounts()
+	service := New()
+	first, unavailable, err := service.Listen(NewAuth(accounts), "127.0.0.1:0")
+	require.NoError(t, err)
+	require.Empty(t, unavailable)
+	addr := first.Addr().(*net.TCPAddr).AddrPort()
+	saved, err := accounts.DesktopAddress()
+	require.NoError(t, err)
+	require.Equal(t, addr, saved)
+	require.NoError(t, database.Close())
+
+	// When the saved address is busy, standalone falls back to defaultAddr without losing it.
+	database, err = db.Initialize(root)
+	require.NoError(t, err)
+	defer database.Close()
+	accounts = database.Accounts()
+	fallback, unavailable, err := New().Listen(NewAuth(accounts), "127.0.0.1:0")
+	require.NoError(t, err)
+	require.Equal(t, addr.String(), unavailable)
+	require.NotEqual(t, addr.String(), fallback.Addr().String())
+	require.NoError(t, fallback.Close())
+	require.NoError(t, first.Close())
+
+	// Once free again, startup reuses the saved address even if defaultAddr differs.
+	reused, unavailable, err := New().Listen(NewAuth(accounts), "127.0.0.1:0")
+	require.NoError(t, err)
+	defer reused.Close()
+	require.Empty(t, unavailable)
+	require.Equal(t, addr.String(), reused.Addr().String())
+}

@@ -82,6 +82,4 @@ const entries = [
   },
 ] as const;
 
-export const settingsMenu = entries.filter(
-  ({ href }) => href !== "/settings/listen" || process.env.NEXT_PUBLIC_FILY_DESKTOP === "1",
-);
+export const settingsMenu = entries;

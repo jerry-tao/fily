@@ -1,7 +1,7 @@
 "use client";
 
 import { useContext } from "react";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loading, PageHeading, QueryError } from "@/components/workspace";
 import { formatAddress, ListenFields, readAddress, type ListenAddress } from "@/features/settings/listen-fields";
 import { RestartContext, type RestartTarget } from "@/features/settings/reconnect";
@@ -9,24 +9,30 @@ import { useTranslation } from "@/i18n/provider";
 import { jsonBody, request } from "@/lib/api-client";
 
 const endpoint = "/api/system/listen";
+const bundledWorkspace =
+  process.env.NEXT_PUBLIC_FILY_STATIC === "1" || process.env.NEXT_PUBLIC_FILY_DESKTOP === "1";
 type Addresses = { current: ListenAddress; saved: ListenAddress };
 
 export default function ListenSettings() {
   const tr = useTranslation();
-  const desktop = process.env.NEXT_PUBLIC_FILY_DESKTOP === "1";
   const reconnect = useContext(RestartContext);
+  const queryClient = useQueryClient();
   const addresses = useQuery({
     queryKey: [endpoint],
     queryFn: ({ signal }) => request<Addresses>(endpoint, { signal }),
-    enabled: desktop,
     staleTime: 0,
   });
   const save = useMutation({
     mutationFn: (address: ListenAddress) => request<{ restart: RestartTarget }>(endpoint, jsonBody("PUT", address)),
-    onSuccess: ({ restart }) => reconnect(restart),
+    onSuccess: ({ restart }) => {
+      if (bundledWorkspace && restart) {
+        reconnect(restart);
+      } else {
+        void queryClient.invalidateQueries({ queryKey: [endpoint] });
+      }
+    },
   });
 
-  if (!desktop) return <p>{tr("独立服务请使用 --listen 参数设置监听地址。")}</p>;
   if (addresses.isPending) return <Loading />;
   if (addresses.isError) return <QueryError error={addresses.error} retry={() => void addresses.refetch()} />;
   const { current, saved } = addresses.data;

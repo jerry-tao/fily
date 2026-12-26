@@ -10,6 +10,9 @@ import { ListenFields, readAddress, type ListenAddress } from "@/features/settin
 import { Reconnect, RestartContext, type RestartTarget } from "@/features/settings/reconnect";
 import { jsonBody, request } from "@/lib/api-client";
 
+const bundledWorkspace =
+  process.env.NEXT_PUBLIC_FILY_STATIC === "1" || process.env.NEXT_PUBLIC_FILY_DESKTOP === "1";
+
 type AuthStatus = {
   needsSetup: boolean;
   listen?: ListenAddress;
@@ -71,7 +74,7 @@ function SignIn({ status, refresh }: { status: AuthStatus; refresh: () => void }
       const listen = address && readAddress(data);
       const result = await request<AuthStatus>(setup ? "/api/auth/setup" : "/api/auth/login",
         jsonBody("POST", { username: String(data.get("username")).trim(), password, listen }));
-      if (result.restart) {
+      if (bundledWorkspace && result.restart) {
         reconnect(result.restart);
       } else {
         window.location.reload();

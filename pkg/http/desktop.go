@@ -15,7 +15,26 @@ import (
 // ListenDesktop keeps the initial port across launches, including upgrades from
 // a desktop version without a saved address. The setup page stays local.
 func (s *Service) ListenDesktop(auth *Auth, needsSetup bool) (*DesktopListener, string, error) {
-	listener, unavailable, err := listenDesktop(auth.accounts, needsSetup)
+	return s.listen(auth, "", needsSetup, true)
+}
+
+// Listen binds the HTTP listener for standalone servers, reusing any address
+// saved via settings and falling back to defaultAddr.
+func (s *Service) Listen(auth *Auth, defaultAddr string) (*DesktopListener, string, error) {
+	return s.listen(auth, defaultAddr, false, false)
+}
+
+func (s *Service) listen(auth *Auth, defaultAddr string, needsSetup, desktop bool) (*DesktopListener, string, error) {
+	var (
+		listener    *net.TCPListener
+		unavailable string
+		err         error
+	)
+	if desktop {
+		listener, unavailable, err = listenDesktop(auth.accounts, needsSetup)
+	} else {
+		listener, unavailable, err = listenStandalone(auth.accounts, defaultAddr)
+	}
 	if err != nil {
 		return nil, "", err
 	}
@@ -25,6 +44,50 @@ func (s *Service) ListenDesktop(auth *Auth, needsSetup bool) (*DesktopListener, 
 	s.router.Handle("/api/system/listen", auth.protect(http.HandlerFunc(auth.desktopSettings), true)).
 		Methods(http.MethodGet, http.MethodPut)
 	return auth.desktop, unavailable, nil
+}
+
+func listenStandalone(accounts *db.AccountStore, defaultAddr string) (*net.TCPListener, string, error) {
+	saved, err := accounts.DesktopAddress()
+	if err != nil {
+		return nil, "", err
+	}
+	if saved.IsValid() {
+		listener, err := listenTCP(saved)
+		if err == nil {
+			return listener, "", nil
+		}
+		log.Warnf("Cannot listen on %s, falling back to %s: %v", saved, defaultAddr, err)
+		listener, err = listenAddr(defaultAddr)
+		if err != nil {
+			return nil, "", err
+		}
+		return listener, saved.String(), nil
+	}
+	listener, err := listenAddr(defaultAddr)
+	if err != nil {
+		return nil, "", err
+	}
+	if err := accounts.SaveDesktopAddress(listener.Addr().(*net.TCPAddr).AddrPort()); err != nil {
+		listener.Close()
+		return nil, "", err
+	}
+	return listener, "", nil
+}
+
+func listenAddr(addr string) (*net.TCPListener, error) {
+	if parsed, err := netip.ParseAddrPort(addr); err == nil {
+		return listenTCP(parsed)
+	}
+	l, err := net.Listen("tcp", addr)
+	if err != nil {
+		return nil, err
+	}
+	tcp, ok := l.(*net.TCPListener)
+	if !ok {
+		l.Close()
+		return nil, errors.New("listener is not TCP")
+	}
+	return tcp, nil
 }
 
 func listenDesktop(accounts *db.AccountStore, needsSetup bool) (*net.TCPListener, string, error) {

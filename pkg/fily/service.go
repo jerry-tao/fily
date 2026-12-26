@@ -267,13 +267,13 @@ func (s *Service) startHTTPServer(addr string, staticFS iofs.FS, needsSetup bool
 	var listener net.Listener
 	if s.desktop {
 		s.desktopListener, s.unavailableAddress, err = httpService.ListenDesktop(s.auth, needsSetup)
-		listener = s.desktopListener
 	} else {
-		listener, err = net.Listen("tcp", addr)
+		s.desktopListener, s.unavailableAddress, err = httpService.Listen(s.auth, addr)
 	}
 	if err != nil {
 		return err
 	}
+	listener = s.desktopListener
 	file := http.NewFileService(s.fs)
 	s.fileTransfers = file.Transfers()
 	api.RegisterFileTransfers(s.fileTransfers)
