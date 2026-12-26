@@ -7,6 +7,7 @@ import {
   ArchiveRestore,
   Bell,
   ArrowUpRight,
+  BookOpen,
   Database,
   HardDrive,
   Images,
@@ -15,10 +16,16 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import Link from "next/link";
+import { useEffect, useState } from "react";
 import { Loading, PageHeading, QueryError } from "@/components/workspace";
 import { bucketsQuery, type Bucket } from "@/features/buckets/api";
 import { HistoryButton } from "./history";
 import { NotificationList } from "./notification-list";
+import {
+  OnboardingGuide,
+  readOnboardingDismissed,
+  writeOnboardingDismissed,
+} from "./onboarding-guide";
 import { notificationsQuery, tasksQuery, taskTypes, type BackgroundTask } from "./tasks";
 import { usePeopleStatus, type PeopleStatus } from "@/features/photos/people-api";
 import { request } from "@/lib/api-client";
@@ -158,22 +165,59 @@ export function Dashboard() {
   const targets = buckets.data?.reduce((sum, bucket) => sum + (bucket.backups?.length ?? 0), 0);
   const queries = [buckets, library, tasks, faces, notifications];
   const fetching = queries.some((query) => query.isFetching);
+  const [guideState, setGuideState] = useState<"auto" | "open" | "dismissed">("auto");
+
+  useEffect(() => {
+    if (readOnboardingDismissed()) {
+      setGuideState("dismissed");
+    }
+  }, []);
+
+  const bucketCount = buckets.data?.length ?? 0;
+  const showGuide =
+    guideState === "open" || (guideState === "auto" && buckets.isSuccess && bucketCount === 0);
+
+  function toggleGuide() {
+    if (showGuide) {
+      writeOnboardingDismissed(true);
+      setGuideState("dismissed");
+    } else {
+      writeOnboardingDismissed(false);
+      setGuideState("open");
+    }
+  }
+
   return (
     <>
       <PageHeading
         title={tr("仪表盘")}
         description={tr("查看工作空间的存储用量、照片库和后台任务。")}
         action={
-          <button
-            className="btn"
-            disabled={fetching}
-            onClick={() => queries.forEach((q) => void q.refetch())}
-          >
-            <RotateCw size={15} className={fetching ? "spin" : ""} />
-            {tr("刷新")}
-          </button>
+          <div className="inline-actions">
+            <button className="btn" type="button" onClick={toggleGuide}>
+              <BookOpen size={15} />
+              {showGuide ? tr("收起指引") : tr("使用指引")}
+            </button>
+            <button
+              className="btn"
+              disabled={fetching}
+              onClick={() => queries.forEach((q) => void q.refetch())}
+            >
+              <RotateCw size={15} className={fetching ? "spin" : ""} />
+              {tr("刷新")}
+            </button>
+          </div>
         }
       />
+      {showGuide && (
+        <OnboardingGuide
+          bucketCount={bucketCount}
+          onDismiss={() => {
+            writeOnboardingDismissed(true);
+            setGuideState("dismissed");
+          }}
+        />
+      )}
       <div className="metrics dashboard-metrics">
         <Metric label={tr("存储桶")} value={buckets.data?.length} icon={Database} color="" />
         <Metric

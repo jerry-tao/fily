@@ -547,3 +547,31 @@ button.section-link { border: 0; padding: 6px 0; background: transparent; }
   .panel-bar .toolbar { flex: 1 1 180px; }
   .toolbar .search, .toolbar .search input { flex: 1; min-width: 0; }
 }
+
+.onboarding-guide { margin-bottom: 24px; }
+.onboarding-subtitle { margin-top: 4px; font-size: 13px; color: var(--muted); }
+.onboarding-body { padding: 20px; display: grid; gap: 22px; }
+.onboarding-steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.onboarding-step { display: flex; align-items: center; gap: 14px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 10px; background: #fafcf9; }
+.onboarding-step.done { background: #f4f9f3; border-color: #cde0cb; }
+.onboarding-badge { width: 28px; height: 28px; border-radius: 999px; flex: none; display: inline-grid; place-items: center; font-size: 13px; font-weight: 650; background: var(--pale); color: var(--green); }
+.onboarding-step.done .onboarding-badge { background: var(--green); color: #fff; }
+.onboarding-step-copy { flex: 1; min-width: 0; }
+.onboarding-step-copy strong { display: block; font-size: 14px; }
+.onboarding-step-copy p { margin-top: 2px; font-size: 13px; color: var(--muted); }
+.onboarding-features-section { display: grid; gap: 12px; }
+.onboarding-features-section h3 { font-size: 14px; font-weight: 600; color: var(--muted); }
+.onboarding-features { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.onboarding-feature { display: flex; align-items: flex-start; gap: 12px; padding: 14px; border: 1px solid var(--line); border-radius: 10px; background: #fff; transition: border-color .15s ease, background-color .15s ease; }
+.onboarding-feature:hover { border-color: #b8ceb8; background: #f8fbf7; }
+.onboarding-feature .file-icon { width: 34px; height: 34px; border-radius: 9px; }
+.onboarding-feature strong { display: block; font-size: 14px; font-weight: 600; }
+.onboarding-feature p { margin-top: 3px; font-size: 12.5px; color: var(--muted); line-height: 1.5; }
+@media (max-width: 960px) {
+  .onboarding-features { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 640px) {
+  .onboarding-step { flex-wrap: wrap; align-items: flex-start; }
+  .onboarding-step > .btn { width: 100%; }
+  .onboarding-features { grid-template-columns: minmax(0, 1fr); }
+}
