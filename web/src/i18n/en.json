@@ -1143,5 +1143,20 @@
   "用于电影与剧集手动刮削（片名、简介、演职员、海报与背景图）。剧集也可免 Key 使用 TVMaze。": "Used for manual movie & TV scraping (titles, plots, cast, posters, backdrops). TV shows also work without a key via TVMaze.",
   "已保存影视刮削配置。": "Saved video scraper configuration.",
   "本产品使用 TMDB API，但未获得 TMDB 的认可或认证。": "This product uses the TMDB API but is not endorsed or certified by TMDB.",
-  "切换兼容转码": "Switch to Compatible"
+  "切换兼容转码": "Switch to Compatible",
+  "播放详情": "Playback details",
+  "HTML5 原生": "HTML5 Native",
+  "HTTP 直连": "HTTP Direct",
+  "加载中": "Loading",
+  "丢帧": "Dropped",
+  "引擎": "Engine",
+  "协议": "Protocol",
+  "码率": "Bitrate",
+  "画面": "Video",
+  "音频": "Audio",
+  "缓冲": "Buffer",
+  "共 {0} 轨": "{0} tracks",
+  "外挂": "External",
+  "已关闭": "Off",
+  "无可用字幕": "No subtitles available"
 }

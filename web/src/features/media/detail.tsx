@@ -5,7 +5,7 @@ import { useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, Download, Play, Sparkles } from "lucide-react";
 import { Loading, QueryError } from "@/components/workspace";
 import { request } from "@/lib/api-client";
@@ -81,9 +81,14 @@ function Player({ data }: { data: Detail }) {
   const tr = useTranslation();
   const router = useRouter();
   const queryClient = useQueryClient();
-  const [scraping, setScraping] = useState(false);
-  const [scrapeNotice, setScrapeNotice] = useState("");
+  const [scrapeState, setScrapeState] = useState<{ id: string; open: boolean; notice: string }>({
+    id: data.item.id,
+    open: false,
+    notice: "",
+  });
   const { item, show, history } = data;
+  const scraping = scrapeState.id === item.id && scrapeState.open;
+  const scrapeNotice = scrapeState.id === item.id ? scrapeState.notice : "";
   const allEpisodes = (data.children ?? []).filter((v) => v.kind === "episode");
   const episodes = allEpisodes.filter((v) => v.season === item.season);
   const playlist =
@@ -120,8 +125,7 @@ function Player({ data }: { data: Detail }) {
           type="button"
           className="btn"
           onClick={() => {
-            setScrapeNotice("");
-            setScraping(true);
+            setScrapeState({ id: item.id, open: true, notice: "" });
           }}
         >
           <Sparkles size={15} />
@@ -136,20 +140,22 @@ function Player({ data }: { data: Detail }) {
       {scraping && (
         <MediaScrapeDialog
           data={data}
-          close={() => setScraping(false)}
+          close={() => setScrapeState((prev) => ({ ...prev, open: false }))}
           onApplied={(res) => {
-            setScrapeNotice(
-              res.warnings?.length
+            setScrapeState({
+              id: item.id,
+              open: false,
+              notice: res.warnings?.length
                 ? tr("已保存 NFO（部分提示：{0}）", res.warnings[0])
                 : tr("已保存元数据到本地 NFO。"),
-            );
+            });
           }}
         />
       )}
       <MediaPlayer
-        key={item.id}
         id={item.id}
         title={item.title}
+        subtitle={[show?.title, numberLabel(item)].filter(Boolean).join(" · ") || undefined}
         prevEpisodeUrl={isEpisode && prev ? playUrl(prev.id) : undefined}
         nextEpisodeUrl={isEpisode && next ? playUrl(next.id) : undefined}
         showEpisodeControls={isEpisode}
@@ -385,6 +391,7 @@ export function MediaDetail({ play = false }: { play?: boolean }) {
   const query = useQuery({
     queryKey: ["media", "item", id],
     enabled: !!id,
+    placeholderData: play ? keepPreviousData : undefined,
     queryFn: ({ signal }) =>
       request<Detail>(base + "/items/" + encodeURIComponent(id), { signal }),
   });
@@ -398,7 +405,7 @@ export function MediaDetail({ play = false }: { play?: boolean }) {
   if (query.isError)
     return <QueryError error={query.error} retry={query.refetch} />;
   return play && ["episode", "movie"].includes(query.data.item.kind) ? (
-    <Player key={id} data={query.data} />
+    <Player data={query.data} />
   ) : (
     <Overview
       key={id}

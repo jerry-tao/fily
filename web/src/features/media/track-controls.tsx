@@ -226,6 +226,11 @@ function CaptionLayer({
   );
 }
 
+export type TrackSummary = {
+  audioSummary: string;
+  subtitleSummary: string;
+};
+
 export function TrackControls({
   art,
   tracksUrl,
@@ -233,6 +238,7 @@ export function TrackControls({
   quality = "origin",
   originUnsupported = false,
   onQualityChange,
+  onTrackSummaryChange,
 }: {
   art: Artplayer;
   tracksUrl: string;
@@ -240,6 +246,7 @@ export function TrackControls({
   quality?: string;
   originUnsupported?: boolean;
   onQualityChange?: (quality: string) => void;
+  onTrackSummaryChange?: (summary: TrackSummary) => void;
 }) {
   const tr = useTranslation();
   const video = art.video;
@@ -254,6 +261,17 @@ export function TrackControls({
   const root = useRef<HTMLDivElement>(null);
   const buttons = useRef<HTMLDivElement>(null);
   const engine = useMemo(() => new TrackAudio(video), [video]);
+  const prevTracksUrl = useRef(url);
+  useEffect(() => {
+    if (prevTracksUrl.current !== url) {
+      prevTracksUrl.current = url;
+      setPanel(null);
+      setCaption(undefined);
+      setSelected(undefined);
+      setDelay(0);
+      setFailure("");
+    }
+  }, [url]);
   const tracks = useQuery({
     queryKey: ["media-tracks", url],
     queryFn: ({ signal }) => request<Track[]>(url, { signal }),
@@ -297,6 +315,47 @@ export function TrackControls({
       streams?.transcodeAvailable &&
       (qualityOptions.length > 1 || transcoding),
   );
+  const activeAudioTrack = audio.find((t) => t.id === displayedAudio) ?? primary;
+  useEffect(() => {
+    if (!onTrackSummaryChange) return;
+    let audioSummary: string;
+    if (activeAudioTrack) {
+      const parts: string[] = [];
+      const lang = activeAudioTrack.language?.toLowerCase() ?? "und";
+      const name = activeAudioTrack.title || tr.message(languages[lang] || lang);
+      if (name) parts.push(name);
+      parts.push(transcoding ? "AAC" : (formats[activeAudioTrack.codec] ?? activeAudioTrack.codec.toUpperCase()));
+      if (activeAudioTrack.channels) parts.push(`${activeAudioTrack.channels}ch`);
+      audioSummary = `${parts.join(" · ")} (${tr("共 {0} 轨", audio.length)})`;
+    } else if (streams?.audioCodec) {
+      audioSummary = transcoding ? "AAC" : streams.audioCodec.toUpperCase();
+    } else {
+      audioSummary = "-";
+    }
+
+    let subtitleSummary: string;
+    if (sub) {
+      const lang = sub.language?.toLowerCase() ?? "und";
+      const name = sub.title || tr.message(languages[lang] || lang);
+      const extPrefix = sub.external ? `${tr("外挂")} · ` : "";
+      subtitleSummary = `${name} (${extPrefix}${tr("共 {0} 轨", subtitles.length)})`;
+    } else if (subtitles.length > 0) {
+      subtitleSummary = `${tr("已关闭")} (${tr("共 {0} 轨", subtitles.length)})`;
+    } else {
+      subtitleSummary = tr("无可用字幕");
+    }
+
+    onTrackSummaryChange({ audioSummary, subtitleSummary });
+  }, [
+    activeAudioTrack,
+    audio.length,
+    onTrackSummaryChange,
+    streams?.audioCodec,
+    sub,
+    subtitles.length,
+    tr,
+    transcoding,
+  ]);
   useEffect(() => () => engine.destroy(), [engine]);
   useEffect(() => {
     const native = (video as HTMLVideoElement & { audioTracks?: ArrayLike<{ enabled: boolean }> })
