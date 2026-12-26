@@ -92,7 +92,7 @@ var allHWInfos = map[HWAccel]hwInfo{
 		[]string{"h264_qsv"},
 		2,
 		detectQSV,
-		scaleArgs,
+		scaleQSV,
 	},
 	HWAccelAMF: {
 		HWAccelAMF,
@@ -128,6 +128,13 @@ func scaleArgs(w, h int) []string {
 		"-vf",
 		fmt.Sprintf("format=nv12,scale=force_original_aspect_ratio=decrease:w=%d:h=%d", w, h),
 		// transpose?
+	}
+}
+
+func scaleQSV(w, h int) []string {
+	return []string{
+		"-vf",
+		fmt.Sprintf("vpp_qsv=tonemap=1:format=nv12:w=%d:h=%d", w, h),
 	}
 }
 

@@ -65,8 +65,19 @@ func (s *Stream) buildFFMpegArgs(start int, transcode bool, format string, pipe 
 		args = append(args, "-c:a", "aac", "-ac", "2", "-b:a", "128k")
 		if s.spec.Width > 0 && s.spec.Height > 0 {
 			args = append(args, hwAccel.scaleArgs(s.spec.Width, s.spec.Height)...)
-		} else if hwAccel.codec == HWAccelNone {
-			args = append(args, "-pix_fmt", "yuv420p")
+		} else {
+			switch hwAccel.codec {
+			case HWAccelNone:
+				args = append(args, "-pix_fmt", "yuv420p")
+			case HWAccelQSV:
+				args = append(args, "-vf", "vpp_qsv=tonemap=1:format=nv12")
+			case HWAccelVAAPI, HWAccelVAAPILP:
+				args = append(args, "-vf", "format=nv12|vaapi,hwupload,scale_vaapi=format=nv12")
+			case HWAccelNVENC:
+				args = append(args, "-vf", "format=nv12|cuda,hwupload,scale_cuda=passthrough=0")
+			default:
+				args = append(args, "-vf", "format=nv12")
+			}
 		}
 	}
 
