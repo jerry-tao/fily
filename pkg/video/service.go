@@ -280,7 +280,7 @@ func (s *Service) Probe(path string) (*ProbeInfo, error) {
 		"-v", "error", "-show_entries", "format:stream", "-of", "json", path,
 	}
 
-	probeCmd := exec.Command(s.config.FFProbePath, args...)
+	probeCmd := executable.HideWindow(exec.Command(s.config.FFProbePath, args...))
 	log.Debugf("Running command: %s", probeCmd.String())
 	output, err := probeCmd.Output()
 	if err != nil {
@@ -468,7 +468,7 @@ func resolveFrameRate(rate string) float64 {
 }
 
 func ffmpegVersion(path string) (string, error) {
-	out, err := exec.Command(path, "-version").Output()
+	out, err := executable.HideWindow(exec.Command(path, "-version")).Output()
 	if err != nil {
 		return "", err
 	}
@@ -477,7 +477,7 @@ func ffmpegVersion(path string) (string, error) {
 }
 
 func ffprobeVersion(path string) (string, error) {
-	out, err := exec.Command(path, "-version").Output()
+	out, err := executable.HideWindow(exec.Command(path, "-version")).Output()
 	if err != nil {
 		return "", err
 	}

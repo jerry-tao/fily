@@ -73,7 +73,7 @@ func runMedia(ctx context.Context, tool string, args []string, out io.Writer) er
 	if binary == "" {
 		return fmt.Errorf("缺少媒体工具 %s", tool)
 	}
-	cmd := exec.CommandContext(ctx, binary, args...)
+	cmd := executable.HideWindow(exec.CommandContext(ctx, binary, args...))
 	if out != nil {
 		cmd.Stdout = out
 	}

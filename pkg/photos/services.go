@@ -685,9 +685,9 @@ func extractVideoThumbnail(src string, size int) ([]byte, error) {
 		return nil, video.ErrFFMpegNotFound
 	}
 	vf := fmt.Sprintf("scale='min(%d,iw)':'min(%d,ih)':force_original_aspect_ratio=decrease", size, size)
-	cmd := exec.Command(ffmpeg, "-nostdin", "-v", "error", "-i", src,
+	cmd := executable.HideWindow(exec.Command(ffmpeg, "-nostdin", "-v", "error", "-i", src,
 		"-frames:v", "1", "-an", "-sn", "-dn", "-vf", vf,
-		"-f", "image2pipe", "-vcodec", "mjpeg", "pipe:1")
+		"-f", "image2pipe", "-vcodec", "mjpeg", "pipe:1"))
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr

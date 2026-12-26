@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/jerry-tao/fily/pkg/executable"
 	"github.com/jerry-tao/fily/pkg/log"
 	"github.com/shirou/gopsutil/v4/process"
 )
@@ -128,7 +129,7 @@ func (s *Stream) content() (io.ReadCloser, error) {
 	}
 
 	args := s.buildFFMpegArgs(0, s.needTranscode(), format, true)
-	contentCMD := exec.Command(s.context.contextConfig.FFMpegPath, args...)
+	contentCMD := executable.HideWindow(exec.Command(s.context.contextConfig.FFMpegPath, args...))
 	log.Debugf("content command: %v", contentCMD.String())
 	reader, writer := io.Pipe()
 	contentCMD.Stdout = writer
@@ -253,7 +254,7 @@ func (s *Stream) restartAtChunk(index int) (io.ReadCloser, error) {
 	}
 
 	args := s.buildFFMpegArgs(index, s.needTranscode(), s.context.contextConfig.Format, false)
-	restartCMD := exec.Command(s.context.contextConfig.FFMpegPath, args...)
+	restartCMD := executable.HideWindow(exec.Command(s.context.contextConfig.FFMpegPath, args...))
 	log.Infof("transform command: %v", restartCMD.String())
 	// Capture standard error
 	stderr, err := restartCMD.StderrPipe()

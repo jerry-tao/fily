@@ -30,7 +30,7 @@ func Find(name string) string {
 }
 
 func Command(name string, args ...string) *exec.Cmd {
-	return exec.Command(configured(name), args...)
+	return HideWindow(exec.Command(configured(name), args...))
 }
 
 func mediaTools() []string {

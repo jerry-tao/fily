@@ -1429,7 +1429,7 @@ func DcrawToTempTIFF(src string, halfSize bool) (string, func(), error) {
 		args = append(args, "-h")
 	}
 	args = append(args, "-T", "-Z", dst, src)
-	out, err := exec.Command(bin, args...).CombinedOutput()
+	out, err := executable.HideWindow(exec.Command(bin, args...)).CombinedOutput()
 	if err != nil {
 		cleanup()
 		return "", nil, fmt.Errorf("dcraw_emu failed: %w: %s", err, strings.TrimSpace(string(out)))

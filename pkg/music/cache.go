@@ -590,7 +590,7 @@ func (s *Service) streamAudio(w http.ResponseWriter, r *http.Request, f sourceFi
 
 	workCtx, cancel := context.WithCancel(r.Context())
 	defer cancel()
-	cmd := exec.CommandContext(workCtx, binary, args...)
+	cmd := executable.HideWindow(exec.CommandContext(workCtx, binary, args...))
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return err

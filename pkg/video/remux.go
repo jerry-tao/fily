@@ -15,6 +15,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/jerry-tao/fily/pkg/executable"
 	"github.com/jerry-tao/fily/pkg/log"
 )
 
@@ -168,7 +169,7 @@ func (m *RemuxManager) getOrStart(path string, audioIdx int) (*remuxSession, err
 
 	args := buildFMP4RemuxArgs(absPath, info, audioIdx)
 	ctx, cancel := context.WithCancel(context.Background())
-	cmd := exec.CommandContext(ctx, m.vs.config.FFMpegPath, args...)
+	cmd := executable.HideWindow(exec.CommandContext(ctx, m.vs.config.FFMpegPath, args...))
 	cmd.Dir = dir
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr

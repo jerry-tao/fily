@@ -18,6 +18,7 @@ import (
 
 	"github.com/jerry-tao/fily/pkg/audit"
 	"github.com/jerry-tao/fily/pkg/db"
+	"github.com/jerry-tao/fily/pkg/executable"
 	"github.com/jerry-tao/fily/pkg/log"
 	"github.com/jerry-tao/fily/pkg/util"
 )
@@ -258,7 +259,7 @@ func (d *dbb) makeSureTmpDirExist() error {
 	}
 	// if windows {
 	if runtime.GOOS == "windows" {
-		cmd := exec.Command("attrib", "+h", d.TmpDir())
+		cmd := executable.HideWindow(exec.Command("attrib", "+h", d.TmpDir()))
 		if err := cmd.Run(); err != nil {
 			log.Error("create hidden fold fail", err)
 		}

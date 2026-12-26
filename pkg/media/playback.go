@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/jerry-tao/fily/pkg/executable"
 	"github.com/jerry-tao/fily/pkg/video"
 )
 
@@ -295,7 +296,7 @@ func (s *Service) StreamOfflineExport(
 		return ErrQuality
 	}
 
-	cmd := exec.CommandContext(ctx, vs.FFmpegPath(), args...)
+	cmd := executable.HideWindow(exec.CommandContext(ctx, vs.FFmpegPath(), args...))
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return err

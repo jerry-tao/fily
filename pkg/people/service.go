@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/jerry-tao/fily/pkg/db"
+	"github.com/jerry-tao/fily/pkg/executable"
 	"github.com/jerry-tao/fily/pkg/face"
 	"github.com/jerry-tao/fily/pkg/fs"
 	"github.com/jerry-tao/fily/pkg/settings"
@@ -144,7 +145,7 @@ func startProcess(ctx context.Context, dir string) (*process, error) {
 	if err != nil {
 		return nil, err
 	}
-	cmd := exec.CommandContext(ctx, exe, "face-worker", dir)
+	cmd := executable.HideWindow(exec.CommandContext(ctx, exe, "face-worker", dir))
 	cmd.Stderr = os.Stderr
 	in, err := cmd.StdinPipe()
 	if err != nil {

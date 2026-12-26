@@ -5,6 +5,8 @@ import (
 	"os/exec"
 	"runtime"
 	"strings"
+
+	"github.com/jerry-tao/fily/pkg/executable"
 )
 
 type HWAccel int
@@ -154,7 +156,7 @@ func scaleNVENC(w, h int) []string {
 
 func detectVTB(ffmpeg string) bool {
 	if runtime.GOOS == "darwin" {
-		cmd := exec.Command(ffmpeg, "-hide_banner", "-hwaccels")
+		cmd := executable.HideWindow(exec.Command(ffmpeg, "-hide_banner", "-hwaccels"))
 		result, err := cmd.Output()
 		if err != nil {
 			return false
@@ -167,7 +169,7 @@ func detectVTB(ffmpeg string) bool {
 }
 
 func detectQSV(ffmpeg string) bool {
-	cmd := exec.Command(ffmpeg, "-hide_banner", "-f",
+	cmd := executable.HideWindow(exec.Command(ffmpeg, "-hide_banner", "-f",
 		"lavfi",
 		"-i",
 		"color=c=black:s=1280x720:d=1",
@@ -175,7 +177,7 @@ func detectQSV(ffmpeg string) bool {
 		"h264_qsv",
 		"-f",
 		"null",
-		"-")
+		"-"))
 	if _, err := cmd.Output(); err != nil {
 		return false
 	}
@@ -184,7 +186,7 @@ func detectQSV(ffmpeg string) bool {
 }
 
 func detectAMF(ffmpeg string) bool {
-	cmd := exec.Command(ffmpeg, "-hide_banner", "-f",
+	cmd := executable.HideWindow(exec.Command(ffmpeg, "-hide_banner", "-f",
 		"lavfi",
 		"-i",
 		"color=c=black:s=1280x720:d=1",
@@ -192,7 +194,7 @@ func detectAMF(ffmpeg string) bool {
 		"h264_amf",
 		"-f",
 		"null",
-		"-")
+		"-"))
 	if _, err := cmd.Output(); err != nil {
 		return false
 	}
@@ -201,7 +203,7 @@ func detectAMF(ffmpeg string) bool {
 }
 
 func detectVAAPI(ffmpeg string) bool {
-	cmd := exec.Command(ffmpeg, "-hide_banner", "-f",
+	cmd := executable.HideWindow(exec.Command(ffmpeg, "-hide_banner", "-f",
 		"lavfi",
 		"-vaapi_device",
 		"/dev/dri/renderD128", // TODO: find a way to get the device
@@ -211,7 +213,7 @@ func detectVAAPI(ffmpeg string) bool {
 		"h264_vaapi",
 		"-f",
 		"null",
-		"-")
+		"-"))
 	if _, err := cmd.Output(); err != nil {
 		return false
 	}
@@ -220,7 +222,7 @@ func detectVAAPI(ffmpeg string) bool {
 }
 
 func detectNVENC(ffmpeg string) bool {
-	cmd := exec.Command(ffmpeg, "-hide_banner",
+	cmd := executable.HideWindow(exec.Command(ffmpeg, "-hide_banner",
 		"-f",
 		"lavfi",
 		"-i",
@@ -229,7 +231,7 @@ func detectNVENC(ffmpeg string) bool {
 		"h264_nvenc",
 		"-f",
 		"null",
-		"-")
+		"-"))
 	if _, err := cmd.Output(); err != nil {
 		return false
 	}

@@ -82,7 +82,7 @@ func runTrackToolWithTimeout(ctx context.Context, file *os.File, tool string, be
 	}
 	args := append([]string{"-v", "error"}, before...)
 	args = append(args, "-protocol_whitelist", "file", "-format_whitelist", containers, "-i", file.Name())
-	cmd := exec.CommandContext(ctx, binary, append(args, after...)...)
+	cmd := executable.HideWindow(exec.CommandContext(ctx, binary, append(args, after...)...))
 	out, log := cappedOutput{maxBytes: limit}, cappedOutput{maxBytes: 2 << 20}
 	cmd.Stdout, cmd.Stderr = &out, &log
 	if err = cmd.Run(); err != nil {
