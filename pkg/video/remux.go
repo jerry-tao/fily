@@ -54,10 +54,18 @@ func NewRemuxManager(vs *Service, tmpRoot string) *RemuxManager {
 	if tmpRoot == "" {
 		tmpRoot = filepath.Join(os.TempDir(), "fily-remux")
 	}
+	// Clean up orphaned remux-* directories left behind by previous server restarts or crashes.
+	if entries, err := os.ReadDir(tmpRoot); err == nil {
+		for _, e := range entries {
+			if e.IsDir() && strings.HasPrefix(e.Name(), "remux-") {
+				_ = os.RemoveAll(filepath.Join(tmpRoot, e.Name()))
+			}
+		}
+	}
 	m := &RemuxManager{
 		vs:          vs,
 		tmpRoot:     tmpRoot,
-		idleTimeout: 10 * time.Minute,
+		idleTimeout: 5 * time.Minute,
 		sessions:    make(map[string]*remuxSession),
 		stopCh:      make(chan struct{}),
 	}
@@ -208,7 +216,33 @@ func (m *RemuxManager) getOrStart(path string, audioIdx int) (*remuxSession, err
 		return existing, nil
 	}
 	m.sessions[key] = sess
+	// Cap active remux sessions to avoid filling disk when users browse many large 4K movies.
+	const maxRemuxSessions = 2
+	var evicted []*remuxSession
+	for len(m.sessions) > maxRemuxSessions {
+		var oldestKey string
+		var oldestTime int64
+		for k, s := range m.sessions {
+			if k == key {
+				continue
+			}
+			t := s.lastAccess.Load()
+			if oldestKey == "" || t < oldestTime {
+				oldestKey = k
+				oldestTime = t
+			}
+		}
+		if oldestKey == "" {
+			break
+		}
+		evicted = append(evicted, m.sessions[oldestKey])
+		delete(m.sessions, oldestKey)
+	}
 	m.mu.Unlock()
+
+	for _, old := range evicted {
+		go old.stop()
+	}
 
 	return sess, nil
 }
