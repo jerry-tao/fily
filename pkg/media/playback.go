@@ -164,6 +164,35 @@ func (s *Service) RemuxSubtitleVTTForAudio(ctx context.Context, id, trackKey str
 	return FullSubtitleVTT(ctx, f, trackKey)
 }
 
+func (s *Service) RemuxSubtitleSegmentVTTForAudio(ctx context.Context, id, trackKey string, start, audioIdx int) ([]byte, error) {
+	rm := s.remuxManager()
+	if rm == nil {
+		return nil, ErrTranscodeUnavailable
+	}
+	f, err := s.Open(id, "file")
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	dir, _, err := rm.SessionInfoWithAudio(f.Name(), audioIdx)
+	if err == nil && dir != "" {
+		cachePath := filepath.Join(dir, fmt.Sprintf("sub_%s_%d.vtt", trackKey, start))
+		if cached, readErr := os.ReadFile(cachePath); readErr == nil && len(cached) > 0 {
+			return cached, nil
+		}
+		data, err := WindowedSubtitleVTT(ctx, f, trackKey, start, remuxSubtitleWindowSeconds)
+		if err != nil {
+			return nil, err
+		}
+		tmp := cachePath + ".tmp"
+		if os.WriteFile(tmp, data, 0o600) == nil {
+			_ = os.Rename(tmp, cachePath)
+		}
+		return data, nil
+	}
+	return WindowedSubtitleVTT(ctx, f, trackKey, start, remuxSubtitleWindowSeconds)
+}
+
 func (s *Service) RemuxSegment(ctx context.Context, id, filename string) (*os.File, string, error) {
 	return s.RemuxSegmentForAudio(ctx, id, filename, 0)
 }

@@ -8,26 +8,37 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/jerry-tao/fily/pkg/video"
 )
 
+const remuxSubtitleWindowSeconds = 60
+
 var (
-	subPlaylistPattern = regexp.MustCompile(`^sub_([se][0-9a-f]{1,32})\.m3u8$`)
-	subVTTPattern      = regexp.MustCompile(`^sub_([se][0-9a-f]{1,32})\.vtt$`)
+	subPlaylistPattern   = regexp.MustCompile(`^sub_([se][0-9a-f]{1,32})\.m3u8$`)
+	subVTTPattern        = regexp.MustCompile(`^sub_([se][0-9a-f]{1,32})\.vtt$`)
+	subSegmentVTTPattern = regexp.MustCompile(`^sub_([se][0-9a-f]{1,32})_([0-9]{1,7})\.vtt$`)
 )
 
-// ParseRemuxSubtitleFile identifies sub_<key>.m3u8 or sub_<key>.vtt requests.
-// kind is "playlist" or "vtt".
-func ParseRemuxSubtitleFile(filename string) (trackKey, kind string, ok bool) {
+// ParseRemuxSubtitleFile identifies sub_<key>.m3u8, sub_<key>.vtt, or sub_<key>_<start>.vtt requests.
+// kind is "playlist", "vtt", or "segment".
+func ParseRemuxSubtitleFile(filename string) (trackKey, kind string, start int, ok bool) {
 	if m := subPlaylistPattern.FindStringSubmatch(filename); len(m) == 2 {
-		return m[1], "playlist", true
+		return m[1], "playlist", 0, true
 	}
 	if m := subVTTPattern.FindStringSubmatch(filename); len(m) == 2 {
-		return m[1], "vtt", true
+		return m[1], "vtt", 0, true
 	}
-	return "", "", false
+	if m := subSegmentVTTPattern.FindStringSubmatch(filename); len(m) == 3 {
+		sec, err := strconv.Atoi(m[2])
+		if err != nil || sec < 0 || sec > 7*86400 {
+			return "", "", 0, false
+		}
+		return m[1], "segment", sec, true
+	}
+	return "", "", 0, false
 }
 
 func textSubtitleTracks(tracks []Track) []Track {
@@ -204,6 +215,33 @@ func buildSubtitleMediaPlaylist(trackID string, duration float64) []byte {
 	if duration <= 0 || math.IsNaN(duration) || math.IsInf(duration, 0) {
 		duration = 3600
 	}
+
+	// 内嵌文本字幕（s0, s1...）存在于大体积 MKV 中，全量抽取需扫描整部影片极易超时导致 AVPlayer 422 无法起播；
+	// 改为按 60 秒分段按需抽取（-ss 跳转至对应时间簇），单段耗时 < 0.2s。
+	// 外挂字幕（e<hash>）本身仅几十 KB，仍保留单段完整 WebVTT。
+	if len(trackID) > 0 && trackID[0] == 's' {
+		var buf bytes.Buffer
+		buf.WriteString("#EXTM3U\n")
+		buf.WriteString("#EXT-X-VERSION:3\n")
+		fmt.Fprintf(&buf, "#EXT-X-TARGETDURATION:%d\n", remuxSubtitleWindowSeconds)
+		buf.WriteString("#EXT-X-MEDIA-SEQUENCE:0\n")
+		buf.WriteString("#EXT-X-PLAYLIST-TYPE:VOD\n")
+		totalSec := int(math.Ceil(duration))
+		if totalSec < 1 {
+			totalSec = remuxSubtitleWindowSeconds
+		}
+		for start := 0; start < totalSec; start += remuxSubtitleWindowSeconds {
+			segDur := float64(remuxSubtitleWindowSeconds)
+			if rem := duration - float64(start); rem > 0 && rem < segDur {
+				segDur = rem
+			}
+			fmt.Fprintf(&buf, "#EXTINF:%.3f,\n", segDur)
+			fmt.Fprintf(&buf, "sub_%s_%d.vtt\n", trackID, start)
+		}
+		buf.WriteString("#EXT-X-ENDLIST\n")
+		return buf.Bytes()
+	}
+
 	target := int(math.Ceil(duration))
 	if target < 1 {
 		target = 1
@@ -218,6 +256,32 @@ func buildSubtitleMediaPlaylist(trackID string, duration float64) []byte {
 	fmt.Fprintf(&buf, "sub_%s.vtt\n", trackID)
 	buf.WriteString("#EXT-X-ENDLIST\n")
 	return buf.Bytes()
+}
+
+// WindowedSubtitleVTT extracts a time-bounded window [start-5, start+window+2] of an embedded
+// text subtitle track as WebVTT with Apple HLS timestamp mapping header, avoiding full-file scans
+// of multi-gigabyte MKV files on playback startup.
+func WindowedSubtitleVTT(ctx context.Context, f *os.File, key string, start, window int) ([]byte, error) {
+	if !trackID.MatchString(key) || key[0] != 's' || start < 0 || start > 7*86400 {
+		return nil, ErrTrack
+	}
+	if window <= 0 {
+		window = remuxSubtitleWindowSeconds
+	}
+	ss := max(0, start-5)
+	to := start + window + 2
+	data, _, err := runTrackTool(
+		ctx,
+		f,
+		"ffmpeg",
+		[]string{"-nostdin", "-ss", strconv.Itoa(ss), "-copyts", "-start_at_zero"},
+		[]string{"-map", "0:s:" + key[1:], "-vn", "-an", "-to", strconv.Itoa(to), "-c:s", "webvtt", "-f", "webvtt", "pipe:1"},
+		4<<20,
+	)
+	if err != nil {
+		return nil, err
+	}
+	return ensureHLSWebVTTHeader(data), nil
 }
 
 // FullSubtitleVTT extracts the full text subtitle track (embedded or sidecar) as WebVTT

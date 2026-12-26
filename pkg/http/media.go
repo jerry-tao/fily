@@ -301,7 +301,7 @@ func serveRemuxSegment(s *media.Service, itemID, filename string, audioIdx int, 
 		_, _ = w.Write(data)
 		return
 	}
-	if trackKey, kind, ok := media.ParseRemuxSubtitleFile(filename); ok {
+	if trackKey, kind, start, ok := media.ParseRemuxSubtitleFile(filename); ok {
 		if kind == "playlist" {
 			data, err := s.RemuxSubtitlePlaylistForAudio(r.Context(), itemID, trackKey, audioIdx)
 			if err != nil {
@@ -314,7 +314,15 @@ func serveRemuxSegment(s *media.Service, itemID, filename string, audioIdx int, 
 			_, _ = w.Write(data)
 			return
 		}
-		data, err := s.RemuxSubtitleVTTForAudio(r.Context(), itemID, trackKey, audioIdx)
+		var (
+			data []byte
+			err  error
+		)
+		if kind == "segment" {
+			data, err = s.RemuxSubtitleSegmentVTTForAudio(r.Context(), itemID, trackKey, start, audioIdx)
+		} else {
+			data, err = s.RemuxSubtitleVTTForAudio(r.Context(), itemID, trackKey, audioIdx)
+		}
 		if err != nil {
 			mediaResult(w, nil, err)
 			return
