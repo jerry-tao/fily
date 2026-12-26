@@ -227,7 +227,7 @@ func NewMediaAPIWithTickets(s *media.Service, indexing func(int) bool, tickets *
 	m.HandleFunc("GET /items/{id}/download", func(w http.ResponseWriter, r *http.Request) {
 		mode := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("mode")))
 		if mode == "" || mode == "origin" {
-			serveMediaFile(s, r.PathValue("id"), "file", w, r)
+			serveMediaFile(s, r.PathValue("id"), "download", w, r)
 			return
 		}
 		quality := strings.TrimSpace(r.URL.Query().Get("quality"))

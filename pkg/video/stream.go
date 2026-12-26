@@ -248,7 +248,9 @@ func (s *Stream) segmentDir() string {
 
 func (s *Stream) restartAtChunk(index int) (io.ReadCloser, error) {
 	s.stopProcess()
+	s.m.Lock()
 	s.goal = index + s.context.contextConfig.MaxBuffer
+	s.m.Unlock()
 	if err := os.MkdirAll(s.segmentDir(), 0o700); err != nil {
 		return nil, err
 	}
@@ -279,9 +281,12 @@ func (s *Stream) restartAtChunk(index int) (io.ReadCloser, error) {
 		return nil, err
 	}
 
+	s.m.Lock()
+	s.cmd = restartCMD
+	s.m.Unlock()
+
 	go s.monitorChunk(stdout, stderr, restartCMD)
 	go s.monitorProcess(restartCMD)
-	s.cmd = restartCMD
 
 	return s.waitForChunk(index)
 }
@@ -415,17 +420,16 @@ func (s *Stream) stopProcess() {
 	s.m.Lock()
 	chunks := s.chunks
 	s.chunks = map[int]*tsChunk{}
+	cmd := s.cmd
+	s.cmd = nil
 	s.m.Unlock()
 
 	for _, c := range chunks {
 		c.destroy()
 	}
-	if s.cmd != nil {
+	if cmd != nil && cmd.Process != nil {
 		// TODO it may already exit, but we kill it anyway
-		_ = s.cmd.Process.Kill()
-		// TODO data race
-		//_ = s.cmd.Wait()
-		s.cmd = nil
+		_ = cmd.Process.Kill()
 	}
 }
 
@@ -437,12 +441,15 @@ func (s *Stream) Close() error {
 
 func (s *Stream) checkGoal(index int) {
 	goal := index + s.context.contextConfig.MinBuffer
+	s.m.Lock()
 	if goal > s.goal {
 		s.goal = index + s.context.contextConfig.MaxBuffer
 	}
-	if s.cmd != nil {
+	cmd := s.cmd
+	s.m.Unlock()
+	if cmd != nil && cmd.Process != nil {
 		// TODO if there is an error, we should restart the process
-		err := resumeProcess(s.cmd.Process.Pid)
+		err := resumeProcess(cmd.Process.Pid)
 		if err != nil {
 			log.Error("failed to resume ffmpeg process", err)
 		}
