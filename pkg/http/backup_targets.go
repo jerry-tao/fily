@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 
 	"github.com/jerry-tao/fily/pkg/db"
+	"github.com/jerry-tao/fily/pkg/fs"
 	"github.com/jerry-tao/fily/pkg/synced"
 )
 
@@ -31,7 +32,7 @@ func storedDirectory(path string) string {
 	return filepath.Clean(path)
 }
 
-func validateBackupTargets(bucket *db.Bucket, buckets []*db.Bucket) error {
+func validateBackupTargets(bucket *db.Bucket, buckets []*db.Bucket, policy *fs.AccessPolicy) error {
 	var reserved, otherSources []string
 	var old *db.Bucket
 	for _, other := range buckets {
@@ -97,6 +98,11 @@ func validateBackupTargets(bucket *db.Bucket, buckets []*db.Bucket) error {
 		reserved = append(reserved, storedDirectory(path))
 	}
 	for _, target := range changed {
+		if policy != nil {
+			if _, err := policy.CheckPath(target.Location); err != nil {
+				return pathNotAllowedError()
+			}
+		}
 		dir, err := backupDirectory(target.Location)
 		if err != nil {
 			return err

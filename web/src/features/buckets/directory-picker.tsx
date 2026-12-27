@@ -8,7 +8,12 @@ import { Dialog, Loading, QueryError } from "@/components/workspace";
 import { jsonBody, request } from "@/lib/api-client";
 
 type Entry = { name: string; path: string };
-type DirectoryListing = { files: Entry[] | null; objects?: Entry[] | null };
+type DirectoryListing = {
+  files: Entry[] | null;
+  objects?: Entry[] | null;
+  restricted?: boolean;
+  parent?: string;
+};
 
 function absolutePath(path: string) {
   return path.startsWith("/") || /^[a-z]:[\\/]/i.test(path) || /^\\\\[^\\]+\\[^\\]+/.test(path);
@@ -104,6 +109,8 @@ export function DirectoryPicker({
   });
   const entries = listing.data?.files ?? [];
   const objects = listing.data?.objects ?? [];
+  const restricted = Boolean(listing.data?.restricted);
+  const upPath = listing.data?.parent || parentDirectory(path);
   // The Unix listing includes the root itself. On Windows "/" lists drives.
   const driveList = path === "/" && !entries.some((entry) => entry.path === "/");
   const folders = entries.filter((entry) => entry.path !== path);
@@ -206,12 +213,16 @@ export function DirectoryPicker({
               aria-label={tr("上一级目录")}
               title={tr("上一级目录")}
               disabled={path === "/"}
-              onClick={() => setPath(parentDirectory(path))}
+              onClick={() => setPath(upPath)}
             >
               <ArrowUp size={17} />
             </button>
             <span aria-live="polite" className="directory-current">
-              {driveList && listing.isSuccess ? tr("服务器磁盘") : path}
+              {driveList && listing.isSuccess
+                ? restricted
+                  ? tr("允许访问的目录")
+                  : tr("服务器磁盘")
+                : path}
             </span>
             {!includeEncryptedFiles && (
               <button
@@ -257,7 +268,9 @@ export function DirectoryPicker({
             ) : (
               <p>
                 {driveList
-                  ? tr("未找到可浏览的磁盘。")
+                  ? restricted
+                    ? tr("尚未配置允许访问的目录，请在托盘菜单中添加。")
+                    : tr("未找到可浏览的磁盘。")
                   : includeEncryptedFiles
                     ? tr("此处没有子文件夹或 .bin 文件。")
                     : tr("此文件夹没有子文件夹。")}

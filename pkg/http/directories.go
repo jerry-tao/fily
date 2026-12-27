@@ -15,10 +15,21 @@ import (
 	"github.com/jerry-tao/fily/pkg/fs"
 )
 
+func pathNotAllowedError() *Error {
+	return NewHTTPError(http.StatusForbidden, http.StatusForbidden, "此路径不在允许访问的目录白名单内。")
+}
+
 // Only the decryption source picker also lists individual backup objects.
-func encryptedFiles(root string) ([]fs.Dir, error) {
-	if !filepath.IsAbs(root) { // "/" lists drives on Windows.
+func encryptedFiles(root string, policy *fs.AccessPolicy) ([]fs.Dir, error) {
+	if !filepath.IsAbs(root) || (policy != nil && policy.Restricted() && root == "/") { // "/" lists drives or allowed roots.
 		return nil, nil
+	}
+	if policy != nil {
+		var err error
+		root, err = policy.CheckPath(root)
+		if err != nil {
+			return nil, pathNotAllowedError()
+		}
 	}
 	entries, err := os.ReadDir(root)
 	if err != nil {
@@ -35,7 +46,7 @@ func encryptedFiles(root string) ([]fs.Dir, error) {
 
 // The picker supplies an existing parent and one child name. Mkdir also
 // rejects a name claimed by another request between browsing and creation.
-func createDirectory(w http.ResponseWriter, r *http.Request) {
+func (s *APIService) createDirectory(w http.ResponseWriter, r *http.Request) {
 	var input struct {
 		Parent string `json:"parent"`
 		Name   string `json:"name"`
@@ -57,9 +68,22 @@ func createDirectory(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if s.policy != nil {
+		if _, err := s.policy.CheckPath(input.Parent); err != nil {
+			ErrorResponse(pathNotAllowedError(), w)
+			return
+		}
+	}
+
 	parent, err := filepath.EvalSymlinks(input.Parent)
 	if err == nil {
 		path := filepath.Join(parent, name)
+		if s.policy != nil {
+			if _, err := s.policy.CheckPath(path); err != nil {
+				ErrorResponse(pathNotAllowedError(), w)
+				return
+			}
+		}
 		err = os.Mkdir(path, 0o755)
 		if err == nil {
 			jsonResponse(http.StatusCreated, fs.Dir{Name: name, Path: path}, w)

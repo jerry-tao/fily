@@ -128,6 +128,11 @@ func (s *APIService) decryptBackup(w http.ResponseWriter, r *http.Request) {
 	} else if input.Path != "" || !filepath.IsAbs(input.Source) {
 		ErrorResponse(NewHTTPError(400, 400, "请选择服务器上的备份，或输入绝对路径。"), w)
 		return
+	} else if s.policy != nil {
+		if _, err := s.policy.CheckPath(input.Source); err != nil {
+			ErrorResponse(pathNotAllowedError(), w)
+			return
+		}
 	}
 	s.startDownload(w, r, account, src, input.Key)
 }

@@ -139,6 +139,11 @@ func run(login bool) error {
 	if err := prepareMedia(exe); err != nil {
 		return err
 	}
+	if _, ok, err := ensureInitialAllowedRoots(root, labels); err != nil {
+		return err
+	} else if !ok {
+		return nil
+	}
 	svc, err := fily.NewDesktopService(root, resources)
 	if err != nil {
 		return err
@@ -167,6 +172,8 @@ func run(login bool) error {
 		systray.SetTemplateIcon(trayIcon, icon)
 		systray.SetTooltip("Fily")
 		open := systray.AddMenuItem(labels.open, url)
+		rootsMenu := newTrayRootsMenu(labels)
+		rootsMenu.sync(svc.AllowedRoots(), labels)
 		enabled, err := loginEnabled(exe)
 		auto := systray.AddMenuItemCheckbox(labels.login, "", enabled)
 		if err != nil {
@@ -193,6 +200,18 @@ func run(login bool) error {
 					report(err)
 				case <-open.ClickedCh:
 					report(launchBrowser(url, labels))
+				case <-rootsMenu.addItem.ClickedCh:
+					roots, changed, err := addAllowedRoot(root, svc, labels)
+					report(err)
+					if changed {
+						rootsMenu.sync(roots, labels)
+					}
+				case target := <-rootsMenu.removeCh:
+					roots, changed, err := removeAllowedRoot(root, svc, target, labels)
+					report(err)
+					if changed {
+						rootsMenu.sync(roots, labels)
+					}
 				case <-auto.ClickedCh:
 					if err := setLogin(exe, !auto.Checked()); err != nil {
 						showError(err)
@@ -210,6 +229,7 @@ func run(login bool) error {
 					locale = next
 					labels = trayLanguages[locale]
 					open.SetTitle(labels.open)
+					rootsMenu.sync(svc.AllowedRoots(), labels)
 					auto.SetTitle(labels.login)
 					language.SetTitle(labels.switchLanguage)
 					quit.SetTitle(labels.quit)

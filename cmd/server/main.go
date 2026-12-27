@@ -130,12 +130,26 @@ func resolveWorkspace(webDir, exe string) (iofs.FS, error) {
 	return nil, nil
 }
 
+type stringSliceFlag []string
+
+func (f *stringSliceFlag) String() string { return strings.Join(*f, ",") }
+
+func (f *stringSliceFlag) Set(value string) error {
+	value = strings.TrimSpace(value)
+	if value != "" {
+		*f = append(*f, value)
+	}
+	return nil
+}
+
 func run(ctx context.Context, args []string) error {
 	flags := flag.NewFlagSet("fily-server", flag.ContinueOnError)
 	addr := flags.String("listen", "127.0.0.1:8000", "HTTP listen address")
 	root := flags.String("path", ".", "directory for databases, settings and logs")
 	webDir := flags.String("web", "", "directory containing exported static web assets (defaults to dist/ beside the binary if present)")
 	version := flags.Bool("version", false, "print the Fily version and Git commit")
+	var allowRoots stringSliceFlag
+	flags.Var(&allowRoots, "allow-root", "allowed host root directory (may be specified multiple times)")
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil
@@ -162,7 +176,7 @@ func run(ctx context.Context, args []string) error {
 			return err
 		}
 	}
-	service, err := fily.NewService(*root, *addr, spa)
+	service, err := fily.NewServiceWithAllowedRoots(*root, *addr, spa, allowRoots)
 	if err != nil {
 		return fmt.Errorf("start Fily server: %w", err)
 	}

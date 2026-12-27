@@ -71,6 +71,12 @@ func (s *APIService) backupIndex(w http.ResponseWriter, r *http.Request) {
 	var catalog *backupCatalog
 	var err error
 	if id.token == "" {
+		if s.policy != nil {
+			if _, err := s.policy.CheckPath(input.Source); err != nil {
+				ErrorResponse(pathNotAllowedError(), w)
+				return
+			}
+		}
 		catalog, err = readCatalog(input)
 	} else {
 		catalog, err = s.getCatalog(id)

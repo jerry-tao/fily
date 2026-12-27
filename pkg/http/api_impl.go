@@ -17,14 +17,26 @@ import (
 )
 
 func NewAPIImpl(db db.Database) APIImpl {
-	return &apiImpl{db: db}
+	return NewAPIImplWithPolicy(db, nil)
+}
+
+func NewAPIImplWithPolicy(db db.Database, policy *fs.AccessPolicy) APIImpl {
+	return &apiImpl{db: db, policy: policy}
 }
 
 type apiImpl struct {
-	db db.Database
+	db     db.Database
+	policy *fs.AccessPolicy
+}
+
+func (a *apiImpl) AccessPolicy() *fs.AccessPolicy {
+	return a.policy
 }
 
 func (a *apiImpl) DiskInfo() ([]Disk, error) {
+	if a.policy != nil && a.policy.Restricted() {
+		return a.allowedDiskInfo()
+	}
 	partitions, err := disk.Partitions(false)
 	if err != nil && len(partitions) == 0 {
 		return nil, err
@@ -53,7 +65,42 @@ func (a *apiImpl) DiskInfo() ([]Disk, error) {
 }
 
 func (a *apiImpl) DirInfo(root string) ([]fs.Dir, error) {
-	return fs.Dirs(root)
+	return a.policy.ListDirs(root)
+}
+
+func (a *apiImpl) allowedDiskInfo() ([]Disk, error) {
+	roots := a.policy.Roots()
+	if len(roots) == 0 {
+		return []Disk{}, nil
+	}
+	partitions, _ := disk.Partitions(false)
+	disks := make([]Disk, 0, len(roots))
+	seen := make(map[string]bool)
+	for _, root := range roots {
+		usage, err := disk.Usage(root)
+		if err != nil {
+			continue
+		}
+		var matched disk.PartitionStat
+		bestLen := -1
+		for _, p := range partitions {
+			if p.Mountpoint != "" && strings.HasPrefix(strings.ToLower(root), strings.ToLower(p.Mountpoint)) && len(p.Mountpoint) > bestLen {
+				bestLen = len(p.Mountpoint)
+				matched = p
+			}
+		}
+		key := matched.Mountpoint
+		if key == "" {
+			key = root
+			matched = disk.PartitionStat{Mountpoint: root}
+		}
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		disks = append(disks, Disk{UsageStat: *usage, PartitionStat: matched})
+	}
+	return disks, nil
 }
 
 func (a *apiImpl) Search(key string) ([]*db.File, error) {
@@ -178,13 +225,18 @@ func (a *apiImpl) RegisterBucket(bucket *db.Bucket, markerConfirmation string) e
 	if err != nil {
 		return err
 	}
-	if err := validateBackupTargets(bucket, buckets); err != nil {
+	if err := validateBackupTargets(bucket, buckets, a.policy); err != nil {
 		return err
 	}
 	if loc, err := fs.ValidatePath(bucket.Location); err != nil {
 		return err
 	} else {
 		bucket.Location = loc
+	}
+	if a.policy != nil {
+		if _, err := a.policy.CheckPath(bucket.Location); err != nil {
+			return pathNotAllowedError()
+		}
 	}
 
 	stat, err := os.Stat(bucket.Location)
@@ -228,8 +280,13 @@ func (a *apiImpl) UpdateBucket(bucket *db.Bucket) error {
 	if err != nil {
 		return err
 	}
-	if err := validateBackupTargets(bucket, buckets); err != nil {
+	if err := validateBackupTargets(bucket, buckets, a.policy); err != nil {
 		return err
+	}
+	if a.policy != nil && bucket.Location != "" {
+		if _, err := a.policy.CheckPath(bucket.Location); err != nil {
+			return pathNotAllowedError()
+		}
 	}
 	if err := a.db.UpdateBucket(bucket); err != nil {
 		if errors.Is(err, db.ErrNotFound) {

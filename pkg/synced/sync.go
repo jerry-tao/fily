@@ -69,6 +69,7 @@ type IndexItem struct {
 
 type FileItem struct {
 	indexed  *db.File
+	Root     string
 	Path     string
 	Rel      string
 	Info     os.FileInfo
@@ -76,6 +77,14 @@ type FileItem struct {
 }
 
 func (file FileItem) openSource() (*os.File, error) {
+	if file.Root != "" {
+		if !file.Info.Mode().IsRegular() {
+			return fs.OpenInBucket(file.Root, file.Rel)
+		}
+		if _, err := fs.VerifyPathInBucket(file.Root, file.Path); err != nil {
+			return nil, err
+		}
+	}
 	if file.Info.Mode().IsRegular() {
 		return fs.OpenFileVersion(file.Path, file.Info)
 	}
@@ -143,6 +152,7 @@ func (s *Service) collectFiles(cached map[string]db.FileChecksum) ([]FileItem, e
 		}
 		indexes = append(indexes, FileItem{
 			indexed:  indexed,
+			Root:     s.config.Location,
 			Path:     path,
 			Info:     info,
 			Rel:      rel,

@@ -6,7 +6,12 @@ services:
     container_name: fily
     restart: unless-stopped
     ports:
-      - "8000:8000"
+      # 默认仅绑定本机回环地址，防止首次初始化期间被局域网/公网抢先创建管理员。
+      # 完成初始化后（或设置 FILY_SETUP_TOKEN 环境变量后），可改为 "8000:8000" 对外提供服务。
+      - "127.0.0.1:8000:8000"
+    # environment:
+    #   # 可选：自定义首次初始化管理员所需的一次性密钥（未设置时启动日志会自动生成并打印）
+    #   - FILY_SETUP_TOKEN=replace-with-random-secret
     volumes:
       - ./fily-data:/data
       # 按需挂载需要管理的宿主机硬盘或目录（左侧宿主机路径，右侧容器内路径）：

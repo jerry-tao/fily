@@ -76,6 +76,9 @@ func (s *Service) reloadBuckets() error {
 	for _, b := range buckets {
 		if err := s.configureBucket(b, key); err != nil {
 			bucketErr = errors.Join(bucketErr, fmt.Errorf("bucket %q: %w", b.Name, err))
+			if errors.Is(err, fs.ErrPathNotAllowed) {
+				continue
+			}
 		}
 		active[b.ID] = true
 	}
@@ -102,11 +105,21 @@ func (s *Service) reloadBuckets() error {
 
 // Called with bucketMu held.
 func (s *Service) configureBucket(b *db.Bucket, key string) error {
+	if s.policy != nil {
+		if _, err := s.policy.CheckPath(b.Location); err != nil {
+			return err
+		}
+	}
 	id := b.MarkerID
 	cfg := synced.Config{MarkerID: &id, Location: b.Location, Encrypt: synced.EncryptConfig{Key: key}}
 	for _, backup := range b.Backups {
 		if backup == nil || backup.Location == "" {
 			return errors.New("missing backup location")
+		}
+		if s.policy != nil {
+			if _, err := s.policy.CheckPath(backup.Location); err != nil {
+				return err
+			}
 		}
 		if backup.Encrypted && key == "" {
 			continue

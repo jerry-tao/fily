@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 
 	"github.com/jerry-tao/fily/pkg"
 )
@@ -37,6 +38,35 @@ func showError(err error) {
 	fmt.Fprintln(os.Stderr, err)
 	_ = exec.Command("/usr/bin/osascript", "-e", "on run argv", "-e",
 		`display alert "Fily" message (item 1 of argv) as warning`, "-e", "end run", "--", err.Error()).Run()
+}
+
+func showInfo(message string) {
+	_ = exec.Command("/usr/bin/osascript", "-e", "on run argv", "-e",
+		`display alert "Fily" message (item 1 of argv) as informational`, "-e", "end run", "--", message).Run()
+}
+
+func confirmAction(message string) bool {
+	err := exec.Command("/usr/bin/osascript", "-e", "on run argv", "-e",
+		`display dialog (item 1 of argv) with title "Fily" buttons {"Cancel", "OK"} default button "Cancel"`,
+		"-e", "end run", "--", message).Run()
+	return err == nil
+}
+
+func chooseFolder(prompt string) (string, bool, error) {
+	out, err := exec.Command("/usr/bin/osascript", "-e", "on run argv", "-e",
+		`POSIX path of (choose folder with prompt (item 1 of argv))`, "-e", "end run", "--", prompt).Output()
+	if err != nil {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
+			return "", false, nil
+		}
+		return "", false, err
+	}
+	chosen := strings.TrimSpace(string(out))
+	if chosen == "" {
+		return "", false, nil
+	}
+	return filepath.Clean(chosen), true, nil
 }
 
 func agentPath() (string, error) {

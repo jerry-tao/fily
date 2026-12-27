@@ -66,6 +66,73 @@ func showError(err error) {
 		uintptr(unsafe.Pointer(message)), uintptr(unsafe.Pointer(title)), 0x30)
 }
 
+func showInfo(msg string) {
+	message, _ := windows.UTF16PtrFromString(msg)
+	title, _ := windows.UTF16PtrFromString("Fily")
+	_, _, _ = windows.NewLazySystemDLL("user32.dll").NewProc("MessageBoxW").Call(0,
+		uintptr(unsafe.Pointer(message)), uintptr(unsafe.Pointer(title)), 0x40)
+}
+
+func confirmAction(msg string) bool {
+	message, _ := windows.UTF16PtrFromString(msg)
+	title, _ := windows.UTF16PtrFromString("Fily")
+	ret, _, _ := windows.NewLazySystemDLL("user32.dll").NewProc("MessageBoxW").Call(0,
+		uintptr(unsafe.Pointer(message)), uintptr(unsafe.Pointer(title)), 0x24) // MB_YESNO | MB_ICONQUESTION
+	return ret == 6 // IDYES
+}
+
+type browseInfoW struct {
+	hwndOwner      uintptr
+	pidlRoot       uintptr
+	pszDisplayName *uint16
+	lpszTitle      *uint16
+	ulFlags        uint32
+	lpfn           uintptr
+	lParam         uintptr
+	iImage         int32
+}
+
+func chooseFolder(prompt string) (string, bool, error) {
+	ole32 := windows.NewLazySystemDLL("ole32.dll")
+	shell32 := windows.NewLazySystemDLL("shell32.dll")
+
+	// COINIT_APARTMENTTHREADED = 0x2 is required by BIF_NEWDIALOGSTYLE.
+	hr, _, _ := ole32.NewProc("CoInitializeEx").Call(0, 0x2)
+	if hr == 0 || hr == 1 { // S_OK or S_FALSE
+		defer ole32.NewProc("CoUninitialize").Call()
+	}
+
+	titlePtr, err := windows.UTF16PtrFromString(prompt)
+	if err != nil {
+		return "", false, err
+	}
+	displayBuf := make([]uint16, windows.MAX_PATH)
+	bi := browseInfoW{
+		pszDisplayName: &displayBuf[0],
+		lpszTitle:      titlePtr,
+		ulFlags:        0x0001 | 0x0040, // BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE
+	}
+	pidl, _, _ := shell32.NewProc("SHBrowseForFolderW").Call(uintptr(unsafe.Pointer(&bi)))
+	if pidl == 0 {
+		return "", false, nil
+	}
+	defer ole32.NewProc("CoTaskMemFree").Call(pidl)
+
+	pathBuf := make([]uint16, 32768)
+	ok, _, _ := shell32.NewProc("SHGetPathFromIDListEx").Call(pidl, uintptr(unsafe.Pointer(&pathBuf[0])), uintptr(len(pathBuf)), 0)
+	if ok == 0 {
+		ok, _, _ = shell32.NewProc("SHGetPathFromIDListW").Call(pidl, uintptr(unsafe.Pointer(&pathBuf[0])))
+		if ok == 0 {
+			return "", false, errors.New("failed to resolve selected folder path")
+		}
+	}
+	chosen := windows.UTF16ToString(pathBuf)
+	if chosen == "" {
+		return "", false, nil
+	}
+	return filepath.Clean(chosen), true, nil
+}
+
 func loginEnabled(exe string) (bool, error) {
 	key, err := registry.OpenKey(registry.CURRENT_USER, runKey, registry.QUERY_VALUE)
 	if errors.Is(err, registry.ErrNotExist) {
