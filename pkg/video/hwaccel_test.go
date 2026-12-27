@@ -61,3 +61,45 @@ func TestScaleNVENCHandlesZeroWidthAndHeight(t *testing.T) {
 	args := scaleNVENC(0, 0)
 	assert.Equal(t, []string{"-vf", "format=nv12|cuda,hwupload,scale_cuda=force_original_aspect_ratio=decrease:passthrough=0:w=0:h=0"}, args)
 }
+
+func TestEffectiveHWAccelFallbacksForLegacyCodecs(t *testing.T) {
+	assert.Equal(t, HWAccelQSV, effectiveHWAccel(HWAccelQSV, "h264"))
+	assert.Equal(t, HWAccelQSV, effectiveHWAccel(HWAccelQSV, "hevc"))
+	assert.Equal(t, HWAccelQSV, effectiveHWAccel(HWAccelQSV, "vp9"))
+	assert.Equal(t, HWAccelQSV, effectiveHWAccel(HWAccelQSV, "av1"))
+	assert.Equal(t, HWAccelQSV, effectiveHWAccel(HWAccelQSV, ""))
+
+	assert.Equal(t, HWAccelNone, effectiveHWAccel(HWAccelQSV, "rv40"))
+	assert.Equal(t, HWAccelNone, effectiveHWAccel(HWAccelQSV, "RV30"))
+	assert.Equal(t, HWAccelNone, effectiveHWAccel(HWAccelVAAPI, "wmv3"))
+	assert.Equal(t, HWAccelNone, effectiveHWAccel(HWAccelNVENC, "flv1"))
+}
+
+func TestBuildFFMpegArgsFallsBackToSoftwareForRMVB(t *testing.T) {
+	stream := &Stream{
+		context: &Context{
+			path: "/movies/test.rmvb",
+			contextConfig: &ContextConfig{
+				Format:        FormatHLS,
+				ChunkDuration: 6,
+				TmpPath:       t.TempDir(),
+				HWAccel:       HWAccelQSV,
+			},
+		},
+		probe: &ProbeInfo{
+			VideoCodec: "rv40",
+			AudioCodec: "cook",
+		},
+		spec:   Compatible,
+		format: FormatHLS,
+	}
+
+	args := stream.buildFFMpegArgs(0, true, FormatHLS, false)
+	assert.NotContains(t, args, "-hwaccel")
+	assert.NotContains(t, args, "h264_qsv")
+	assert.NotContains(t, args, "vpp_qsv=tonemap=1:format=nv12")
+	assert.Contains(t, args, "libx264")
+	assert.Contains(t, args, "yuv420p")
+	// Output pattern must be the final argument (after -force_key_frames).
+	assert.True(t, len(args) > 0 && args[len(args)-1] != "expr:gte(t,n_forced*3)")
+}

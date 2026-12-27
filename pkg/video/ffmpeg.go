@@ -7,7 +7,11 @@ import (
 )
 
 func (s *Stream) buildFFMpegArgs(start int, transcode bool, format string, pipe bool) []string {
-	hwAccel, ok := allHWInfos[s.context.contextConfig.HWAccel]
+	videoCodec := ""
+	if s.probe != nil {
+		videoCodec = s.probe.VideoCodec
+	}
+	hwAccel, ok := allHWInfos[effectiveHWAccel(s.context.contextConfig.HWAccel, videoCodec)]
 	if !ok {
 		hwAccel = allHWInfos[HWAccelNone]
 	}
@@ -112,11 +116,11 @@ func (s *Stream) buildHLSArgs(start int, transcode bool) []string {
 		"-break_non_keyframes", "1",
 		"-individual_header_trailer", "0",
 		"-write_header_trailer", "0",
-		filepath.Join(dir, "%d.ts"),
 	}
 	if transcode {
 		args = append(args, "-force_key_frames", "expr:gte(t,n_forced*3)")
 	}
+	args = append(args, filepath.Join(dir, "%d.ts"))
 
 	return args
 }

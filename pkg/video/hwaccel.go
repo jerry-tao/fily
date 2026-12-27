@@ -29,6 +29,22 @@ func (h HWAccel) String() string {
 	return allHWInfos[h].name
 }
 
+// effectiveHWAccel falls back to software transcoding (HWAccelNone) when the
+// source video codec is not reliably supported by hardware decoders/VPP filters
+// (e.g. RealVideo rv40/rv30, WMV, FLV1, MSMPEG4), preventing QSV/VAAPI pipelines
+// from corrupting timestamps or failing to emit HLS segments.
+func effectiveHWAccel(hw HWAccel, videoCodec string) HWAccel {
+	if hw == HWAccelNone || hw == HWAccelAuto {
+		return hw
+	}
+	switch strings.ToLower(strings.TrimSpace(videoCodec)) {
+	case "", "h264", "avc1", "hevc", "h265", "vp8", "vp9", "av1":
+		return hw
+	default:
+		return HWAccelNone
+	}
+}
+
 type hwInfo struct {
 	codec        HWAccel
 	name         string
