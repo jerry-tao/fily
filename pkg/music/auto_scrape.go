@@ -61,16 +61,33 @@ type ScrapeQueueQuery struct {
 
 // ScrapeReviewItem represents a music album folder (or root loose track) in the review queue.
 type ScrapeReviewItem struct {
-	Track      Track               `json:"track"`
-	Kind       string              `json:"kind,omitempty"`
-	AlbumDir   string              `json:"albumDir,omitempty"`
-	AlbumTitle string              `json:"albumTitle,omitempty"`
-	Artist     string              `json:"artist,omitempty"`
-	TrackCount int                 `json:"trackCount,omitempty"`
-	Status     string              `json:"status"`
-	Error      string              `json:"error,omitempty"`
-	Candidates []scraper.Candidate `json:"candidates,omitempty"`
-	UpdatedAt  string              `json:"updatedAt,omitempty"`
+	Track       Track               `json:"track"`
+	Kind        string              `json:"kind,omitempty"`
+	AlbumDir    string              `json:"albumDir,omitempty"`
+	AlbumTitle  string              `json:"albumTitle,omitempty"`
+	Artist      string              `json:"artist,omitempty"`
+	TrackCount  int                 `json:"trackCount,omitempty"`
+	Status      string              `json:"status"`
+	Error       string              `json:"error,omitempty"`
+	Attempts    int                 `json:"attempts,omitempty"`
+	MaxAttempts int                 `json:"maxAttempts,omitempty"`
+	RetryAfter  string              `json:"retryAfter,omitempty"`
+	Candidates  []scraper.Candidate `json:"candidates,omitempty"`
+	UpdatedAt   string              `json:"updatedAt,omitempty"`
+}
+
+// ScrapeQueueDetailResponse returns local tracks and applied album metadata for a review item.
+type ScrapeQueueDetailResponse struct {
+	TrackID     string  `json:"trackId"`
+	Kind        string  `json:"kind"`
+	AlbumDir    string  `json:"albumDir"`
+	AlbumTitle  string  `json:"albumTitle"`
+	Artist      string  `json:"artist"`
+	Year        string  `json:"year,omitempty"`
+	Genre       string  `json:"genre,omitempty"`
+	CoverFileID int     `json:"coverFileId,omitempty"`
+	TrackCount  int     `json:"trackCount"`
+	Tracks      []Track `json:"tracks"`
 }
 
 // ScrapeQueueResponse is returned by GET /api/music/scrape/queue.
@@ -301,18 +318,61 @@ func (s *Service) wakeAutoScrape() {
 
 func (s *Service) autoScrapeLoop(ctx context.Context) {
 	defer close(s.autoDone)
+	var retryTimer *time.Timer
+	var retryC <-chan time.Time
+	stopTimer := func() {
+		if retryTimer != nil {
+			if !retryTimer.Stop() {
+				select {
+				case <-retryTimer.C:
+				default:
+				}
+			}
+			retryTimer = nil
+			retryC = nil
+		}
+	}
+	defer stopTimer()
+
+	scheduleNextRetry := func() {
+		stopTimer()
+		s.autoMu.Lock()
+		enabled := s.autoScrape
+		s.autoMu.Unlock()
+		if !enabled || s.store == nil {
+			return
+		}
+		raw, err := s.store.NextFailedRetryAfter(ctx, maxAutoScrapeAttempts)
+		if err != nil || raw == "" {
+			return
+		}
+		t, err := time.Parse(time.RFC3339, raw)
+		if err != nil {
+			return
+		}
+		wait := time.Until(t)
+		if wait < 5*time.Second {
+			wait = 5 * time.Second
+		}
+		retryTimer = time.NewTimer(wait)
+		retryC = retryTimer.C
+	}
+
 	for ctx.Err() == nil {
 		select {
 		case <-ctx.Done():
 			return
 		case <-s.autoWake:
+		case <-retryC:
 		}
+		stopTimer()
 		select {
 		case <-ctx.Done():
 			return
 		case <-time.After(200 * time.Millisecond):
 		}
 		s.runAutoScrapePass(ctx)
+		scheduleNextRetry()
 	}
 }
 
@@ -646,7 +706,16 @@ func (s *Service) applyCandidateToAlbum(
 		}
 	}
 
-	return s.saveMusicScrapeState(ctx, unit.rep.ID, stateStatus, fp, nil, "", 0, "")
+	matchedSnap := []scraper.Candidate{{
+		ProviderID: providerID,
+		ID:         candID,
+		Kind:       scraper.KindAlbum,
+		Title:      albumVal,
+		Subtitle:   albumArtistVal,
+		Year:       meta.Year,
+		PosterURL:  coverURL,
+	}}
+	return s.saveMusicScrapeState(ctx, unit.rep.ID, stateStatus, fp, matchedSnap, "", 0, "")
 }
 
 func (s *Service) applyCandidateToTrack(
@@ -710,8 +779,10 @@ func (s *Service) applyCandidateToTrack(
 	}
 
 	// Download cover artwork if available.
+	coverURL := ""
 	for _, art := range meta.Artworks {
 		if u := strings.TrimSpace(art.URL); u != "" {
+			coverURL = u
 			_, _ = s.SaveAlbumCover(ctx, account, AlbumCoverRequest{
 				TrackID: trackID,
 				URL:     u,
@@ -720,7 +791,16 @@ func (s *Service) applyCandidateToTrack(
 		}
 	}
 
-	return s.saveMusicScrapeState(ctx, trackID, stateStatus, fp, nil, "", 0, "")
+	matchedSnap := []scraper.Candidate{{
+		ProviderID: providerID,
+		ID:         candID,
+		Kind:       scraper.KindTrack,
+		Title:      first(meta.Title, meta.Album),
+		Subtitle:   first(meta.Artist, meta.AlbumArtist),
+		Year:       meta.Year,
+		PosterURL:  coverURL,
+	}}
+	return s.saveMusicScrapeState(ctx, trackID, stateStatus, fp, matchedSnap, "", 0, "")
 }
 
 func (s *Service) recordMusicScrapeFailure(ctx context.Context, trackID, fp string, prevAttempts int, msg string) {
@@ -881,14 +961,17 @@ func (s *Service) ScrapeQueuePage(ctx context.Context, q ScrapeQueueQuery) (Scra
 			albumTitle = first(cleanAlbumTag(tr.Album), cleanAlbumFolderName(path.Base(dir), artist), tr.Title)
 		}
 		entry := ScrapeReviewItem{
-			Track:      tr,
-			Kind:       kind,
-			AlbumDir:   dir,
-			AlbumTitle: albumTitle,
-			Artist:     artist,
-			Status:     st.Status,
-			Error:      st.Error,
-			UpdatedAt:  st.UpdatedAt,
+			Track:       tr,
+			Kind:        kind,
+			AlbumDir:    dir,
+			AlbumTitle:  albumTitle,
+			Artist:      artist,
+			Status:      st.Status,
+			Error:       st.Error,
+			Attempts:    st.Attempts,
+			MaxAttempts: maxAutoScrapeAttempts,
+			RetryAfter:  st.RetryAfter,
+			UpdatedAt:   st.UpdatedAt,
 		}
 		if st.Candidates != "" {
 			var cands []scraper.Candidate
@@ -901,10 +984,121 @@ func (s *Service) ScrapeQueuePage(ctx context.Context, q ScrapeQueueQuery) (Scra
 	return res, nil
 }
 
-// TriggerAutoScrape kicks off an incremental ("missing") or retry ("retry") pass.
+// ScrapeQueueDetail returns the local tracks and current metadata for a scrape review entry.
+func (s *Service) ScrapeQueueDetail(ctx context.Context, trackID string) (ScrapeQueueDetailResponse, error) {
+	if strings.TrimSpace(trackID) == "" {
+		return ScrapeQueueDetailResponse{}, errors.New("缺少曲目编号")
+	}
+	fid, err := trackFileID(trackID)
+	if err != nil {
+		return ScrapeQueueDetailResponse{}, err
+	}
+	f, err := s.file(fid)
+	if err != nil {
+		return ScrapeQueueDetailResponse{}, err
+	}
+	dir := albumDirOf(f.row.Path)
+	isAlbum := dir != "/"
+
+	var indexed []db.IndexedMusic
+	if isAlbum {
+		indexed, err = s.store.IndexedByDirPrefix(ctx, f.bucket.ID, dir)
+	} else {
+		indexed, err = s.store.IndexedByFileIDs(ctx, []int{fid})
+	}
+	if err != nil {
+		return ScrapeQueueDetailResponse{}, err
+	}
+	reports, _ := s.scans.snapshot()
+	tracks := make([]Track, 0, len(indexed))
+	for _, row := range indexed {
+		var ts []Track
+		if json.Unmarshal(row.Tracks, &ts) != nil {
+			continue
+		}
+		for _, t := range ts {
+			t.Bucket = row.Bucket
+			t.Offline = reports[row.BucketID].offline
+			if isAlbum {
+				if albumDirOf(t.Path) == dir {
+					tracks = append(tracks, t)
+				}
+			} else if t.ID == trackID {
+				tracks = append(tracks, t)
+			}
+		}
+	}
+	sort.SliceStable(tracks, func(i, j int) bool {
+		if tracks[i].Disc != tracks[j].Disc {
+			return tracks[i].Disc < tracks[j].Disc
+		}
+		if tracks[i].Number != tracks[j].Number {
+			return tracks[i].Number < tracks[j].Number
+		}
+		return tracks[i].Path < tracks[j].Path
+	})
+
+	res := ScrapeQueueDetailResponse{
+		TrackID:    trackID,
+		Kind:       "track",
+		AlbumDir:   dir,
+		TrackCount: len(tracks),
+		Tracks:     tracks,
+	}
+	if isAlbum {
+		res.Kind = "album"
+		albums := make([]string, 0, len(tracks))
+		artists := make([]string, 0, len(tracks))
+		years := make([]string, 0, len(tracks))
+		genres := make([]string, 0, len(tracks))
+		for _, tr := range tracks {
+			if a := cleanAlbumTag(tr.Album); a != "" {
+				albums = append(albums, a)
+			}
+			if ar := strings.TrimSpace(first(tr.AlbumArtist, tr.Artist)); ar != "" {
+				artists = append(artists, ar)
+			}
+			if y := strings.TrimSpace(tr.Year); y != "" {
+				years = append(years, y)
+			}
+			if g := strings.TrimSpace(tr.Genre); g != "" {
+				genres = append(genres, g)
+			}
+			if res.CoverFileID == 0 && tr.Cover {
+				res.CoverFileID = tr.FileID
+			}
+		}
+		parentDir := path.Dir(dir)
+		parentArtist := ""
+		if parentDir != "/" && parentDir != "." {
+			parentArtist = strings.TrimSpace(path.Base(parentDir))
+		}
+		res.Artist = first(mostCommonValue(artists), parentArtist)
+		res.AlbumTitle = first(mostCommonValue(albums), cleanAlbumFolderName(path.Base(dir), res.Artist))
+		res.Year = mostCommonValue(years)
+		res.Genre = mostCommonValue(genres)
+	} else if len(tracks) > 0 {
+		tr := tracks[0]
+		res.AlbumTitle = tr.Title
+		res.Artist = first(tr.Artist, tr.AlbumArtist)
+		res.Year = tr.Year
+		res.Genre = tr.Genre
+		if tr.Cover {
+			res.CoverFileID = tr.FileID
+		}
+	}
+	return res, nil
+}
+
+// TriggerAutoScrape kicks off an incremental ("missing"), "failed", or full "retry" pass.
 func (s *Service) TriggerAutoScrape(ctx context.Context, mode string) error {
-	if strings.EqualFold(strings.TrimSpace(mode), "retry") {
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case "retry":
 		if err := s.store.ClearRetryableScrapeStates(ctx); err != nil {
+			return err
+		}
+	case "failed":
+		if err := s.store.ClearFailedScrapeStates(ctx); err != nil {
 			return err
 		}
 	}

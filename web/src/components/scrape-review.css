@@ -268,7 +268,120 @@
   background: var(--surface-alt, #fafbfa);
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
+}
+
+.scrape-review-detail-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.scrape-review-detail-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.scrape-review-retry-note {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.scrape-review-plot {
+  margin: 4px 0 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.scrape-review-candidate-wrap {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: white;
+  overflow: hidden;
+}
+
+.scrape-review-candidate-wrap .scrape-review-candidate {
+  border: 0;
+  border-radius: 0;
+}
+
+.scrape-review-compare {
+  border-top: 1px solid var(--line);
+  background: var(--surface-alt, #fafbfa);
+  padding: 10px 12px;
+}
+
+.scrape-review-compare-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 8px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.scrape-review-tracks-wrap {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: white;
+  max-height: 240px;
+  overflow: auto;
+}
+
+.scrape-review-tracks-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.scrape-review-tracks-table th {
+  position: sticky;
+  top: 0;
+  background: var(--surface-alt, #f6f8f7);
+  border-bottom: 1px solid var(--line);
+  padding: 6px 10px;
+  text-align: left;
+  font-weight: 600;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.scrape-review-tracks-table td {
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--line);
+  vertical-align: top;
+}
+
+.scrape-review-tracks-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.scrape-review-track-num {
+  width: 44px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.scrape-review-track-dur {
+  width: 56px;
+  text-align: right;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.scrape-review-section-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  margin: 0 0 6px;
 }
 
 .scrape-review-detail-head {

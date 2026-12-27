@@ -286,6 +286,20 @@ func (s *MusicStore) ClearRetryableScrapeStates(ctx context.Context) error {
 	return err
 }
 
+func (s *MusicStore) ClearFailedScrapeStates(ctx context.Context) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM music_scrape_state WHERE status = 'failed'`)
+	return err
+}
+
+func (s *MusicStore) NextFailedRetryAfter(ctx context.Context, maxAttempts int) (string, error) {
+	var next sql.NullString
+	err := s.db.QueryRowContext(ctx, `SELECT MIN(retry_after) FROM music_scrape_state WHERE status = 'failed' AND attempts < ? AND retry_after <> ''`, maxAttempts).Scan(&next)
+	if err != nil {
+		return "", err
+	}
+	return next.String, nil
+}
+
 func (s *MusicStore) ScrapeStateCounts(ctx context.Context) (map[string]int, error) {
 	var rows []struct {
 		Status string `db:"status"`
@@ -391,4 +405,16 @@ func (s *MusicStore) IndexedByFileIDs(ctx context.Context, fileIDs []int) ([]Ind
 		fileIDs = fileIDs[n:]
 	}
 	return out, nil
+}
+
+func (s *MusicStore) IndexedByDirPrefix(ctx context.Context, bucketID int, dirPrefix string) ([]IndexedMusic, error) {
+	like := strings.TrimRight(dirPrefix, "/") + "/%"
+	var rows []IndexedMusic
+	err := s.db.SelectContext(ctx, &rows, `SELECT f.bucket_id,b.name AS bucket,
+ json_extract(CAST(m.metadata AS TEXT),'$.Tracks') AS tracks
+ FROM music_index m JOIN files f ON f.id=m.file_id JOIN buckets b ON b.id=f.bucket_id
+ WHERE f.bucket_id=? AND f.path LIKE ? AND `+inMusicSource+`
+ AND m.version <> json_extract(CAST(m.metadata AS TEXT),'$.SourceVersion')
+ AND f.path = json_extract(CAST(m.metadata AS TEXT),'$.Tracks[0].path')`, bucketID, like)
+	return rows, err
 }

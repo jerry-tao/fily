@@ -328,8 +328,24 @@ export type MusicScrapeReviewItem = {
   trackCount?: number;
   status: "ambiguous" | "unmatched" | "failed" | "matched" | "locked";
   error?: string;
+  attempts?: number;
+  maxAttempts?: number;
+  retryAfter?: string;
   candidates?: ScrapeCandidate[];
   updatedAt?: string;
+};
+
+export type MusicScrapeQueueDetail = {
+  trackId: string;
+  kind: "album" | "track";
+  albumDir: string;
+  albumTitle: string;
+  artist: string;
+  year?: string;
+  genre?: string;
+  coverFileId?: number;
+  trackCount: number;
+  tracks: Track[];
 };
 
 export type MusicScrapeQueue = {
@@ -369,7 +385,19 @@ export function musicScrapeQueuePageQuery(params: {
   });
 }
 
-export function triggerMusicAutoScrape(mode: "missing" | "retry" = "missing") {
+export function musicScrapeQueueDetailQuery(trackId: string) {
+  return queryOptions({
+    queryKey: ["music", "scrape-queue", "detail", trackId],
+    queryFn: ({ signal }) =>
+      request<MusicScrapeQueueDetail>(
+        "/api/music/scrape/queue/" + encodeURIComponent(trackId) + "/detail",
+        { signal },
+      ),
+    staleTime: 10_000,
+  });
+}
+
+export function triggerMusicAutoScrape(mode: "missing" | "retry" | "failed" = "missing") {
   return request<{ ok: boolean }>(
     "/api/music/scrape/run",
     jsonBody("POST", { mode }),

@@ -202,6 +202,10 @@ func NewMusicAPI(s *music.Service, store *db.MusicStore) http.Handler {
 		}
 		musicResponse(w, map[string]bool{"ok": true}, s.TriggerAutoScrape(r.Context(), input.Mode))
 	}).Methods("POST")
+	router.HandleFunc("/scrape/queue/{id}/detail", func(w http.ResponseWriter, r *http.Request) {
+		out, err := s.ScrapeQueueDetail(r.Context(), mux.Vars(r)["id"])
+		musicResponse(w, out, err)
+	}).Methods("GET")
 	router.HandleFunc("/scrape/queue/{id}/confirm", func(w http.ResponseWriter, r *http.Request) {
 		account, ok := r.Context().Value(accountContextKey{}).(int)
 		if !ok {

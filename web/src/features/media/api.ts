@@ -194,6 +194,9 @@ export type MediaScrapeReviewItem = {
   show?: MediaItem;
   status: "ambiguous" | "unmatched" | "failed" | "matched" | "locked";
   error?: string;
+  attempts?: number;
+  maxAttempts?: number;
+  retryAfter?: string;
   candidates?: ScrapeCandidate[];
   updatedAt?: string;
 };
@@ -274,7 +277,7 @@ export function mediaScrapeQueuePageQuery(params: {
   });
 }
 
-export function triggerMediaAutoScrape(mode: "missing" | "retry" = "missing") {
+export function triggerMediaAutoScrape(mode: "missing" | "retry" | "failed" = "missing") {
   return request<{ ok: boolean }>(
     base + "/scrape/run",
     jsonBody("POST", { mode }),

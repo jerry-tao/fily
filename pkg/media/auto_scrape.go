@@ -49,12 +49,15 @@ type ScrapeQueueQuery struct {
 
 // ScrapeReviewItem represents a media item that needs user confirmation or retry.
 type ScrapeReviewItem struct {
-	Item       Item                `json:"item"`
-	Show       *Item               `json:"show,omitempty"`
-	Status     string              `json:"status"`
-	Error      string              `json:"error,omitempty"`
-	Candidates []scraper.Candidate `json:"candidates,omitempty"`
-	UpdatedAt  string              `json:"updatedAt,omitempty"`
+	Item        Item                `json:"item"`
+	Show        *Item               `json:"show,omitempty"`
+	Status      string              `json:"status"`
+	Error       string              `json:"error,omitempty"`
+	Attempts    int                 `json:"attempts,omitempty"`
+	MaxAttempts int                 `json:"maxAttempts,omitempty"`
+	RetryAfter  string              `json:"retryAfter,omitempty"`
+	Candidates  []scraper.Candidate `json:"candidates,omitempty"`
+	UpdatedAt   string              `json:"updatedAt,omitempty"`
 }
 
 // ScrapeQueueResponse is returned by GET /api/media/scrape/queue.
@@ -126,12 +129,52 @@ func (s *Service) wakeAutoScrape() {
 
 func (s *Service) autoScrapeLoop(ctx context.Context) {
 	defer close(s.autoDone)
+	var retryTimer *time.Timer
+	var retryC <-chan time.Time
+	stopTimer := func() {
+		if retryTimer != nil {
+			if !retryTimer.Stop() {
+				select {
+				case <-retryTimer.C:
+				default:
+				}
+			}
+			retryTimer = nil
+			retryC = nil
+		}
+	}
+	defer stopTimer()
+
+	scheduleNextRetry := func() {
+		stopTimer()
+		enabled, _, _ := s.autoScrapeConfig()
+		if !enabled || s.db == nil {
+			return
+		}
+		var raw string
+		if err := s.db.QueryRowContext(ctx, `SELECT COALESCE(MIN(retry_after),'') FROM scrape_state WHERE status='failed' AND attempts < ? AND retry_after <> ''`, maxAutoScrapeAttempts).Scan(&raw); err != nil || raw == "" {
+			return
+		}
+		t, err := time.Parse(time.RFC3339, raw)
+		if err != nil {
+			return
+		}
+		wait := time.Until(t)
+		if wait < 5*time.Second {
+			wait = 5 * time.Second
+		}
+		retryTimer = time.NewTimer(wait)
+		retryC = retryTimer.C
+	}
+
 	for ctx.Err() == nil {
 		select {
 		case <-ctx.Done():
 			return
 		case <-s.autoWake:
+		case <-retryC:
 		}
+		stopTimer()
 		// Small debounce so rapid scan commits coalesce into one pass.
 		select {
 		case <-ctx.Done():
@@ -139,6 +182,7 @@ func (s *Service) autoScrapeLoop(ctx context.Context) {
 		case <-time.After(150 * time.Millisecond):
 		}
 		s.runAutoScrapePass(ctx)
+		scheduleNextRetry()
 	}
 }
 
@@ -647,7 +691,7 @@ func (s *Service) ScrapeQueuePage(ctx context.Context, q ScrapeQueueQuery) (Scra
 	}
 
 	pageArgs := append(append([]any{}, args...), limit, offset)
-	rows, err := s.db.QueryContext(ctx, `SELECT st.status,st.candidates,st.error,st.updated_at,i.data,COALESCE(sh.data,'')
+	rows, err := s.db.QueryContext(ctx, `SELECT st.status,st.candidates,st.error,st.attempts,st.retry_after,st.updated_at,i.data,COALESCE(sh.data,'')
  FROM scrape_state st
  JOIN items i ON i.id=st.item_id
  LEFT JOIN items sh ON sh.id=i.show_id AND i.show_id<>''
@@ -660,8 +704,9 @@ func (s *Service) ScrapeQueuePage(ctx context.Context, q ScrapeQueueQuery) (Scra
 	defer rows.Close()
 
 	for rows.Next() {
-		var status, candRaw, errMsg, updatedAt, itemData, showData string
-		if err := rows.Scan(&status, &candRaw, &errMsg, &updatedAt, &itemData, &showData); err != nil {
+		var status, candRaw, errMsg, retryAfter, updatedAt, itemData, showData string
+		var attempts int
+		if err := rows.Scan(&status, &candRaw, &errMsg, &attempts, &retryAfter, &updatedAt, &itemData, &showData); err != nil {
 			return res, err
 		}
 		var it Item
@@ -669,10 +714,13 @@ func (s *Service) ScrapeQueuePage(ctx context.Context, q ScrapeQueueQuery) (Scra
 			continue
 		}
 		entry := ScrapeReviewItem{
-			Item:      it,
-			Status:    status,
-			Error:     errMsg,
-			UpdatedAt: updatedAt,
+			Item:        it,
+			Status:      status,
+			Error:       errMsg,
+			Attempts:    attempts,
+			MaxAttempts: maxAutoScrapeAttempts,
+			RetryAfter:  retryAfter,
+			UpdatedAt:   updatedAt,
 		}
 		if showData != "" {
 			var show Item
@@ -691,10 +739,15 @@ func (s *Service) ScrapeQueuePage(ctx context.Context, q ScrapeQueueQuery) (Scra
 	return res, rows.Err()
 }
 
-// TriggerAutoScrape kicks off an incremental ("missing") or retry ("retry") auto-scrape pass.
+// TriggerAutoScrape kicks off an incremental ("missing"), "failed", or full "retry" auto-scrape pass.
 func (s *Service) TriggerAutoScrape(ctx context.Context, mode string) error {
-	if strings.EqualFold(strings.TrimSpace(mode), "retry") {
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case "retry":
 		if _, err := s.db.ExecContext(ctx, `DELETE FROM scrape_state WHERE status IN ('failed','unmatched','ambiguous')`); err != nil {
+			return err
+		}
+	case "failed":
+		if _, err := s.db.ExecContext(ctx, `DELETE FROM scrape_state WHERE status = 'failed'`); err != nil {
 			return err
 		}
 	}

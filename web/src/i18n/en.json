@@ -1247,5 +1247,22 @@
   "第 {0}–{1} 条，共 {2} 条": "{0}–{1} of {2}",
   "该曲目已完成刮削识别。": "This track has been scraped and matched.",
   "该条目已完成刮削识别。": "This item has been scraped and matched.",
-  "详情": "Details"
+  "详情": "Details",
+  "本地 {0} 首": "{0} local tracks",
+  "候选 {0} 首": "{0} candidate tracks",
+  "曲目对比": "Compare tracks",
+  "收起对比": "Hide comparison",
+  "正在加载候选曲目…": "Loading candidate tracks…",
+  "候选源未返回曲目列表。": "No tracklist returned by provider.",
+  "本地曲目 ({0} 首)": "Local tracks ({0})",
+  "候选曲目 ({0} 首)": "Candidate tracks ({0})",
+  "本地曲目": "Local track",
+  "候选曲目": "Candidate track",
+  "时长": "Duration",
+  "已匹配来源": "Matched source",
+  "重试失败项 ({0})": "Retry failed ({0})",
+  "第 {0}/{1} 次失败，将于 {2} 自动重试": "Attempt {0}/{1} failed; auto-retry at {2}",
+  "第 {0}/{1} 次失败，稍后将自动重试": "Attempt {0}/{1} failed; will auto-retry later",
+  "已达自动重试上限 ({0}/{1})，可点击「重试失败项」再次尝试": "Auto-retry limit reached ({0}/{1}); click Retry failed to try again",
+  "查看详情": "Open details"
 }

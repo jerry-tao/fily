@@ -19,6 +19,7 @@ import { Dialog, Loading, QueryError } from "@/components/workspace";
 import "@/components/scrape-review.css";
 import { useTranslation } from "@/i18n/provider";
 import {
+  asset,
   confirmMediaScrapeCandidate,
   detailUrl,
   dismissMediaScrapeReview,
@@ -33,6 +34,27 @@ type Props = {
 };
 
 const PAGE_SIZE = 50;
+
+function SafeMediaThumb({ src }: { src?: string }) {
+  const [broken, setBroken] = useState(false);
+  return (
+    <div className="scrape-review-thumb is-poster">
+      {src && !broken ? (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img src={src} alt="" loading="lazy" onError={() => setBroken(true)} />
+      ) : (
+        <Film size={18} />
+      )}
+    </div>
+  );
+}
+
+function formatRetryTime(iso?: string): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+}
 
 export function MediaScrapeReviewDialog({ close }: Props) {
   const tr = useTranslation();
@@ -70,7 +92,7 @@ export function MediaScrapeReviewDialog({ close }: Props) {
   };
 
   const runMutation = useMutation({
-    mutationFn: (mode: "missing" | "retry") => triggerMediaAutoScrape(mode),
+    mutationFn: (mode: "missing" | "retry" | "failed") => triggerMediaAutoScrape(mode),
     onSuccess: invalidate,
   });
 
@@ -107,6 +129,7 @@ export function MediaScrapeReviewDialog({ close }: Props) {
   const items = queue.data?.items ?? [];
   const total = queue.data?.total ?? 0;
   const unmatchedTotal = (summary?.unmatched ?? 0) + (summary?.failed ?? 0);
+  const failedCount = summary?.failed ?? 0;
   const pageCount = Math.max(1, Math.ceil(total / PAGE_SIZE));
   const currentPage = Math.floor(offset / PAGE_SIZE) + 1;
 
@@ -137,7 +160,9 @@ export function MediaScrapeReviewDialog({ close }: Props) {
         : entry.item.kind === "show"
           ? tr("剧集")
           : tr("分集");
-    return [k, entry.show?.title, entry.item.year].filter(Boolean).join(" · ");
+    return [k, entry.show?.title, entry.item.year, entry.item.rating]
+      .filter(Boolean)
+      .join(" · ");
   };
 
   const switchTab = (next: MediaScrapeTab) => {
@@ -148,6 +173,23 @@ export function MediaScrapeReviewDialog({ close }: Props) {
 
   const isPendingStatus = (status: MediaScrapeReviewItem["status"]) =>
     status === "ambiguous" || status === "unmatched" || status === "failed";
+
+  const formatRetryNote = (entry: MediaScrapeReviewItem) => {
+    if (entry.status !== "failed") return "";
+    const attempts = entry.attempts ?? 1;
+    const maxAttempts = entry.maxAttempts ?? 3;
+    if (attempts >= maxAttempts) {
+      return tr(
+        "已达自动重试上限 ({0}/{1})，可点击「重试失败项」再次尝试",
+        attempts,
+        maxAttempts,
+      );
+    }
+    const at = formatRetryTime(entry.retryAfter);
+    return at
+      ? tr("第 {0}/{1} 次失败，将于 {2} 自动重试", attempts, maxAttempts, at)
+      : tr("第 {0}/{1} 次失败，稍后将自动重试", attempts, maxAttempts);
+  };
 
   return (
     <Dialog
@@ -178,6 +220,17 @@ export function MediaScrapeReviewDialog({ close }: Props) {
               <Sparkles size={14} />
               {tr("刮削缺失条目")}
             </button>
+            {failedCount > 0 && (
+              <button
+                type="button"
+                className="btn"
+                disabled={busy || summary?.running}
+                onClick={() => runMutation.mutate("failed")}
+              >
+                <RefreshCw size={14} />
+                {tr("重试失败项 ({0})", failedCount)}
+              </button>
+            )}
             <button
               type="button"
               className="btn"
@@ -254,7 +307,7 @@ export function MediaScrapeReviewDialog({ close }: Props) {
                   onClick={close}
                 >
                   <ExternalLink size={14} />
-                  {tr("手动刮削")}
+                  {isPendingStatus(selected.status) ? tr("手动刮削") : tr("查看详情")}
                 </Link>
                 {isPendingStatus(selected.status) && (
                   <button
@@ -271,19 +324,46 @@ export function MediaScrapeReviewDialog({ close }: Props) {
             </div>
 
             <div className="scrape-review-detail-card">
-              <div className="scrape-review-detail-head">
-                <strong>{selected.item.title}</strong>
-                <span className={`scrape-review-badge ${statusMeta(selected).cls}`}>
-                  {statusMeta(selected).label}
-                </span>
-              </div>
-              <div className="scrape-review-detail-meta">{kindLabel(selected)}</div>
-              <div className="scrape-review-detail-path">{selected.item.path}</div>
-              {selected.error && (
-                <div className="error-text" style={{ fontSize: 12 }}>
-                  {selected.error}
+              <div className="scrape-review-detail-row">
+                <SafeMediaThumb
+                  src={selected.item.poster ? asset(selected.item.id, "poster") : undefined}
+                />
+                <div className="scrape-review-detail-info">
+                  <div className="scrape-review-detail-head">
+                    <strong>{selected.item.title}</strong>
+                    {selected.item.original && selected.item.original !== selected.item.title && (
+                      <span style={{ color: "var(--muted)", fontSize: 13 }}>
+                        {selected.item.original}
+                      </span>
+                    )}
+                    <span className={`scrape-review-badge ${statusMeta(selected).cls}`}>
+                      {statusMeta(selected).label}
+                    </span>
+                  </div>
+                  <div className="scrape-review-detail-meta">
+                    {[
+                      kindLabel(selected),
+                      selected.item.genres?.join(" / "),
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </div>
+                  <div className="scrape-review-detail-path">{selected.item.path}</div>
+                  {selected.item.plot && (
+                    <p className="scrape-review-plot">{selected.item.plot}</p>
+                  )}
+                  {selected.error && (
+                    <div className="error-text" style={{ fontSize: 12 }}>
+                      {selected.error}
+                    </div>
+                  )}
+                  {selected.status === "failed" && (
+                    <div className="scrape-review-retry-note">
+                      {formatRetryNote(selected)}
+                    </div>
+                  )}
                 </div>
-              )}
+              </div>
             </div>
 
             {selected.candidates && selected.candidates.length > 0 ? (
@@ -294,14 +374,7 @@ export function MediaScrapeReviewDialog({ close }: Props) {
                       key={`${cand.providerId}:${cand.id}`}
                       className="scrape-review-candidate"
                     >
-                      <div className="scrape-review-thumb is-poster">
-                        {cand.posterUrl ? (
-                          // eslint-disable-next-line @next/next/no-img-element
-                          <img src={cand.posterUrl} alt="" loading="lazy" />
-                        ) : (
-                          <Film size={18} />
-                        )}
-                      </div>
+                      <SafeMediaThumb src={cand.posterUrl} />
                       <div className="scrape-review-cand-info">
                         <div className="scrape-review-cand-head">
                           <strong>{cand.title}</strong>
