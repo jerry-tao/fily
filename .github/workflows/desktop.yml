@@ -173,6 +173,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Installed media verification failed" }
           python packaging/desktop/verify_face.py "$dir/Fily.exe"
           if ($LASTEXITCODE -ne 0) { throw "Installed face recognition failed" }
+          $dataDir = Join-Path $env:LOCALAPPDATA 'Fily/Data'
+          $allowedRoot = Join-Path $env:RUNNER_TEMP 'FilyAllowedRoot'
+          New-Item -ItemType Directory -Path $dataDir, $allowedRoot -Force | Out-Null
+          @{ roots = @($allowedRoot) } | ConvertTo-Json | Set-Content -Path (Join-Path $dataDir 'allowed-roots.json') -Encoding UTF8
           $process = Start-Process "$dir/Fily.exe" -ArgumentList '--login' -PassThru
           try {
             $portFile = Join-Path $env:LOCALAPPDATA 'Fily/Data/desktop.port'
