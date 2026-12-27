@@ -19,32 +19,37 @@ const (
 	ProviderID       = "itunes"
 	defaultBaseURL   = "https://itunes.apple.com"
 	defaultUserAgent = "Fily/1.0 (https://github.com/jerry-tao/fily)"
+	defaultInterval  = 3100 * time.Millisecond
 	maxResponseBytes = 4 << 20
 )
 
 // Options customizes the iTunes Search provider.
 type Options struct {
-	BaseURL    string
-	Country    string
-	UserAgent  string
-	HTTPClient *http.Client
+	BaseURL     string
+	Country     string
+	UserAgent   string
+	HTTPClient  *http.Client
+	MinInterval time.Duration
 }
 
 // Provider implements scraper.Searcher and scraper.MusicMetadataProvider backed by the iTunes Search API.
 type Provider struct {
-	mu        sync.Mutex
-	baseURL   string
-	country   string
-	userAgent string
-	client    *http.Client
+	mu          sync.Mutex
+	baseURL     string
+	country     string
+	userAgent   string
+	client      *http.Client
+	minInterval time.Duration
+	lastReq     time.Time
 }
 
-// New creates an iTunes Search provider (no API key required).
+// New creates an iTunes Search provider (no API key required) with built-in throttling (~19 req/min).
 func New(opts ...Options) *Provider {
 	p := &Provider{
-		baseURL:   defaultBaseURL,
-		userAgent: defaultUserAgent,
-		client:    scraper.NewHTTPClient(15 * time.Second),
+		baseURL:     defaultBaseURL,
+		userAgent:   defaultUserAgent,
+		client:      scraper.NewHTTPClient(15 * time.Second),
+		minInterval: defaultInterval,
 	}
 	if len(opts) > 0 {
 		o := opts[0]
@@ -59,6 +64,9 @@ func New(opts ...Options) *Provider {
 		}
 		if o.HTTPClient != nil {
 			p.client = o.HTTPClient
+		}
+		if o.MinInterval >= 0 {
+			p.minInterval = o.MinInterval
 		}
 	}
 	return p
@@ -314,7 +322,37 @@ func (p *Provider) fetchAlbum(ctx context.Context, id string) (*scraper.MusicMet
 	}, nil
 }
 
+func (p *Provider) waitTurn(ctx context.Context) error {
+	p.mu.Lock()
+	interval := p.minInterval
+	if interval <= 0 {
+		p.mu.Unlock()
+		return nil
+	}
+	now := time.Now()
+	wait := interval - now.Sub(p.lastReq)
+	if wait <= 0 {
+		p.lastReq = now
+		p.mu.Unlock()
+		return nil
+	}
+	p.lastReq = now.Add(wait)
+	p.mu.Unlock()
+
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
+}
+
 func (p *Provider) getJSON(ctx context.Context, endpoint string, params url.Values, dst any) error {
+	if err := p.waitTurn(ctx); err != nil {
+		return err
+	}
 	p.mu.Lock()
 	base := p.baseURL
 	country := p.country

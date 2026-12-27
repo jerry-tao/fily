@@ -64,6 +64,34 @@ function Artwork({ t }: { t: Track }) {
 }
 const tabs = ["专辑", "艺术家", "歌曲", "文件夹", "歌单", "待整理"] as const;
 type Tab = (typeof tabs)[number];
+type AlbumSort =
+  | "title"
+  | "title_desc"
+  | "artist"
+  | "year_desc"
+  | "year_asc"
+  | "tracks_desc"
+  | "path";
+type ArtistSort = "name" | "name_desc" | "albums_desc" | "tracks_desc";
+type SongSort =
+  | "default"
+  | "title"
+  | "artist"
+  | "album"
+  | "year_desc"
+  | "duration_desc";
+type CoverFilter = "" | "missing_cover" | "has_cover";
+
+function cmpText(a: string, b: string): number {
+  return a.localeCompare(b, "zh-CN", { numeric: true, sensitivity: "base" });
+}
+function groupYear(items: Track[]): string {
+  for (const t of items) {
+    const y = t.year?.trim();
+    if (y) return y;
+  }
+  return "";
+}
 type ArtistAlbum = {
   key: string;
   title: string;
@@ -155,6 +183,13 @@ function MusicLibraryView({
     initialShowTrackArtists,
   );
   const [search, setSearch] = useState("");
+  const [albumSort, setAlbumSort] = useState<AlbumSort>("title");
+  const [artistSort, setArtistSort] = useState<ArtistSort>("name");
+  const [songSort, setSongSort] = useState<SongSort>("default");
+  const [genreFilter, setGenreFilter] = useState("");
+  const [yearFilter, setYearFilter] = useState("");
+  const [bucketFilter, setBucketFilter] = useState("");
+  const [coverFilter, setCoverFilter] = useState<CoverFilter>("");
   const [menu, setMenu] = useState<Track | null>(null);
   const [editing, setEditing] = useState<{
     items: Track[];
@@ -219,15 +254,94 @@ function MusicLibraryView({
       : tab === "待整理"
         ? t.album || albumFolderName(t) || tr("未归档专辑")
         : artistNameOf(t) || tr("未知艺术家");
+  const availableGenres = Array.from(
+    new Set(songs.map((t) => t.genre?.trim()).filter((v): v is string => !!v)),
+  ).sort(cmpText);
+  const availableYears = Array.from(
+    new Set(songs.map((t) => t.year?.trim()).filter((v): v is string => !!v)),
+  ).sort((a, b) => b.localeCompare(a));
+  const availableBuckets = Array.from(
+    new Set(songs.map((t) => t.bucket).filter(Boolean)),
+  ).sort(cmpText);
+  const hasFilters = Boolean(
+    genreFilter || yearFilter || bucketFilter || coverFilter,
+  );
+  const resetFilters = () => {
+    setGenreFilter("");
+    setYearFilter("");
+    setBucketFilter("");
+    setCoverFilter("");
+  };
   const term = search.trim().toLocaleLowerCase();
   const filtered = songs.filter((t) => {
+    if (
+      genreFilter &&
+      (t.genre?.trim().toLowerCase() ?? "") !== genreFilter.toLowerCase()
+    ) {
+      return false;
+    }
+    if (yearFilter) {
+      const y = t.year?.trim() ?? "";
+      if (yearFilter === "unknown" ? y !== "" : y !== yearFilter) return false;
+    }
+    if (bucketFilter && t.bucket !== bucketFilter) return false;
+    if (coverFilter === "missing_cover" && (t.cover || t.coverId)) return false;
+    if (coverFilter === "has_cover" && !t.cover && !t.coverId) return false;
     if (!term) return true;
-    const resolvedAA = original ? "" : artistResolver.resolve(t.albumArtist || t.artist);
+    const resolvedAA = original
+      ? ""
+      : artistResolver.resolve(t.albumArtist || t.artist);
     const aliasNames = resolvedAA ? artistResolver.aliasesOf(resolvedAA) : [];
-    return [trackTitle(t, tr), t.artist, t.album, t.albumArtist, resolvedAA, ...aliasNames].some((v) =>
-      v.toLocaleLowerCase().includes(term),
-    );
+    return [
+      trackTitle(t, tr),
+      t.artist,
+      t.album,
+      t.albumArtist,
+      resolvedAA,
+      ...aliasNames,
+    ].some((v) => v.toLocaleLowerCase().includes(term));
   });
+  const sortedFiltered =
+    songSort === "default"
+      ? filtered
+      : filtered.slice().sort((a, b) => {
+          switch (songSort) {
+            case "title":
+              return cmpText(trackTitle(a, tr), trackTitle(b, tr));
+            case "artist":
+              return (
+                cmpText(artistNameOf(a), artistNameOf(b)) ||
+                cmpText(trackTitle(a, tr), trackTitle(b, tr))
+              );
+            case "album":
+              return (
+                cmpText(a.album || "", b.album || "") ||
+                a.disc - b.disc ||
+                a.number - b.number ||
+                cmpText(trackTitle(a, tr), trackTitle(b, tr))
+              );
+            case "year_desc": {
+              const ya = a.year?.trim() ?? "";
+              const yb = b.year?.trim() ?? "";
+              if (!ya && !yb) return cmpText(trackTitle(a, tr), trackTitle(b, tr));
+              if (!ya) return 1;
+              if (!yb) return -1;
+              return (
+                yb.localeCompare(ya) ||
+                cmpText(a.album || "", b.album || "") ||
+                a.disc - b.disc ||
+                a.number - b.number
+              );
+            }
+            case "duration_desc":
+              return (
+                b.end - b.start - (a.end - a.start) ||
+                cmpText(trackTitle(a, tr), trackTitle(b, tr))
+              );
+            default:
+              return 0;
+          }
+        });
   const folders = tab === "文件夹" && !term;
   const prefix = group ? group + "/" : "";
   const childFolders = new Set<string>();
@@ -266,6 +380,63 @@ function MusicLibraryView({
       }
     }
   }
+  const sortedGroups: [string, Track[]][] = Array.from(groups).sort((a, b) => {
+    const [ka, itemsA] = a;
+    const [kb, itemsB] = b;
+    if (tab === "艺术家") {
+      const unknownA = ka === "\0";
+      const unknownB = kb === "\0";
+      if (unknownA !== unknownB) return unknownA ? 1 : -1;
+      const nameA = groupTitle(itemsA[0]);
+      const nameB = groupTitle(itemsB[0]);
+      switch (artistSort) {
+        case "name_desc":
+          return cmpText(nameB, nameA);
+        case "albums_desc":
+          return (
+            new Set(itemsB.map((t) => t.group)).size -
+              new Set(itemsA.map((t) => t.group)).size || cmpText(nameA, nameB)
+          );
+        case "tracks_desc":
+          return itemsB.length - itemsA.length || cmpText(nameA, nameB);
+        default:
+          return cmpText(nameA, nameB);
+      }
+    }
+    const titleA = groupTitle(itemsA[0]);
+    const titleB = groupTitle(itemsB[0]);
+    switch (albumSort) {
+      case "title_desc":
+        return cmpText(titleB, titleA);
+      case "artist":
+        return (
+          cmpText(artistNameOf(itemsA[0]), artistNameOf(itemsB[0])) ||
+          cmpText(titleA, titleB)
+        );
+      case "year_desc": {
+        const ya = groupYear(itemsA);
+        const yb = groupYear(itemsB);
+        if (!ya && !yb) return cmpText(titleA, titleB);
+        if (!ya) return 1;
+        if (!yb) return -1;
+        return yb.localeCompare(ya) || cmpText(titleA, titleB);
+      }
+      case "year_asc": {
+        const ya = groupYear(itemsA);
+        const yb = groupYear(itemsB);
+        if (!ya && !yb) return cmpText(titleA, titleB);
+        if (!ya) return 1;
+        if (!yb) return -1;
+        return ya.localeCompare(yb) || cmpText(titleA, titleB);
+      }
+      case "tracks_desc":
+        return itemsB.length - itemsA.length || cmpText(titleA, titleB);
+      case "path":
+        return ka.localeCompare(kb);
+      default:
+        return cmpText(titleA, titleB);
+    }
+  });
   const activeGroup =
     tab === "待整理" && group !== null && !groups.has(group) ? null : group;
   const playlist = tab === "歌单" && activeGroup !== null && !term;
@@ -300,19 +471,19 @@ function MusicLibraryView({
           ? artistAlbums.flatMap((a) => a.tracks)
           : grouped && activeGroup !== null
             ? sortTracks(groups.get(activeGroup) || [])
-            : filtered;
+            : sortedFiltered;
   const showingGroups =
     !term && activeGroup === null && (grouped || tab === "歌单");
   const playableTracks: Track[] = showingGroups
     ? tab === "专辑" || tab === "待整理"
-      ? Array.from(groups.values(), sortTracks)
-          .flat()
+      ? sortedGroups
+          .flatMap(([, items]) => sortTracks(items))
           .filter((t) => !t.offline)
       : tab === "艺术家"
-        ? Array.from(groups.values(), (items) =>
-            groupAlbums(items, tr("未归档专辑")).flatMap((a) => a.tracks),
-          )
-            .flat()
+        ? sortedGroups
+            .flatMap(([, items]) =>
+              groupAlbums(items, tr("未归档专辑")).flatMap((a) => a.tracks),
+            )
             .filter((t) => !t.offline)
         : []
     : folders
@@ -461,6 +632,122 @@ function MusicLibraryView({
           />
         </label>
       </div>
+      {["专辑", "艺术家", "歌曲", "待整理"].includes(tab) &&
+        activeGroup === null && (
+          <div className="music-filters">
+            <label className="music-filter-field">
+              <span>{tr("排序")}</span>
+              {tab === "艺术家" && !term ? (
+                <select
+                  aria-label={tr("排序")}
+                  value={artistSort}
+                  onChange={(e) => setArtistSort(e.target.value as ArtistSort)}
+                >
+                  <option value="name">{tr("艺术家 A–Z")}</option>
+                  <option value="name_desc">{tr("艺术家 Z–A")}</option>
+                  <option value="albums_desc">{tr("专辑数（多到少）")}</option>
+                  <option value="tracks_desc">{tr("曲目数（多到少）")}</option>
+                </select>
+              ) : tab === "歌曲" || term ? (
+                <select
+                  aria-label={tr("排序")}
+                  value={songSort}
+                  onChange={(e) => setSongSort(e.target.value as SongSort)}
+                >
+                  <option value="default">{tr("默认（按专辑与曲序）")}</option>
+                  <option value="title">{tr("曲名 A–Z")}</option>
+                  <option value="artist">{tr("艺术家 A–Z")}</option>
+                  <option value="album">{tr("专辑名 A–Z")}</option>
+                  <option value="year_desc">{tr("年份（新到旧）")}</option>
+                  <option value="duration_desc">{tr("时长（长到短）")}</option>
+                </select>
+              ) : (
+                <select
+                  aria-label={tr("排序")}
+                  value={albumSort}
+                  onChange={(e) => setAlbumSort(e.target.value as AlbumSort)}
+                >
+                  <option value="title">{tr("专辑名 A–Z")}</option>
+                  <option value="title_desc">{tr("专辑名 Z–A")}</option>
+                  <option value="artist">{tr("艺术家 A–Z")}</option>
+                  <option value="year_desc">{tr("年份（新到旧）")}</option>
+                  <option value="year_asc">{tr("年份（旧到新）")}</option>
+                  <option value="tracks_desc">{tr("曲目数（多到少）")}</option>
+                  <option value="path">{tr("文件夹路径")}</option>
+                </select>
+              )}
+            </label>
+            {availableGenres.length > 0 && (
+              <label className="music-filter-field">
+                <span>{tr("流派")}</span>
+                <select
+                  aria-label={tr("流派")}
+                  value={genreFilter}
+                  onChange={(e) => setGenreFilter(e.target.value)}
+                >
+                  <option value="">{tr("全部流派")}</option>
+                  {availableGenres.map((g) => (
+                    <option key={g} value={g}>
+                      {g}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            {availableYears.length > 0 && (
+              <label className="music-filter-field">
+                <span>{tr("年份")}</span>
+                <select
+                  aria-label={tr("年份")}
+                  value={yearFilter}
+                  onChange={(e) => setYearFilter(e.target.value)}
+                >
+                  <option value="">{tr("全部年份")}</option>
+                  {availableYears.map((y) => (
+                    <option key={y} value={y}>
+                      {y}
+                    </option>
+                  ))}
+                  <option value="unknown">{tr("未知年份")}</option>
+                </select>
+              </label>
+            )}
+            {availableBuckets.length > 1 && (
+              <label className="music-filter-field">
+                <span>{tr("来源")}</span>
+                <select
+                  aria-label={tr("来源")}
+                  value={bucketFilter}
+                  onChange={(e) => setBucketFilter(e.target.value)}
+                >
+                  <option value="">{tr("全部来源")}</option>
+                  {availableBuckets.map((b) => (
+                    <option key={b} value={b}>
+                      {b}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            <label className="music-filter-field">
+              <span>{tr("封面")}</span>
+              <select
+                aria-label={tr("封面")}
+                value={coverFilter}
+                onChange={(e) => setCoverFilter(e.target.value as CoverFilter)}
+              >
+                <option value="">{tr("全部")}</option>
+                <option value="has_cover">{tr("有封面")}</option>
+                <option value="missing_cover">{tr("无封面")}</option>
+              </select>
+            </label>
+            {hasFilters && (
+              <button type="button" className="btn" onClick={resetFilters}>
+                {tr("重置筛选")}
+              </button>
+            )}
+          </div>
+        )}
       {saved && (
         <p role="status" className="notice">
           {typeof saved === "number" ? tr("已同步 {0} 个文件。", saved) : tr.message(saved)}
@@ -641,9 +928,9 @@ function MusicLibraryView({
             </button>
           ))}
         </div>
-      ) : showingGroups && groups.size > 0 ? (
+      ) : showingGroups && sortedGroups.length > 0 ? (
         <div className="album-grid">
-          {Array.from(groups, ([k, items]) => (
+          {sortedGroups.map(([k, items]) => (
             <button
               className="album-card"
               key={k}
@@ -659,7 +946,9 @@ function MusicLibraryView({
               <small>
                 {[
                   tab === "专辑"
-                    ? items[0].albumArtist
+                    ? [items[0].albumArtist, groupYear(items)]
+                        .filter(Boolean)
+                        .join(" · ")
                     : tab === "待整理"
                       ? [
                           items.some((t) => !t.album) &&

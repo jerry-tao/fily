@@ -84,6 +84,22 @@ func TestGroupingReleaseAndDisc(t *testing.T) {
 	require.NotEqual(t, tracks[0].Group, tracks[2].Group)
 	require.Equal(t, 2, tracks[1].Disc)
 	require.Equal(t, "B", tracks[1].Artist)
+
+	// Differing raw date, edition, musicbrainz_albumid, or case/whitespace in the
+	// same folder must not split an album into multiple groups.
+	f1, err := s.file(add("Avril/Under My Skin/01.flac", []byte("a")))
+	require.NoError(t, err)
+	f2, err := s.file(add("Avril/Under My Skin/02.flac", []byte("b")))
+	require.NoError(t, err)
+	t1 := makeRecord(f1, metadata{Tags: map[string]string{
+		"album": "Under My Skin", "album_artist": "Avril Lavigne", "date": "2004",
+	}, Picture: -1}, cueSheet{}, musicNFO{}, "", "").Tracks[0]
+	t2 := makeRecord(f2, metadata{Tags: map[string]string{
+		"album": " under my skin ", "album_artist": "avril lavigne", "date": "2004-05-25",
+		"edition": "Deluxe", "musicbrainz_albumid": "mbid-only-on-one-track",
+	}, Picture: -1}, cueSheet{}, musicNFO{}, "", "").Tracks[0]
+	require.Equal(t, t1.Group, t2.Group)
+
 	p := filepath.Join(t.TempDir(), "lyrics.lrc")
 	require.NoError(t, os.WriteFile(p, []byte{0xff, 0xfe, 'A', 0}, 0600))
 	lyrics, err := readText(p)

@@ -69,3 +69,17 @@ func init() {
 		return err
 	})
 }
+
+// Persist remote music scraper fetch & search responses locally to avoid repeated API calls and rate limits.
+func init() {
+	AddMigrations(2026122703, func(db *sql.DB) error {
+		_, err := db.Exec(`CREATE TABLE IF NOT EXISTS music_scrape_cache (
+ cache_key TEXT PRIMARY KEY,
+ kind TEXT NOT NULL,
+ payload BLOB NOT NULL,
+ expires_at TEXT NOT NULL,
+ updated_at TEXT NOT NULL);
+ CREATE INDEX IF NOT EXISTS idx_music_scrape_cache_expires ON music_scrape_cache(expires_at);`)
+		return err
+	})
+}

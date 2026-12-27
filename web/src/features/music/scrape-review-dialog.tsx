@@ -112,11 +112,13 @@ export function MusicScrapeReviewDialog({ close, onEditEntry }: Props) {
       trackId,
       providerId,
       id,
+      externalIds,
     }: {
       trackId: string;
       providerId: string;
       id: string;
-    }) => confirmMusicScrapeCandidate(trackId, { providerId, id }),
+      externalIds?: Record<string, string>;
+    }) => confirmMusicScrapeCandidate(trackId, { providerId, id, externalIds }),
     onSuccess: async () => {
       setSelected(null);
       setExpandedCandKey(null);
@@ -506,6 +508,7 @@ export function MusicScrapeReviewDialog({ close, onEditEntry }: Props) {
                                     trackId: selected.track.id,
                                     providerId: cand.providerId,
                                     id: cand.id,
+                                    externalIds: cand.externalIds,
                                   })
                                 }
                               >

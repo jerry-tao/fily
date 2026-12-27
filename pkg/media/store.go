@@ -7,6 +7,8 @@ import (
 	"math"
 	"net/url"
 	"path/filepath"
+	"sort"
+	"strings"
 	"time"
 
 	_ "github.com/mattn/go-sqlite3"
@@ -235,14 +237,128 @@ func (s *Service) items(query string, args ...any) ([]Item, error) {
 	}
 	return out, rows.Err()
 }
+// CatalogQuery specifies filtering, sorting, and pagination for media catalog browsing.
+type CatalogQuery struct {
+	Kind     string
+	Search   string
+	Sort     string
+	Genre    string
+	Year     string
+	SourceID int
+	Offset   int
+}
+
+// CatalogFacets returns distinct genres and years available for a media kind.
+type CatalogFacets struct {
+	Genres []string `json:"genres"`
+	Years  []string `json:"years"`
+}
+
 func (s *Service) Catalog(kind, search string, offset int) ([]Item, error) {
-	if kind != "movie" && kind != "show" {
+	return s.CatalogPage(CatalogQuery{Kind: kind, Search: search, Offset: offset})
+}
+
+func (s *Service) CatalogPage(q CatalogQuery) ([]Item, error) {
+	if q.Kind != "movie" && q.Kind != "show" {
 		return nil, errors.New("媒体类型无效")
 	}
-	return s.items(`SELECT data FROM items WHERE kind=? AND (instr(lower(title),lower(?)) OR instr(lower(original),lower(?)) OR instr(lower(path),lower(?)) OR ?='' OR (kind='show' AND EXISTS(
+	if q.Offset < 0 {
+		q.Offset = 0
+	}
+	clauses := []string{"kind=?"}
+	args := []any{q.Kind}
+
+	search := strings.TrimSpace(q.Search)
+	if search != "" {
+		clauses = append(clauses, `(instr(lower(title),lower(?)) OR instr(lower(original),lower(?)) OR instr(lower(path),lower(?)) OR (kind='show' AND EXISTS(
  SELECT 1 FROM items e WHERE e.show_id=items.id AND e.kind='episode' AND
- (instr(lower(e.path),lower(?)) OR instr(lower(e.title),lower(?))))))
- ORDER BY title COLLATE NOCASE,id LIMIT 61 OFFSET ?`, kind, search, search, search, search, search, search, offset)
+ (instr(lower(e.path),lower(?)) OR instr(lower(e.title),lower(?))))))`)
+		args = append(args, search, search, search, search, search)
+	}
+	if genre := strings.TrimSpace(q.Genre); genre != "" {
+		clauses = append(clauses, `EXISTS (SELECT 1 FROM json_each(COALESCE(json_extract(data,'$.genres'),'[]')) WHERE lower(CAST(value AS TEXT))=lower(?))`)
+		args = append(args, genre)
+	}
+	if year := strings.TrimSpace(q.Year); year != "" {
+		if year == "unknown" {
+			clauses = append(clauses, `COALESCE(trim(json_extract(data,'$.year')),'')=''`)
+		} else {
+			clauses = append(clauses, `trim(COALESCE(json_extract(data,'$.year'),''))=?`)
+			args = append(args, year)
+		}
+	}
+	if q.SourceID > 0 {
+		clauses = append(clauses, `source=?`)
+		args = append(args, q.SourceID)
+	}
+
+	var orderBy string
+	switch strings.ToLower(strings.TrimSpace(q.Sort)) {
+	case "title_desc":
+		orderBy = `title COLLATE NOCASE DESC, id DESC`
+	case "added_desc":
+		orderBy = `added_at DESC, title COLLATE NOCASE ASC, id ASC`
+	case "year_desc":
+		orderBy = `CASE WHEN COALESCE(trim(json_extract(data,'$.year')),'')='' THEN 1 ELSE 0 END, trim(json_extract(data,'$.year')) DESC, title COLLATE NOCASE ASC, id ASC`
+	case "year_asc":
+		orderBy = `CASE WHEN COALESCE(trim(json_extract(data,'$.year')),'')='' THEN 1 ELSE 0 END, trim(json_extract(data,'$.year')) ASC, title COLLATE NOCASE ASC, id ASC`
+	case "rating_desc":
+		orderBy = `CASE WHEN CAST(COALESCE(NULLIF(trim(json_extract(data,'$.rating')),''),'0') AS REAL) <= 0 THEN 1 ELSE 0 END, CAST(COALESCE(NULLIF(trim(json_extract(data,'$.rating')),''),'0') AS REAL) DESC, title COLLATE NOCASE ASC, id ASC`
+	default:
+		orderBy = `title COLLATE NOCASE ASC, id ASC`
+	}
+
+	args = append(args, q.Offset)
+	sqlQuery := `SELECT data FROM items WHERE ` + strings.Join(clauses, " AND ") + ` ORDER BY ` + orderBy + ` LIMIT 61 OFFSET ?`
+	return s.items(sqlQuery, args...)
+}
+
+func (s *Service) Facets(kind string) (CatalogFacets, error) {
+	if kind != "movie" && kind != "show" {
+		return CatalogFacets{}, errors.New("媒体类型无效")
+	}
+	out := CatalogFacets{Genres: []string{}, Years: []string{}}
+	rows, err := s.db.Query(`SELECT DISTINCT trim(CAST(je.value AS TEXT)) AS g
+ FROM items, json_each(COALESCE(json_extract(items.data,'$.genres'),'[]')) je
+ WHERE items.kind=? AND trim(CAST(je.value AS TEXT))<>''`, kind)
+	if err != nil {
+		return out, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var g string
+		if err := rows.Scan(&g); err != nil {
+			return out, err
+		}
+		out.Genres = append(out.Genres, g)
+	}
+	if err := rows.Err(); err != nil {
+		return out, err
+	}
+	sort.Slice(out.Genres, func(i, j int) bool {
+		return strings.ToLower(out.Genres[i]) < strings.ToLower(out.Genres[j])
+	})
+
+	yRows, err := s.db.Query(`SELECT DISTINCT trim(COALESCE(json_extract(data,'$.year'),'')) AS y
+ FROM items WHERE kind=? AND trim(COALESCE(json_extract(data,'$.year'),''))<>''`, kind)
+	if err != nil {
+		return out, err
+	}
+	defer yRows.Close()
+	for yRows.Next() {
+		var y string
+		if err := yRows.Scan(&y); err != nil {
+			return out, err
+		}
+		out.Years = append(out.Years, y)
+	}
+	if err := yRows.Err(); err != nil {
+		return out, err
+	}
+	sort.Slice(out.Years, func(i, j int) bool {
+		return out.Years[i] > out.Years[j]
+	})
+	return out, nil
 }
 func (s *Service) item(id string) (Item, error) {
 	return readItem(s.db.QueryRow("SELECT data FROM items WHERE id=?", id))

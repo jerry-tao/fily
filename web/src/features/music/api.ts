@@ -444,7 +444,7 @@ export function triggerMusicAutoScrape(mode: "missing" | "retry" | "failed" = "m
 
 export function confirmMusicScrapeCandidate(
   trackId: string,
-  body: { providerId: string; id: string },
+  body: { providerId: string; id: string; externalIds?: Record<string, string> },
 ) {
   return request<{ ok: boolean }>(
     "/api/music/scrape/queue/" + encodeURIComponent(trackId) + "/confirm",

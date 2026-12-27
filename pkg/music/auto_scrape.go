@@ -106,8 +106,9 @@ type TriggerAutoScrapeRequest struct {
 
 // ConfirmScrapeCandidateRequest confirms a cached candidate for an album or track.
 type ConfirmScrapeCandidateRequest struct {
-	ProviderID string `json:"providerId"`
-	ID         string `json:"id"`
+	ProviderID  string              `json:"providerId"`
+	ID          string              `json:"id"`
+	ExternalIDs scraper.ExternalIDs `json:"externalIds,omitempty"`
 }
 
 // albumDirOf collapses multi-disc subdirectories (CD1, Disc 2, CD, etc.) into
@@ -411,6 +412,9 @@ func (s *Service) runAutoScrapePass(ctx context.Context) {
 
 	units := groupScrapeUnits(lib.Tracks)
 	now := time.Now().UTC()
+	if s.store != nil {
+		_ = s.store.PruneExpiredScrapeCache(ctx, now)
+	}
 	var matched, ambiguous, unmatched, failed, processed int
 	var run *db.TaskRun
 	ensureRun := func() {
@@ -1146,7 +1150,7 @@ func (s *Service) ConfirmScrapeCandidate(ctx context.Context, account int, track
 			for _, u := range groupScrapeUnits(lib.Tracks) {
 				if u.isAlbum && u.rep.Bucket == f.bucket.Name && u.albumDir == dir {
 					u.rep.ID = trackID
-					return s.applyCandidateToAlbum(ctx, account, u, req.ProviderID, req.ID, nil, ScrapeStatusLocked, "")
+					return s.applyCandidateToAlbum(ctx, account, u, req.ProviderID, req.ID, req.ExternalIDs, ScrapeStatusLocked, "")
 				}
 			}
 		}
@@ -1155,9 +1159,9 @@ func (s *Service) ConfirmScrapeCandidate(ctx context.Context, account int, track
 			isAlbum:  true,
 			rep:      Track{ID: trackID, FileID: fid, Bucket: f.bucket.Name, Path: f.row.Path},
 			tracks:   []Track{{ID: trackID, FileID: fid, Bucket: f.bucket.Name, Path: f.row.Path}},
-		}, req.ProviderID, req.ID, nil, ScrapeStatusLocked, "")
+		}, req.ProviderID, req.ID, req.ExternalIDs, ScrapeStatusLocked, "")
 	}
-	return s.applyCandidateToTrack(ctx, account, trackID, req.ProviderID, req.ID, nil, ScrapeStatusLocked, "")
+	return s.applyCandidateToTrack(ctx, account, trackID, req.ProviderID, req.ID, req.ExternalIDs, ScrapeStatusLocked, "")
 }
 
 // DismissScrapeReview removes an album or track from the review queue and locks it against auto-scraping.

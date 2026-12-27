@@ -474,3 +474,52 @@ func TestMediaHomeRecentAndPlaybackHistory(t *testing.T) {
 	require.Equal(t, float64(600), detail.History.Position)
 	require.Equal(t, float64(7200), detail.History.Duration)
 }
+
+func TestCatalogPageSortFilterAndFacets(t *testing.T) {
+	s, _ := testService(t)
+	root := t.TempDir()
+	put(t, root, "Alpha/Alpha.mkv", "a")
+	put(t, root, "Alpha/Alpha.nfo", `<movie><title>Alpha</title><year>2020</year><rating>7.5</rating><genre>Sci-Fi</genre><genre>Action</genre></movie>`)
+	put(t, root, "Beta/Beta.mkv", "b")
+	put(t, root, "Beta/Beta.nfo", `<movie><title>Beta</title><year>2024</year><rating>9.1</rating><genre>Drama</genre></movie>`)
+	put(t, root, "Gamma/Gamma.mkv", "c")
+	put(t, root, "Gamma/Gamma.nfo", `<movie><title>Gamma</title><year>2018</year><rating>8.2</rating><genre>Sci-Fi</genre></movie>`)
+
+	t1 := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
+	t2 := time.Date(2025, 2, 1, 0, 0, 0, 0, time.UTC)
+	t3 := time.Date(2025, 3, 1, 0, 0, 0, 0, time.UTC)
+	require.NoError(t, os.Chtimes(filepath.Join(root, "Alpha/Alpha.mkv"), t1, t1))
+	require.NoError(t, os.Chtimes(filepath.Join(root, "Beta/Beta.mkv"), t2, t2))
+	require.NoError(t, os.Chtimes(filepath.Join(root, "Gamma/Gamma.mkv"), t3, t3))
+
+	srcID := legacySource(t, s, Source{Name: "Movies", Kind: "movie", Path: root})
+	waitScan(t, s, srcID, "", "ready")
+
+	facets, err := s.Facets("movie")
+	require.NoError(t, err)
+	require.Equal(t, []string{"Action", "Drama", "Sci-Fi"}, facets.Genres)
+	require.Equal(t, []string{"2024", "2020", "2018"}, facets.Years)
+
+	byYearDesc, err := s.CatalogPage(CatalogQuery{Kind: "movie", Sort: "year_desc"})
+	require.NoError(t, err)
+	require.Len(t, byYearDesc, 3)
+	require.Equal(t, []string{"Beta", "Alpha", "Gamma"}, []string{byYearDesc[0].Title, byYearDesc[1].Title, byYearDesc[2].Title})
+
+	byRatingDesc, err := s.CatalogPage(CatalogQuery{Kind: "movie", Sort: "rating_desc"})
+	require.NoError(t, err)
+	require.Equal(t, []string{"Beta", "Gamma", "Alpha"}, []string{byRatingDesc[0].Title, byRatingDesc[1].Title, byRatingDesc[2].Title})
+
+	byAddedDesc, err := s.CatalogPage(CatalogQuery{Kind: "movie", Sort: "added_desc"})
+	require.NoError(t, err)
+	require.Equal(t, []string{"Gamma", "Beta", "Alpha"}, []string{byAddedDesc[0].Title, byAddedDesc[1].Title, byAddedDesc[2].Title})
+
+	byGenre, err := s.CatalogPage(CatalogQuery{Kind: "movie", Genre: "Sci-Fi", Sort: "year_asc"})
+	require.NoError(t, err)
+	require.Len(t, byGenre, 2)
+	require.Equal(t, []string{"Gamma", "Alpha"}, []string{byGenre[0].Title, byGenre[1].Title})
+
+	byYear, err := s.CatalogPage(CatalogQuery{Kind: "movie", Year: "2024", SourceID: srcID})
+	require.NoError(t, err)
+	require.Len(t, byYear, 1)
+	require.Equal(t, "Beta", byYear[0].Title)
+}

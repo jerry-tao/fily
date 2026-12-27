@@ -82,17 +82,35 @@ func NewMediaAPIWithTickets(s *media.Service, indexing func(int) bool, tickets *
 	m.HandleFunc("GET /catalog", func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
 		offset, _ := strconv.Atoi(q.Get("offset"))
+		sourceID, _ := strconv.Atoi(q.Get("sourceId"))
 		kind := q.Get("kind")
 		if offset < 0 || (kind != "movie" && kind != "show") {
 			ErrorResponse(ErrInvalidParam, w)
 			return
 		}
-		rows, err := s.Catalog(kind, q.Get("q"), offset)
+		rows, err := s.CatalogPage(media.CatalogQuery{
+			Kind:     kind,
+			Search:   q.Get("q"),
+			Sort:     q.Get("sort"),
+			Genre:    q.Get("genre"),
+			Year:     q.Get("year"),
+			SourceID: sourceID,
+			Offset:   offset,
+		})
 		more := len(rows) > 60
 		if more {
 			rows = rows[:60]
 		}
 		mediaResult(w, map[string]any{"items": rows, "more": more}, err)
+	})
+	m.HandleFunc("GET /facets", func(w http.ResponseWriter, r *http.Request) {
+		kind := r.URL.Query().Get("kind")
+		if kind != "movie" && kind != "show" {
+			ErrorResponse(ErrInvalidParam, w)
+			return
+		}
+		facets, err := s.Facets(kind)
+		mediaResult(w, facets, err)
 	})
 	m.HandleFunc("GET /scrape/providers", func(w http.ResponseWriter, r *http.Request) {
 		mediaResult(w, s.ScraperProviders(), nil)

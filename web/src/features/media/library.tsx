@@ -23,6 +23,18 @@ import {
 import { MediaScrapeReviewDialog } from "./scrape-review-dialog";
 
 type MediaTab = "home" | "movie" | "show";
+type MediaSort =
+  | "title"
+  | "title_desc"
+  | "added_desc"
+  | "year_desc"
+  | "year_asc"
+  | "rating_desc";
+
+type MediaFacets = {
+  genres: string[];
+  years: string[];
+};
 
 function formatClock(seconds: number) {
   const total = Math.max(0, Math.floor(seconds));
@@ -74,6 +86,10 @@ export function MediaLibrary() {
   const tr = useTranslation();
   const [tab, setTab] = useState<MediaTab>("home");
   const [search, setSearch] = useState("");
+  const [sort, setSort] = useState<MediaSort>("title");
+  const [genre, setGenre] = useState("");
+  const [year, setYear] = useState("");
+  const [sourceId, setSourceId] = useState("");
   const [offset, setOffset] = useState(0);
   const [reviewOpen, setReviewOpen] = useState(false);
   const sources = useQuery(sourcesQuery);
@@ -96,17 +112,52 @@ export function MediaLibrary() {
     staleTime: 0,
     queryFn: ({ signal }) => request<MediaHome>(base + "/home", { signal }),
   });
-  const catalog = useQuery({
-    queryKey: ["media", "catalog", tab, search, offset, revision],
+  const facets = useQuery({
+    queryKey: ["media", "facets", tab, revision],
     enabled: !sources.isPending && tab !== "home",
     queryFn: ({ signal }) =>
-      request<{ items: MediaItem[]; more: boolean }>(
-        base +
-          "/catalog?" +
-          new URLSearchParams({ kind: tab, q: search, offset: String(offset) }),
+      request<MediaFacets>(
+        base + "/facets?" + new URLSearchParams({ kind: tab }),
         { signal },
       ),
   });
+  const catalog = useQuery({
+    queryKey: [
+      "media",
+      "catalog",
+      tab,
+      search,
+      sort,
+      genre,
+      year,
+      sourceId,
+      offset,
+      revision,
+    ],
+    enabled: !sources.isPending && tab !== "home",
+    queryFn: ({ signal }) => {
+      const params = new URLSearchParams({
+        kind: tab,
+        q: search,
+        sort,
+        offset: String(offset),
+      });
+      if (genre) params.set("genre", genre);
+      if (year) params.set("year", year);
+      if (sourceId) params.set("sourceId", sourceId);
+      return request<{ items: MediaItem[]; more: boolean }>(
+        base + "/catalog?" + params,
+        { signal },
+      );
+    },
+  });
+  const hasFilters = Boolean(genre || year || sourceId);
+  const resetFilters = () => {
+    setGenre("");
+    setYear("");
+    setSourceId("");
+    setOffset(0);
+  };
   return (
     <>
       <PageHeading
@@ -151,6 +202,9 @@ export function MediaLibrary() {
               key={value}
               onClick={() => {
                 setOffset(0);
+                setGenre("");
+                setYear("");
+                setSourceId("");
                 setTab(value);
               }}
             >
@@ -171,6 +225,94 @@ export function MediaLibrary() {
           />
         )}
       </div>
+      {tab !== "home" && (
+        <div className="media-filters">
+          <label className="media-filter-field">
+            <span>{tr("排序")}</span>
+            <select
+              aria-label={tr("排序")}
+              value={sort}
+              onChange={(e) => {
+                setOffset(0);
+                setSort(e.target.value as MediaSort);
+              }}
+            >
+              <option value="title">{tr("片名 A–Z")}</option>
+              <option value="title_desc">{tr("片名 Z–A")}</option>
+              <option value="added_desc">{tr("最近新增")}</option>
+              <option value="year_desc">{tr("年份（新到旧）")}</option>
+              <option value="year_asc">{tr("年份（旧到新）")}</option>
+              <option value="rating_desc">{tr("评分（高到低）")}</option>
+            </select>
+          </label>
+          {(facets.data?.genres.length ?? 0) > 0 && (
+            <label className="media-filter-field">
+              <span>{tr("类型")}</span>
+              <select
+                aria-label={tr("类型")}
+                value={genre}
+                onChange={(e) => {
+                  setOffset(0);
+                  setGenre(e.target.value);
+                }}
+              >
+                <option value="">{tr("全部类型")}</option>
+                {facets.data!.genres.map((g) => (
+                  <option key={g} value={g}>
+                    {g}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          {(facets.data?.years.length ?? 0) > 0 && (
+            <label className="media-filter-field">
+              <span>{tr("年份")}</span>
+              <select
+                aria-label={tr("年份")}
+                value={year}
+                onChange={(e) => {
+                  setOffset(0);
+                  setYear(e.target.value);
+                }}
+              >
+                <option value="">{tr("全部年份")}</option>
+                {facets.data!.years.map((y) => (
+                  <option key={y} value={y}>
+                    {y}
+                  </option>
+                ))}
+                <option value="unknown">{tr("未知年份")}</option>
+              </select>
+            </label>
+          )}
+          {(selected?.length ?? 0) > 1 && (
+            <label className="media-filter-field">
+              <span>{tr("来源")}</span>
+              <select
+                aria-label={tr("来源")}
+                value={sourceId}
+                onChange={(e) => {
+                  setOffset(0);
+                  setSourceId(e.target.value);
+                }}
+              >
+                <option value="">{tr("全部来源")}</option>
+                {selected!.map((s) => (
+                  <option key={s.id} value={String(s.id)}>
+                    {s.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          {hasFilters && (
+            <button type="button" className="btn" onClick={resetFilters}>
+              {tr("重置筛选")}
+            </button>
+          )}
+        </div>
+      )}
       {scanning && (
         <p role="status" className="media-scan-status">
           {tr("正在后台扫描，完成后会自动更新。")}
@@ -275,6 +417,9 @@ export function MediaLibrary() {
               <small>
                 {[
                   item.year,
+                  item.rating && Number(item.rating) > 0
+                    ? `★ ${item.rating}`
+                    : "",
                   sources.data?.find((s) => s.id === item.sourceId)?.name,
                 ]
                   .filter(Boolean)
@@ -286,11 +431,21 @@ export function MediaLibrary() {
       ) : scanning ? null : (
         <div className="empty">
           <Film />
-          <h3>{search ? tr("没有匹配的影片") : tr("片库中暂无条目")}</h3>
-          {!search && (
-            <Link className="btn" href="/settings/media">
-              {tr("查看媒体来源")}
-            </Link>
+          <h3>
+            {search || hasFilters
+              ? tr("没有匹配的影片")
+              : tr("片库中暂无条目")}
+          </h3>
+          {hasFilters ? (
+            <button type="button" className="btn" onClick={resetFilters}>
+              {tr("重置筛选")}
+            </button>
+          ) : (
+            !search && (
+              <Link className="btn" href="/settings/media">
+                {tr("查看媒体来源")}
+              </Link>
+            )
           )}
         </div>
       )}

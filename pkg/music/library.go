@@ -275,7 +275,12 @@ func makeRecord(f sourceFile, m metadata, cue cueSheet, nfo musicNFO, cover, lyr
 	}
 	effYear := nfoValue(nfo.Year, tagValue(m, "year"))
 	effGenre := nfoValue(nfo.Genre, tagValue(m, "genre"))
-	group := first(tags["musicbrainz_albumid"], strings.Join([]string{strconv.Itoa(f.bucket.ID), dir, artist, album, tags["edition"], tags["date"]}, " | "))
+	group := strings.Join([]string{
+		strconv.Itoa(f.bucket.ID),
+		dir,
+		strings.ToLower(strings.TrimSpace(artist)),
+		strings.ToLower(strings.TrimSpace(album)),
+	}, " | ")
 	effTitle := nfoValue(fileNFO.Title, tags["title"])
 	effArtist := nfoValue(fileNFO.Artist, tags["artist"])
 	effNumber := ordinal(nfoValue(fileNFO.TrackNumber, first(tags["track"], tags["tracknumber"])))
@@ -489,7 +494,7 @@ func (s *Service) Library(ctx context.Context) (Library, error) {
 
 // Bump this when derived tracks change, including generated CUE titles and NFO overrides.
 func indexStamp(version, cue, nfo, cover, lyrics string) string {
-	return digest(strings.Join([]string{"tracks-v3", version, cue, nfo, cover, lyrics}, "\x00"))
+	return digest(strings.Join([]string{"tracks-v4", version, cue, nfo, cover, lyrics}, "\x00"))
 }
 
 func AudioExtensions() []string {

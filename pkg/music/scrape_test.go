@@ -4,7 +4,9 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/jerry-tao/fily/pkg/db"
 	"github.com/jerry-tao/fily/pkg/scraper"
@@ -197,5 +199,82 @@ func TestAlbumDirOfAndFolderGrouping(t *testing.T) {
 	}
 	if albumUnits != 3 || trackUnits != 1 {
 		t.Fatalf("expected 3 album units and 1 track unit, got %d album / %d track", albumUnits, trackUnits)
+	}
+}
+
+func TestScrapePersistentCacheHitAndExpiry(t *testing.T) {
+	var searchCalls atomic.Int32
+	var fetchCalls atomic.Int32
+	client := mockHTTPClient(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/release":
+			searchCalls.Add(1)
+			w.Write([]byte(`{"releases":[{"id":"rel-cache","title":"七里香","score":100,"date":"2004-08-03","artist-credit":[{"name":"周杰伦"}]}]}`))
+		case "/release/rel-cache":
+			fetchCalls.Add(1)
+			w.Write([]byte(`{"id":"rel-cache","title":"七里香","date":"2004-08-03","artist-credit":[{"name":"周杰伦"}],"media":[{"position":1,"tracks":[{"position":1,"title":"我的地盘","recording":{"id":"r1"}}]}]}`))
+		default:
+			http.NotFound(w, r)
+		}
+	})
+
+	database, err := db.Initialize(":memory:")
+	if err != nil {
+		t.Fatalf("db.Initialize: %v", err)
+	}
+	defer database.Close()
+
+	newSvc := func() *Service {
+		s := New(t.TempDir(), database)
+		reg := scraper.NewRegistry()
+		if err := reg.Register(musicbrainz.New(musicbrainz.Options{BaseURL: "https://mock.mb", HTTPClient: client, MinInterval: 0})); err != nil {
+			t.Fatalf("register: %v", err)
+		}
+		s.SetScrapers(reg)
+		return s
+	}
+
+	ctx := context.Background()
+	s1 := newSvc()
+
+	// First search & fetch hit remote once each.
+	res1, err := s1.ScrapeSearch(ctx, ScrapeSearchRequest{Kind: scraper.KindAlbum, Album: "七里香", AlbumArtist: "周杰伦"})
+	if err != nil || len(res1.Candidates) != 1 {
+		t.Fatalf("first ScrapeSearch failed: %v, %+v", err, res1)
+	}
+	meta1, err := s1.ScrapeFetch(ctx, ScrapeFetchRequest{ProviderID: musicbrainz.ProviderID, ID: "rel-cache", Kind: scraper.KindAlbum})
+	if err != nil || meta1.Album != "七里香" || len(meta1.Tracks) != 1 {
+		t.Fatalf("first ScrapeFetch failed: %v, %+v", err, meta1)
+	}
+	if searchCalls.Load() != 1 || fetchCalls.Load() != 1 {
+		t.Fatalf("expected 1 search and 1 fetch call, got %d / %d", searchCalls.Load(), fetchCalls.Load())
+	}
+
+	// Second call on a brand-new Service instance (simulating restart) must hit SQLite cache with 0 remote calls.
+	s2 := newSvc()
+	res2, err := s2.ScrapeSearch(ctx, ScrapeSearchRequest{Kind: scraper.KindAlbum, Album: "七里香", AlbumArtist: "周杰伦"})
+	if err != nil || len(res2.Candidates) != 1 || res2.Candidates[0].ID != "rel-cache" {
+		t.Fatalf("cached ScrapeSearch failed: %v, %+v", err, res2)
+	}
+	meta2, err := s2.ScrapeFetch(ctx, ScrapeFetchRequest{ProviderID: musicbrainz.ProviderID, ID: "rel-cache", Kind: scraper.KindAlbum})
+	if err != nil || meta2.Album != "七里香" || len(meta2.Tracks) != 1 || meta2.Tracks[0].Title != "我的地盘" {
+		t.Fatalf("cached ScrapeFetch failed: %v, %+v", err, meta2)
+	}
+	if searchCalls.Load() != 1 || fetchCalls.Load() != 1 {
+		t.Fatalf("expected 0 additional remote calls on cache hit, got %d / %d", searchCalls.Load(), fetchCalls.Load())
+	}
+
+	// Expire fetch cache entry and verify prune + re-fetch.
+	fetchKey := scrapeFetchCacheKey(musicbrainz.ProviderID, scraper.KindAlbum, "rel-cache", nil)
+	if err := database.Music().PutScrapeCache(ctx, fetchKey, "fetch", []byte(`{}`), time.Now().UTC().Add(-time.Minute)); err != nil {
+		t.Fatalf("PutScrapeCache expired: %v", err)
+	}
+	meta3, err := s2.ScrapeFetch(ctx, ScrapeFetchRequest{ProviderID: musicbrainz.ProviderID, ID: "rel-cache", Kind: scraper.KindAlbum})
+	if err != nil || meta3.Album != "七里香" {
+		t.Fatalf("re-fetch after expiry failed: %v, %+v", err, meta3)
+	}
+	if fetchCalls.Load() != 2 {
+		t.Fatalf("expected 2 fetch calls after expiry, got %d", fetchCalls.Load())
 	}
 }

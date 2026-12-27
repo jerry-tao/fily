@@ -57,6 +57,29 @@
   background: var(--sidebar);
   color: white;
 }
+.music-filters {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  margin: -6px 0 16px;
+}
+.music-filter-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.music-filter-field select {
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  padding: 6px 10px;
+  font-size: 13px;
+  color: var(--ink);
+  background: white;
+  max-width: 100%;
+}
 .collection-heading {
   margin: 22px 0 15px;
   flex-wrap: wrap;

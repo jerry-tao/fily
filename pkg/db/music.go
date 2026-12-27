@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"time"
 
 	sq "github.com/Masterminds/squirrel"
 	"github.com/jmoiron/sqlx"
@@ -494,5 +495,42 @@ func (s *MusicStore) DeleteArtistAlias(ctx context.Context, aliasKey string) err
 
 func (s *MusicStore) DeleteArtistCanonical(ctx context.Context, canonicalName string) error {
 	_, err := s.db.ExecContext(ctx, `DELETE FROM music_artist_aliases WHERE canonical_name=?`, canonicalName)
+	return err
+}
+
+// GetScrapeCache returns a non-expired cached scraper payload by key.
+func (s *MusicStore) GetScrapeCache(ctx context.Context, key string, now time.Time) ([]byte, bool, error) {
+	var row struct {
+		Payload   []byte `db:"payload"`
+		ExpiresAt string `db:"expires_at"`
+	}
+	err := s.db.GetContext(ctx, &row, `SELECT payload, expires_at FROM music_scrape_cache WHERE cache_key=?`, key)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	exp, err := time.Parse(time.RFC3339, row.ExpiresAt)
+	if err != nil || !exp.After(now.UTC()) {
+		return nil, false, nil
+	}
+	return row.Payload, true, nil
+}
+
+// PutScrapeCache upserts a cached scraper payload with an expiration timestamp.
+func (s *MusicStore) PutScrapeCache(ctx context.Context, key, kind string, payload []byte, expiresAt time.Time) error {
+	nowStr := time.Now().UTC().Format(time.RFC3339)
+	expStr := expiresAt.UTC().Format(time.RFC3339)
+	_, err := s.db.ExecContext(ctx, `INSERT INTO music_scrape_cache(cache_key,kind,payload,expires_at,updated_at)
+ VALUES(?,?,?,?,?)
+ ON CONFLICT(cache_key) DO UPDATE SET kind=excluded.kind,payload=excluded.payload,expires_at=excluded.expires_at,updated_at=excluded.updated_at`,
+		key, kind, payload, expStr, nowStr)
+	return err
+}
+
+// PruneExpiredScrapeCache removes expired entries from music_scrape_cache.
+func (s *MusicStore) PruneExpiredScrapeCache(ctx context.Context, now time.Time) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM music_scrape_cache WHERE expires_at <= ?`, now.UTC().Format(time.RFC3339))
 	return err
 }

@@ -2,9 +2,12 @@ package music
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"math"
 	"net/http"
@@ -25,9 +28,11 @@ import (
 )
 
 const (
-	maxLyricsSize = 2 << 20
-	maxCoverSize  = 10 << 20
-	lyricsDirName = "lyrics"
+	maxLyricsSize        = 2 << 20
+	maxCoverSize         = 10 << 20
+	lyricsDirName        = "lyrics"
+	scrapeFetchCacheTTL  = 7 * 24 * time.Hour
+	scrapeSearchCacheTTL = 24 * time.Hour
 )
 
 var invalidFileChars = regexp.MustCompile(`[<>:"/\\|?*\x00-\x1f]`)
@@ -273,9 +278,21 @@ func (s *Service) ScrapeSearch(ctx context.Context, req ScrapeSearchRequest) (Sc
 		Query:      q,
 		Candidates: []scraper.Candidate{},
 	}
+	now := time.Now().UTC()
 	for _, p := range searchers {
 		if ctx.Err() != nil {
 			return res, ctx.Err()
+		}
+		provID := p.Info().ID
+		cacheKey := scrapeSearchCacheKey(provID, q)
+		if s.store != nil {
+			if raw, ok, err := s.store.GetScrapeCache(ctx, cacheKey, now); err == nil && ok {
+				var cached []scraper.Candidate
+				if json.Unmarshal(raw, &cached) == nil {
+					res.Candidates = append(res.Candidates, cached...)
+					continue
+				}
+			}
 		}
 		items, err := p.Search(ctx, q)
 		if err != nil {
@@ -285,17 +302,53 @@ func (s *Service) ScrapeSearch(ctx context.Context, req ScrapeSearchRequest) (Sc
 			if res.Errors == nil {
 				res.Errors = map[string]string{}
 			}
-			res.Errors[p.Info().ID] = err.Error()
+			res.Errors[provID] = err.Error()
 			continue
+		}
+		if s.store != nil && len(items) > 0 {
+			if raw, err := json.Marshal(items); err == nil {
+				_ = s.store.PutScrapeCache(ctx, cacheKey, "search", raw, now.Add(scrapeSearchCacheTTL))
+			}
 		}
 		res.Candidates = append(res.Candidates, items...)
 	}
 	return res, nil
 }
 
-// ScrapeFetch retrieves full normalized music metadata for a selected candidate.
+func scrapeSearchCacheKey(providerID string, q scraper.SearchQuery) string {
+	raw := fmt.Sprintf("%s|%s|%s|%s|%s|%s|%d",
+		strings.ToLower(strings.TrimSpace(providerID)),
+		q.Kind,
+		strings.ToLower(strings.TrimSpace(q.Title)),
+		strings.ToLower(strings.TrimSpace(q.Artist)),
+		strings.ToLower(strings.TrimSpace(q.Album)),
+		strings.ToLower(strings.TrimSpace(q.AlbumArtist)),
+		q.DurationSec,
+	)
+	sum := sha256.Sum256([]byte(raw))
+	return fmt.Sprintf("search:%s:%s:%s", strings.ToLower(strings.TrimSpace(providerID)), q.Kind, hex.EncodeToString(sum[:16]))
+}
+
+func scrapeFetchCacheKey(providerID string, kind scraper.Kind, id string, extIDs scraper.ExternalIDs) string {
+	base := fmt.Sprintf("fetch:%s:%s:%s",
+		strings.ToLower(strings.TrimSpace(providerID)),
+		kind,
+		strings.TrimSpace(id),
+	)
+	if kind == scraper.KindTrack {
+		if rel := strings.TrimSpace(extIDs.Get("musicbrainz_release")); rel != "" {
+			return base + ":rel=" + rel
+		}
+	}
+	return base
+}
+
+// ScrapeFetch retrieves full normalized music metadata for a selected candidate,
+// serving from the persistent local cache when available (7-day TTL).
 func (s *Service) ScrapeFetch(ctx context.Context, req ScrapeFetchRequest) (*scraper.MusicMetadata, error) {
-	if strings.TrimSpace(req.ProviderID) == "" || strings.TrimSpace(req.ID) == "" {
+	providerID := strings.TrimSpace(req.ProviderID)
+	id := strings.TrimSpace(req.ID)
+	if providerID == "" || id == "" {
 		return nil, errors.New("缺少刮削源或条目 ID")
 	}
 	kind := req.Kind
@@ -305,7 +358,7 @@ func (s *Service) ScrapeFetch(ctx context.Context, req ScrapeFetchRequest) (*scr
 	if !kind.IsMusic() {
 		return nil, errors.New("不支持的音乐刮削类型")
 	}
-	p, err := s.scraperRegistry().Get(req.ProviderID)
+	p, err := s.scraperRegistry().Get(providerID)
 	if err != nil {
 		return nil, errors.New("未找到指定的刮削源")
 	}
@@ -313,11 +366,37 @@ func (s *Service) ScrapeFetch(ctx context.Context, req ScrapeFetchRequest) (*scr
 	if !ok {
 		return nil, errors.New("该刮削源不支持拉取音乐详情")
 	}
-	return mp.FetchMusic(ctx, scraper.LookupRequest{
+
+	now := time.Now().UTC()
+	cacheKey := scrapeFetchCacheKey(providerID, kind, id, req.ExternalIDs)
+	if s.store != nil {
+		if raw, hit, err := s.store.GetScrapeCache(ctx, cacheKey, now); err == nil && hit {
+			var cached scraper.MusicMetadata
+			if json.Unmarshal(raw, &cached) == nil {
+				return &cached, nil
+			}
+		}
+	}
+
+	meta, err := mp.FetchMusic(ctx, scraper.LookupRequest{
 		Kind:        kind,
-		ID:          req.ID,
+		ID:          id,
 		ExternalIDs: req.ExternalIDs,
 	})
+	if err != nil {
+		return nil, err
+	}
+	if s.store != nil && meta != nil {
+		if raw, mErr := json.Marshal(meta); mErr == nil {
+			exp := now.Add(scrapeFetchCacheTTL)
+			_ = s.store.PutScrapeCache(ctx, cacheKey, "fetch", raw, exp)
+			baseKey := scrapeFetchCacheKey(providerID, kind, id, nil)
+			if baseKey != cacheKey {
+				_ = s.store.PutScrapeCache(ctx, baseKey, "fetch", raw, exp)
+			}
+		}
+	}
+	return meta, nil
 }
 
 // FetchLyrics queries lyrics providers for a track and optionally writes a sidecar .lrc file.
