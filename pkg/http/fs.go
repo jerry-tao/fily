@@ -20,17 +20,28 @@ import (
 	"github.com/jerry-tao/fily/pkg/fs"
 	"github.com/jerry-tao/fily/pkg/log"
 	"github.com/jerry-tao/fily/pkg/video"
+	"github.com/zeebo/xxh3"
 )
 
 func NewFileService(fs fs.FileSystem) *FileService {
-	return &FileService{fs: fs, transfers: NewFileTransferManager()}
+	return NewFileServiceWithTickets(fs, NewMediaTicketStore())
+}
+
+func NewFileServiceWithTickets(fs fs.FileSystem, tickets *MediaTicketStore) *FileService {
+	if tickets == nil {
+		tickets = NewMediaTicketStore()
+	}
+	return &FileService{fs: fs, transfers: NewFileTransferManager(), tickets: tickets}
 }
 
 type FileService struct {
 	fs        fs.FileSystem
 	transfers *FileTransferManager
+	tickets   *MediaTicketStore
 	vsOnce    sync.Once
 	vs        *video.Service
+	remuxOnce sync.Once
+	remux     *video.RemuxManager
 }
 
 func (s *FileService) Transfers() *FileTransferManager {
@@ -113,7 +124,11 @@ func (s *FileService) GetFile(writer http.ResponseWriter, request *http.Request)
 }
 
 func (s *FileService) PostFile(writer http.ResponseWriter, request *http.Request) {
-	s = &FileService{fs: fs.WithActor(s.fs, fileActor(request, "web")), transfers: s.transfers}
+	if request.URL.Query().Get("preview") == "play-ticket" {
+		s.servePreviewPlayTicket(writer, request)
+		return
+	}
+	s = &FileService{fs: fs.WithActor(s.fs, fileActor(request, "web")), transfers: s.transfers, tickets: s.tickets}
 	// If it's dir, we used query param to create dir.
 	q := request.URL.Query()
 	isCopy := q.Has("copy")
@@ -408,19 +423,27 @@ func (s *FileService) handleUpload(request *http.Request, writer http.ResponseWr
 		return
 	}
 
-	checksumStr := request.Header.Get("Content-Checksum")
-	if checksumStr != "" {
-		checksum, err := hex.DecodeString(checksumStr)
-		if err != nil {
-			log.Error(err.Error())
+	committed := false
+	defer func() {
+		if !committed {
+			_ = fs.DiscardFile(targetFile)
 		}
+	}()
 
-		targetFile.SetChecksum(checksum)
+	var expectedChecksum []byte
+	checksumStr := strings.TrimSpace(request.Header.Get("Content-Checksum"))
+	if checksumStr != "" {
+		decoded, err := hex.DecodeString(checksumStr)
+		if err != nil || len(decoded) != 8 {
+			http.Error(writer, "Invalid Content-Checksum", http.StatusBadRequest)
+			return
+		}
+		expectedChecksum = decoded
 	}
 
-	size, err := targetFile.ReadFrom(part)
+	hasher := xxh3.New()
+	size, err := targetFile.ReadFrom(io.TeeReader(part, hasher))
 	if err != nil {
-		_ = targetFile.Close()
 		log.Error(err)
 		if errors.Is(err, io.ErrUnexpectedEOF) {
 			http.Error(writer, "Incomplete upload", http.StatusBadRequest)
@@ -429,7 +452,14 @@ func (s *FileService) handleUpload(request *http.Request, writer http.ResponseWr
 		writer.WriteHeader(http.StatusInternalServerError)
 		return
 	}
+	actualChecksum := hasher.Sum(nil)
+	if len(expectedChecksum) > 0 && !strings.EqualFold(hex.EncodeToString(expectedChecksum), hex.EncodeToString(actualChecksum)) {
+		http.Error(writer, "Checksum mismatch", http.StatusBadRequest)
+		return
+	}
+	targetFile.SetChecksum(actualChecksum)
 	targetFile.SetSize(size)
+	committed = true
 	if err = targetFile.Close(); errors.Is(err, os.ErrExist) {
 		writer.WriteHeader(http.StatusConflict)
 		return

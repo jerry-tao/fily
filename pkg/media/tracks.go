@@ -94,7 +94,11 @@ func runTrackToolWithTimeout(ctx context.Context, file *os.File, tool string, be
 // Match only sibling subtitle files with the video's stem and an optional
 // language or edition suffix. Opaque IDs are resolved afresh at read time.
 func sidecars(file *os.File) ([]Track, error) {
-	dir, name := filepath.Split(file.Name())
+	return sidecarsByPath(file.Name())
+}
+
+func sidecarsByPath(filePath string) ([]Track, error) {
+	dir, name := filepath.Split(filePath)
 	stem := strings.TrimSuffix(name, filepath.Ext(name))
 	entries, err := os.ReadDir(dir)
 	if err != nil {

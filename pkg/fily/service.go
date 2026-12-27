@@ -2,6 +2,8 @@ package fily
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"io"
 	iofs "io/fs"
@@ -9,6 +11,7 @@ import (
 	http2 "net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 
@@ -46,20 +49,31 @@ const (
 // NewService starts the backend. A nil filesystem serves APIs without a workspace.
 // Callers that provide a filesystem should put the static export under dist/.
 func NewService(root, addr string, spa iofs.FS) (*Service, error) {
-	return newService(root, addr, spa, false)
+	return newService(root, addr, spa, false, nil)
 }
 
-// NewDesktopService serves the packaged workspace on its saved desktop address.
+// NewServiceWithAllowedRoots starts the backend with explicit host directory
+// whitelist roots (e.g. from CLI flags).
+func NewServiceWithAllowedRoots(root, addr string, spa iofs.FS, allowedRoots []string) (*Service, error) {
+	return newService(root, addr, spa, false, allowedRoots)
+}
+
+// NewDesktopService serves the packaged workspace on its saved desktop address
+// with host-side directory whitelist enforcement enabled.
 func NewDesktopService(root, resources string) (*Service, error) {
-	return newService(root, "", os.DirFS(resources), true)
+	return newService(root, "", os.DirFS(resources), true, nil)
 }
 
-func newService(root, addr string, spa iofs.FS, desktop bool) (*Service, error) {
+func newService(root, addr string, spa iofs.FS, desktop bool, explicitRoots []string) (*Service, error) {
 	rootPath, err := filepath.Abs(root)
 	if err != nil {
 		return nil, err
 	}
 	if err := os.MkdirAll(rootPath, 0o700); err != nil {
+		return nil, err
+	}
+	policy, err := initAccessPolicy(rootPath, desktop, explicitRoots)
+	if err != nil {
 		return nil, err
 	}
 	var staticFS iofs.FS
@@ -82,6 +96,7 @@ func newService(root, addr string, spa iofs.FS, desktop bool) (*Service, error) 
 		output:  output,
 		desktop: desktop,
 		root:    rootPath,
+		policy:  policy,
 		buckets: make(map[int]*bucketWorker),
 	}
 
@@ -106,6 +121,7 @@ type Service struct {
 	people                             *people.Service
 	photos                             *photos.Service
 	root                               string
+	policy                             *fs.AccessPolicy
 	db                                 db.Database
 	auth                               *http.Auth
 	bucketMu                           sync.Mutex
@@ -155,10 +171,22 @@ func (s *Service) Start(addr string, staticFS iofs.FS) error {
 	if err != nil {
 		return err
 	}
+	s.auth = http.NewAuth(accounts)
 	if needsSetup {
 		log.Info("首次使用，请打开 Fily Web 工作空间创建管理员账户。")
+		if !s.desktop {
+			setupToken := strings.TrimSpace(os.Getenv("FILY_SETUP_TOKEN"))
+			if setupToken == "" {
+				var raw [16]byte
+				if _, randErr := rand.Read(raw[:]); randErr != nil {
+					return randErr
+				}
+				setupToken = hex.EncodeToString(raw[:])
+			}
+			s.auth.SetSetupToken(setupToken)
+			log.Infof("首次初始化一次性密钥 (Setup Token): %s", setupToken)
+		}
 	}
-	s.auth = http.NewAuth(accounts)
 	if !s.desktop {
 		if err := executable.AddLocalTools(filepath.Join(s.root, "binary")); err != nil {
 			return err
@@ -197,7 +225,7 @@ func (s *Service) Start(addr string, staticFS iofs.FS) error {
 		return err
 	}
 	audit.Init(s.root)
-	s.fs = fs.NewFSWithHashPolicy(s.db, s.hashAllFiles.Load)
+	s.fs = fs.NewFSWithPolicy(s.db, s.hashAllFiles.Load, s.policy)
 	if err := s.reloadBuckets(); err != nil {
 		s.stopBucketJobs()
 		audit.Close()
@@ -237,7 +265,7 @@ func (s *Service) Start(addr string, staticFS iofs.FS) error {
 func (s *Service) startHTTPServer(addr string, staticFS iofs.FS, needsSetup bool) error {
 	var err error
 	httpService := http.New()
-	api := http.NewAPIService(http.NewAPIImpl(s.db))
+	api := http.NewAPIService(http.NewAPIImplWithPolicy(s.db, s.policy))
 	api.ActiveEncryptedSyncs = s.activeEncryptedSyncs.Load
 
 	photoService := s.photos
@@ -274,7 +302,8 @@ func (s *Service) startHTTPServer(addr string, staticFS iofs.FS, needsSetup bool
 		return err
 	}
 	listener = s.desktopListener
-	file := http.NewFileService(s.fs)
+	fileTickets := http.NewMediaTicketStore()
+	file := http.NewFileServiceWithTickets(s.fs, fileTickets)
 	s.fileTransfers = file.Transfers()
 	api.RegisterFileTransfers(s.fileTransfers)
 	mobileBackup := http.NewMobileBackupService(s.fs, s.db, s.root)
@@ -290,6 +319,7 @@ func (s *Service) startHTTPServer(addr string, staticFS iofs.FS, needsSetup bool
 	httpService.Register("/api/music/", s.auth.Protect(http.NewMusicAPI(s.music, s.db.Music())))
 	httpService.Register("/api/auth/", s.auth.Routes())
 	mediaTickets := http.NewMediaTicketStore()
+	httpService.Register("/api/files/play/", http.NewFilePlayAPI(file, fileTickets))
 	httpService.Register("/api/media/play/", http.NewMediaPlayAPI(s.media, mediaTickets))
 	httpService.Register("/api/media/", s.auth.Protect(http.NewMediaAPIWithTickets(s.media, s.bucketIndexing, mediaTickets)))
 	httpService.Register("/api/photos/people/", s.auth.Protect(http.NewPeopleAPI(s.people)))
@@ -387,6 +417,12 @@ func (s *Service) configureScraper() error {
 			"api_key":  st.String("tmdb_api_key"),
 			"language": st.String("tmdb_language"),
 		})
+	}
+	if s.media != nil {
+		s.media.SetAutoScrape(st.Bool("auto_scrape_media"), st.String("tmdb_language"))
+	}
+	if s.music != nil {
+		s.music.SetAutoScrape(st.Bool("auto_scrape_music"))
 	}
 	return scraper.SetProxyURL(st.String("proxy_url"))
 }

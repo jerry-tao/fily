@@ -332,3 +332,78 @@ func TestPDFFilePreview(t *testing.T) {
 		})
 	}
 }
+
+func TestBucketVideoPlayTicketAndRemux(t *testing.T) {
+	ffmpeg := executable.Find("ffmpeg")
+	if ffmpeg == "" || executable.Find("ffprobe") == "" {
+		t.Skip("ffmpeg/ffprobe not installed")
+	}
+
+	root := t.TempDir()
+	store, err := db.Initialize(":memory:")
+	require.NoError(t, err)
+	defer store.Close()
+
+	mkvPath := filepath.Join(root, "sample.mkv")
+	cmd := exec.Command(
+		ffmpeg, "-y",
+		"-f", "lavfi", "-i", "testsrc=size=320x240:rate=24:duration=2",
+		"-f", "lavfi", "-i", "sine=frequency=440:duration=2",
+		"-c:v", "libx264", "-pix_fmt", "yuv420p",
+		"-c:a", "aac",
+		mkvPath,
+	)
+	out, err := cmd.CombinedOutput()
+	require.NoError(t, err, string(out))
+
+	b := &db.Bucket{Name: "Videos", Location: root}
+	b.MarkerID, err = fs.BindBucketMarker(root, "")
+	require.NoError(t, err)
+	require.NoError(t, store.CreateBucket(b))
+	filesystem := fs.NewFS(store)
+	require.NoError(t, filesystem.IndexBucket(b.Name))
+
+	tickets := NewMediaTicketStore()
+	service := NewFileServiceWithTickets(filesystem, tickets)
+	playAPI := NewFilePlayAPI(service, tickets)
+
+	// 1. Streams endpoint advertises remuxAvailable = true for H.264 MKV.
+	streamsRes := httptest.NewRecorder()
+	service.ServeHTTP(streamsRes, httptest.NewRequest(http.MethodGet, "/Videos/sample.mkv?preview=streams", nil))
+	require.Equal(t, http.StatusOK, streamsRes.Code)
+	var catalog struct {
+		RemuxAvailable bool `json:"remuxAvailable"`
+	}
+	require.NoError(t, json.Unmarshal(streamsRes.Body.Bytes(), &catalog))
+	require.True(t, catalog.RemuxAvailable)
+
+	// 2. Issue play ticket via POST /file/...?preview=play-ticket.
+	ticketRes := httptest.NewRecorder()
+	service.ServeHTTP(ticketRes, httptest.NewRequest(http.MethodPost, "/Videos/sample.mkv?preview=play-ticket", nil))
+	require.Equal(t, http.StatusOK, ticketRes.Code)
+	var issued struct {
+		Ticket    string `json:"ticket"`
+		DirectURL string `json:"directUrl"`
+		RemuxURL  string `json:"remuxUrl"`
+	}
+	require.NoError(t, json.Unmarshal(ticketRes.Body.Bytes(), &issued))
+	require.NotEmpty(t, issued.Ticket)
+	require.Equal(t, "/api/files/play/"+issued.Ticket+"/file", issued.DirectURL)
+	require.Equal(t, "/api/files/play/"+issued.Ticket+"/remux/index.m3u8", issued.RemuxURL)
+
+	// 3. Direct playback via ticket works with inline video/x-matroska header.
+	directRes := httptest.NewRecorder()
+	playAPI.ServeHTTP(directRes, httptest.NewRequest(http.MethodGet, "/"+issued.Ticket+"/file", nil))
+	require.Equal(t, http.StatusOK, directRes.Code)
+	require.Equal(t, "video/x-matroska", directRes.Header().Get("Content-Type"))
+
+	// 4. Lossless fMP4 remux playlist via ticket works.
+	remuxRes := httptest.NewRecorder()
+	playAPI.ServeHTTP(remuxRes, httptest.NewRequest(http.MethodGet, "/"+issued.Ticket+"/remux/index.m3u8", nil))
+	require.Equal(t, http.StatusOK, remuxRes.Code)
+	require.Equal(t, "application/vnd.apple.mpegurl", remuxRes.Header().Get("Content-Type"))
+	require.True(t, strings.Contains(remuxRes.Body.String(), "#EXTM3U"))
+
+	// 5. Log path redaction covers /api/files/play/.
+	require.Equal(t, "/api/files/play/[REDACTED]/remux/index.m3u8", redactLogPath(issued.RemuxURL))
+}

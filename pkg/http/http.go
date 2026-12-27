@@ -54,6 +54,23 @@ func (s *Service) HTTPServer(addr string) *http.Server {
 	return s.server
 }
 
+func redactLogPath(p string) string {
+	for _, prefix := range []string{"/api/media/play/", "/api/files/play/"} {
+		if !strings.HasPrefix(p, prefix) {
+			continue
+		}
+		rest := p[len(prefix):]
+		if rest == "" {
+			return p
+		}
+		if slash := strings.IndexByte(rest, '/'); slash >= 0 {
+			return prefix + "[REDACTED]" + rest[slash:]
+		}
+		return prefix + "[REDACTED]"
+	}
+	return p
+}
+
 func loggingMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		// Do stuff here
@@ -61,7 +78,7 @@ func loggingMiddleware(next http.Handler) http.Handler {
 		recorder := &statusRecorder{ResponseWriter: writer, statusCode: http.StatusOK}
 
 		defer func() {
-			log.Info(request.Method, request.URL.Path, "duration:", time.Since(now), "Code:", recorder.statusCode)
+			log.Info(request.Method, redactLogPath(request.URL.Path), "duration:", time.Since(now), "Code:", recorder.statusCode)
 		}()
 		// Call the next handler, which can be another middleware in the chain, or the final handler.
 		next.ServeHTTP(recorder, request)

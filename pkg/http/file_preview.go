@@ -2,6 +2,7 @@ package http
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"mime"
@@ -12,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -243,6 +245,294 @@ func (s *FileService) videoService() *video.Service {
 		}
 	})
 	return s.vs
+}
+
+func (s *FileService) remuxManager() *video.RemuxManager {
+	s.remuxOnce.Do(func() {
+		vs := s.videoService()
+		if vs != nil {
+			s.remux = video.NewRemuxManager(vs, filepath.Join(os.TempDir(), "fily-preview-remux"))
+		}
+	})
+	return s.remux
+}
+
+func (s *FileService) openPreviewVideoFile(virtualPath string) (*os.File, fs.FileInfo, error) {
+	info, err := s.fs.Stat(virtualPath)
+	if err != nil {
+		return nil, nil, err
+	}
+	if info.IsDir() || !info.Mode().IsRegular() || !strings.HasPrefix(previewFor(info.Name()).mediaType, "video/") {
+		return nil, nil, media.ErrNotPlayable
+	}
+	absPath := info.AbsPath()
+	if absPath == "" {
+		return nil, nil, media.ErrNotPlayable
+	}
+	observed, err := os.Lstat(absPath)
+	if err != nil {
+		return nil, nil, err
+	}
+	if !observed.Mode().IsRegular() {
+		return nil, nil, media.ErrNotPlayable
+	}
+	f, err := fs.OpenFileVersion(absPath, observed)
+	if err != nil {
+		return nil, nil, err
+	}
+	return f, info, nil
+}
+
+func (s *FileService) servePreviewPlayTicket(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	virtualPath := r.URL.Path
+	if virtualPath == "" || virtualPath == "/" {
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	f, _, err := s.openPreviewVideoFile(virtualPath)
+	if err != nil {
+		if errors.Is(err, fs.ErrBucketOffline) {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		mediaResult(w, nil, err)
+		return
+	}
+	_ = f.Close()
+	token, expiresAt, err := s.tickets.Issue(virtualPath, defaultMediaTicketTTL)
+	if err != nil {
+		mediaResult(w, nil, err)
+		return
+	}
+	JSONResponse(map[string]any{
+		"ticket":    token,
+		"expiresAt": expiresAt.Format(time.RFC3339),
+		"directUrl": "/api/files/play/" + token + "/file",
+		"remuxUrl":  "/api/files/play/" + token + "/remux/index.m3u8",
+	}, w)
+}
+
+func (s *FileService) serveFileRemuxPlaylist(virtualPath string, audioIdx int, w http.ResponseWriter, r *http.Request) {
+	f, _, err := s.openPreviewVideoFile(virtualPath)
+	if err != nil {
+		mediaResult(w, nil, err)
+		return
+	}
+	defer f.Close()
+	data, err := media.RemuxPlaylistFromFile(r.Context(), s.remuxManager(), f, audioIdx)
+	if err != nil {
+		mediaResult(w, nil, err)
+		return
+	}
+	w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
+	w.Header().Set("Cache-Control", "private, no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	_, _ = w.Write(data)
+}
+
+func (s *FileService) serveFileRemuxSegment(virtualPath, filename string, audioIdx int, w http.ResponseWriter, r *http.Request) {
+	f, _, err := s.openPreviewVideoFile(virtualPath)
+	if err != nil {
+		mediaResult(w, nil, err)
+		return
+	}
+	absPath := f.Name()
+	if filename == "stream.m3u8" {
+		_ = f.Close()
+		data, err := media.RemuxMediaPlaylistFromFile(r.Context(), s.remuxManager(), absPath, audioIdx)
+		if err != nil {
+			mediaResult(w, nil, err)
+			return
+		}
+		w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
+		w.Header().Set("Cache-Control", "private, no-store")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		_, _ = w.Write(data)
+		return
+	}
+	if trackKey, kind, start, ok := media.ParseRemuxSubtitleFile(filename); ok {
+		if kind == "playlist" {
+			_ = f.Close()
+			data, err := media.RemuxSubtitlePlaylistFromFile(r.Context(), s.remuxManager(), absPath, trackKey, audioIdx)
+			if err != nil {
+				mediaResult(w, nil, err)
+				return
+			}
+			w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
+			w.Header().Set("Cache-Control", "private, max-age=300")
+			w.Header().Set("X-Content-Type-Options", "nosniff")
+			_, _ = w.Write(data)
+			return
+		}
+		defer f.Close()
+		var data []byte
+		if kind == "segment" {
+			data, err = media.RemuxSubtitleSegmentVTTFromFile(r.Context(), s.remuxManager(), f, trackKey, start, audioIdx)
+		} else {
+			data, err = media.RemuxSubtitleVTTFromFile(r.Context(), s.remuxManager(), f, trackKey, audioIdx)
+		}
+		if err != nil {
+			mediaResult(w, nil, err)
+			return
+		}
+		w.Header().Set("Content-Type", "text/vtt; charset=utf-8")
+		w.Header().Set("Cache-Control", "private, max-age=300")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		_, _ = w.Write(data)
+		return
+	}
+	_ = f.Close()
+	segFile, contentType, err := media.RemuxSegmentFromFile(r.Context(), s.remuxManager(), absPath, filename, audioIdx)
+	if err != nil {
+		mediaResult(w, nil, err)
+		return
+	}
+	defer segFile.Close()
+	st, err := segFile.Stat()
+	if err != nil {
+		mediaResult(w, nil, err)
+		return
+	}
+	if st.Size() == 0 {
+		w.Header().Set("Cache-Control", "no-store")
+		jsonResponse(http.StatusServiceUnavailable, Error{Code: http.StatusServiceUnavailable, Err: "媒体片段尚未就绪"}, w)
+		return
+	}
+	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("Cache-Control", "private, max-age=300")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	http.ServeContent(w, r, filename, st.ModTime(), segFile)
+}
+
+// NewFilePlayAPI serves ticket-authenticated bucket video direct play, fMP4 HLS remux,
+// and HLS transcode streams under /api/files/play/{ticket}/... using the exact same
+// playback pipeline as /api/media/play/{ticket}/....
+func NewFilePlayAPI(s *FileService, tickets *MediaTicketStore) http.Handler {
+	m := http.NewServeMux()
+	resolve := func(w http.ResponseWriter, r *http.Request) (string, bool) {
+		if tickets == nil {
+			jsonResponse(http.StatusUnauthorized, Error{Code: http.StatusUnauthorized, Err: "播放凭证无效或已过期"}, w)
+			return "", false
+		}
+		virtualPath, ok := tickets.Resolve(r.PathValue("ticket"))
+		if !ok {
+			jsonResponse(http.StatusUnauthorized, Error{Code: http.StatusUnauthorized, Err: "播放凭证无效或已过期"}, w)
+			return "", false
+		}
+		return virtualPath, true
+	}
+
+	m.HandleFunc("GET /{ticket}/file", func(w http.ResponseWriter, r *http.Request) {
+		virtualPath, ok := resolve(w, r)
+		if !ok {
+			return
+		}
+		f, info, err := s.openPreviewVideoFile(virtualPath)
+		if err != nil {
+			mediaResult(w, nil, err)
+			return
+		}
+		defer f.Close()
+		format := previewFor(info.Name())
+		setPreviewHeaders(w, info.Name(), format.mediaType)
+		http.ServeContent(w, r, info.Name(), info.ModTime(), f)
+	})
+	m.HandleFunc("GET /{ticket}/remux/index.m3u8", func(w http.ResponseWriter, r *http.Request) {
+		virtualPath, ok := resolve(w, r)
+		if !ok {
+			return
+		}
+		s.serveFileRemuxPlaylist(virtualPath, 0, w, r)
+	})
+	m.HandleFunc("GET /{ticket}/remux/{file}", func(w http.ResponseWriter, r *http.Request) {
+		virtualPath, ok := resolve(w, r)
+		if !ok {
+			return
+		}
+		s.serveFileRemuxSegment(virtualPath, r.PathValue("file"), 0, w, r)
+	})
+	m.HandleFunc("GET /{ticket}/remux/a/{audio}/index.m3u8", func(w http.ResponseWriter, r *http.Request) {
+		virtualPath, ok := resolve(w, r)
+		if !ok {
+			return
+		}
+		idx, err := strconv.Atoi(r.PathValue("audio"))
+		if err != nil || idx < 0 {
+			mediaResult(w, nil, media.ErrTrack)
+			return
+		}
+		s.serveFileRemuxPlaylist(virtualPath, idx, w, r)
+	})
+	m.HandleFunc("GET /{ticket}/remux/a/{audio}/{file}", func(w http.ResponseWriter, r *http.Request) {
+		virtualPath, ok := resolve(w, r)
+		if !ok {
+			return
+		}
+		idx, err := strconv.Atoi(r.PathValue("audio"))
+		if err != nil || idx < 0 {
+			mediaResult(w, nil, media.ErrTrack)
+			return
+		}
+		s.serveFileRemuxSegment(virtualPath, r.PathValue("file"), idx, w, r)
+	})
+	m.HandleFunc("GET /{ticket}/hls/{quality}/index.m3u8", func(w http.ResponseWriter, r *http.Request) {
+		virtualPath, ok := resolve(w, r)
+		if !ok {
+			return
+		}
+		f, _, err := s.openPreviewVideoFile(virtualPath)
+		if err != nil {
+			mediaResult(w, nil, err)
+			return
+		}
+		absPath := f.Name()
+		_ = f.Close()
+		data, err := media.StartHLSFromFile(s.videoService(), absPath, r.PathValue("quality"), func(ctxID string, index int) string {
+			return fmt.Sprintf("ts/%s/%d.ts", ctxID, index)
+		})
+		if err != nil {
+			mediaResult(w, nil, err)
+			return
+		}
+		w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
+		w.Header().Set("Cache-Control", "private, no-store")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		_, _ = w.Write(data)
+	})
+	m.HandleFunc("GET /{ticket}/hls/{quality}/ts/{ctx}/{segment}", func(w http.ResponseWriter, r *http.Request) {
+		virtualPath, ok := resolve(w, r)
+		if !ok {
+			return
+		}
+		seg := strings.TrimSuffix(r.PathValue("segment"), ".ts")
+		index, err := strconv.Atoi(seg)
+		if err != nil || index < 0 {
+			mediaResult(w, nil, media.ErrSession)
+			return
+		}
+		f, _, err := s.openPreviewVideoFile(virtualPath)
+		if err != nil {
+			mediaResult(w, nil, err)
+			return
+		}
+		absPath := f.Name()
+		_ = f.Close()
+		chunk, err := media.HLSChunkFromFile(s.videoService(), absPath, r.PathValue("ctx"), r.PathValue("quality"), index)
+		if err != nil {
+			mediaResult(w, nil, err)
+			return
+		}
+		defer chunk.Close()
+		w.Header().Set("Content-Type", "video/MP2T")
+		w.Header().Set("Cache-Control", "private, no-store")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		_, _ = io.Copy(w, chunk)
+	})
+	return m
 }
 
 func (s *FileService) resolvePreviewVideoPath(w http.ResponseWriter, r *http.Request, info fs.FileInfo) (string, bool) {
