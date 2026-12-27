@@ -53,3 +53,19 @@ func init() {
 		return err
 	})
 }
+
+// Persist artist alias mappings (multi-language / Traditional-Simplified / MBID merges).
+func init() {
+	AddMigrations(2026122702, func(db *sql.DB) error {
+		_, err := db.Exec(`CREATE TABLE IF NOT EXISTS music_artist_aliases (
+ alias_key TEXT PRIMARY KEY,
+ alias_name TEXT NOT NULL,
+ canonical_name TEXT NOT NULL,
+ mbid TEXT NOT NULL DEFAULT '',
+ source TEXT NOT NULL DEFAULT 'manual',
+ updated_at TEXT NOT NULL);
+ CREATE INDEX IF NOT EXISTS idx_music_artist_canonical ON music_artist_aliases(canonical_name);
+ CREATE INDEX IF NOT EXISTS idx_music_artist_mbid ON music_artist_aliases(mbid);`)
+		return err
+	})
+}

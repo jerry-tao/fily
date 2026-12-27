@@ -643,6 +643,11 @@ func (s *Service) applyCandidateToAlbum(
 
 	albumVal := first(meta.Album, meta.Title)
 	albumArtistVal := first(meta.AlbumArtist, meta.Artist)
+	if mbid := meta.ExternalIDs.Get("musicbrainz_artist"); mbid != "" {
+		if canonical, cErr := s.syncArtistAliasesFromMBID(ctx, mbid, albumArtistVal); cErr == nil && canonical != "" {
+			albumArtistVal = canonical
+		}
+	}
 	coverURL := ""
 	for _, art := range meta.Artworks {
 		if u := strings.TrimSpace(art.URL); u != "" {
@@ -758,10 +763,22 @@ func (s *Service) applyCandidateToTrack(
 			changes[field] = &v
 		}
 	}
+	artistVal := meta.Artist
+	albumArtistVal := meta.AlbumArtist
+	if mbid := meta.ExternalIDs.Get("musicbrainz_artist"); mbid != "" {
+		if canonical, cErr := s.syncArtistAliasesFromMBID(ctx, mbid, first(albumArtistVal, artistVal)); cErr == nil && canonical != "" {
+			if albumArtistVal != "" {
+				albumArtistVal = canonical
+			}
+			if artistVal != "" {
+				artistVal = canonical
+			}
+		}
+	}
 	setIfPresent("title", meta.Title)
-	setIfPresent("artist", meta.Artist)
+	setIfPresent("artist", artistVal)
 	setIfPresent("album", meta.Album)
-	setIfPresent("albumArtist", meta.AlbumArtist)
+	setIfPresent("albumArtist", albumArtistVal)
 	setIfPresent("year", meta.Year)
 	if len(meta.Genres) > 0 {
 		setIfPresent("genre", meta.Genres[0])

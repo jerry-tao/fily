@@ -418,3 +418,81 @@ func (s *MusicStore) IndexedByDirPrefix(ctx context.Context, bucketID int, dirPr
  AND f.path = json_extract(CAST(m.metadata AS TEXT),'$.Tracks[0].path')`, bucketID, like)
 	return rows, err
 }
+
+// MusicArtistAlias maps a normalized artist alias key to a canonical artist name.
+type MusicArtistAlias struct {
+	AliasKey      string `db:"alias_key" json:"aliasKey"`
+	AliasName     string `db:"alias_name" json:"aliasName"`
+	CanonicalName string `db:"canonical_name" json:"canonicalName"`
+	MBID          string `db:"mbid" json:"mbid,omitempty"`
+	Source        string `db:"source" json:"source,omitempty"`
+	UpdatedAt     string `db:"updated_at" json:"updatedAt,omitempty"`
+}
+
+func (s *MusicStore) ListArtistAliases(ctx context.Context) ([]MusicArtistAlias, error) {
+	rows := []MusicArtistAlias{}
+	err := s.db.SelectContext(ctx, &rows, `SELECT alias_key,alias_name,canonical_name,mbid,source,updated_at
+ FROM music_artist_aliases ORDER BY canonical_name, alias_name`)
+	return rows, err
+}
+
+func (s *MusicStore) CanonicalByMBID(ctx context.Context, mbid string) (string, error) {
+	var name string
+	err := s.db.GetContext(ctx, &name, `SELECT canonical_name FROM music_artist_aliases WHERE mbid=? LIMIT 1`, mbid)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return name, err
+}
+
+func (s *MusicStore) UpsertArtistAliases(ctx context.Context, aliases []MusicArtistAlias) error {
+	if len(aliases) == 0 {
+		return nil
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, a := range aliases {
+		if a.AliasKey == "" || a.CanonicalName == "" {
+			continue
+		}
+		// Never overwrite a manual rule with an automatic/musicbrainz rule.
+		if a.Source != "manual" {
+			_, err = tx.ExecContext(ctx, `INSERT INTO music_artist_aliases(alias_key,alias_name,canonical_name,mbid,source,updated_at)
+ VALUES(?,?,?,?,?,?)
+ ON CONFLICT(alias_key) DO UPDATE SET
+  alias_name=CASE WHEN music_artist_aliases.source='manual' THEN music_artist_aliases.alias_name ELSE excluded.alias_name END,
+  canonical_name=CASE WHEN music_artist_aliases.source='manual' THEN music_artist_aliases.canonical_name ELSE excluded.canonical_name END,
+  mbid=CASE WHEN music_artist_aliases.mbid<>'' THEN music_artist_aliases.mbid ELSE excluded.mbid END,
+  source=CASE WHEN music_artist_aliases.source='manual' THEN music_artist_aliases.source ELSE excluded.source END,
+  updated_at=excluded.updated_at`,
+				a.AliasKey, a.AliasName, a.CanonicalName, a.MBID, a.Source, a.UpdatedAt)
+		} else {
+			_, err = tx.ExecContext(ctx, `INSERT INTO music_artist_aliases(alias_key,alias_name,canonical_name,mbid,source,updated_at)
+ VALUES(?,?,?,?,?,?)
+ ON CONFLICT(alias_key) DO UPDATE SET
+  alias_name=excluded.alias_name,
+  canonical_name=excluded.canonical_name,
+  mbid=CASE WHEN excluded.mbid<>'' THEN excluded.mbid ELSE music_artist_aliases.mbid END,
+  source=excluded.source,
+  updated_at=excluded.updated_at`,
+				a.AliasKey, a.AliasName, a.CanonicalName, a.MBID, a.Source, a.UpdatedAt)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+func (s *MusicStore) DeleteArtistAlias(ctx context.Context, aliasKey string) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM music_artist_aliases WHERE alias_key=?`, aliasKey)
+	return err
+}
+
+func (s *MusicStore) DeleteArtistCanonical(ctx context.Context, canonicalName string) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM music_artist_aliases WHERE canonical_name=?`, canonicalName)
+	return err
+}

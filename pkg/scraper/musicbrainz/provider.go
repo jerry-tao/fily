@@ -297,6 +297,11 @@ func (p *Provider) fetchTrack(ctx context.Context, mbid, preferredReleaseID stri
 		out.ReleaseDate = rel.Date
 		out.Year = extractYear(rel.Date)
 		out.ExternalIDs["musicbrainz_release"] = rel.ID
+		if len(rel.ArtistCredit) == 1 && rel.ArtistCredit[0].Artist.ID != "" {
+			out.ExternalIDs["musicbrainz_artist"] = rel.ArtistCredit[0].Artist.ID
+		} else if len(rec.ArtistCredit) == 1 && rec.ArtistCredit[0].Artist.ID != "" {
+			out.ExternalIDs["musicbrainz_artist"] = rec.ArtistCredit[0].Artist.ID
+		}
 		out.Artworks = []scraper.Artwork{
 			{
 				ProviderID: ProviderID,
@@ -304,6 +309,8 @@ func (p *Provider) fetchTrack(ctx context.Context, mbid, preferredReleaseID stri
 				URL:        fmt.Sprintf("%s/release/%s/front-500", coverArtBaseURL, rel.ID),
 			},
 		}
+	} else if len(rec.ArtistCredit) == 1 && rec.ArtistCredit[0].Artist.ID != "" {
+		out.ExternalIDs["musicbrainz_artist"] = rec.ArtistCredit[0].Artist.ID
 	}
 	return out, nil
 }
@@ -362,6 +369,10 @@ func (p *Provider) fetchAlbum(ctx context.Context, mbid string) (*scraper.MusicM
 			})
 		}
 	}
+	extIDs := scraper.ExternalIDs{ProviderID: rel.ID}
+	if len(rel.ArtistCredit) == 1 && rel.ArtistCredit[0].Artist.ID != "" {
+		extIDs["musicbrainz_artist"] = rel.ArtistCredit[0].Artist.ID
+	}
 	out := &scraper.MusicMetadata{
 		ProviderID:  ProviderID,
 		Kind:        scraper.KindAlbum,
@@ -375,7 +386,7 @@ func (p *Provider) fetchAlbum(ctx context.Context, mbid string) (*scraper.MusicM
 		DiscTotal:   len(rel.Media),
 		TrackTotal:  len(tracks),
 		Tracks:      tracks,
-		ExternalIDs: scraper.ExternalIDs{ProviderID: rel.ID},
+		ExternalIDs: extIDs,
 		Artworks: []scraper.Artwork{
 			{
 				ProviderID: ProviderID,
@@ -385,6 +396,91 @@ func (p *Provider) fetchAlbum(ctx context.Context, mbid string) (*scraper.MusicM
 		},
 	}
 	return out, nil
+}
+
+type mbArtistAlias struct {
+	Name    string `json:"name"`
+	Locale  string `json:"locale"`
+	Primary bool   `json:"primary"`
+}
+
+type mbArtistDetail struct {
+	ID      string          `json:"id"`
+	Name    string          `json:"name"`
+	Score   int             `json:"score"`
+	Aliases []mbArtistAlias `json:"aliases"`
+}
+
+// LookupArtist fetches a MusicBrainz artist and its multi-language aliases by MBID.
+func (p *Provider) LookupArtist(ctx context.Context, id string) (*scraper.ArtistInfo, error) {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return nil, scraper.ErrNotFound
+	}
+	params := url.Values{}
+	params.Set("inc", "aliases")
+	params.Set("fmt", "json")
+	var art mbArtistDetail
+	if err := p.getJSON(ctx, "/artist/"+url.PathEscape(id), params, &art); err != nil {
+		return nil, err
+	}
+	info := &scraper.ArtistInfo{
+		ID:      art.ID,
+		Name:    strings.TrimSpace(art.Name),
+		Aliases: make([]scraper.ArtistAlias, 0, len(art.Aliases)),
+	}
+	for _, a := range art.Aliases {
+		name := strings.TrimSpace(a.Name)
+		if name == "" {
+			continue
+		}
+		info.Aliases = append(info.Aliases, scraper.ArtistAlias{
+			Name:    name,
+			Locale:  strings.TrimSpace(a.Locale),
+			Primary: a.Primary,
+		})
+	}
+	return info, nil
+}
+
+// SearchArtist finds a high-confidence MusicBrainz artist by name and returns its full alias list.
+func (p *Provider) SearchArtist(ctx context.Context, name string) (*scraper.ArtistInfo, error) {
+	name = cleanTerm(name)
+	if name == "" {
+		return nil, scraper.ErrNotFound
+	}
+	params := url.Values{}
+	params.Set("query", fmt.Sprintf(`artist:"%s"`, escapeLucene(name)))
+	params.Set("limit", "5")
+	params.Set("fmt", "json")
+	var resp struct {
+		Artists []mbArtistDetail `json:"artists"`
+	}
+	if err := p.getJSON(ctx, "/artist", params, &resp); err != nil {
+		return nil, err
+	}
+	if len(resp.Artists) == 0 {
+		return nil, scraper.ErrNotFound
+	}
+	best := -1
+	bestScore := -1
+	for i, a := range resp.Artists {
+		if a.Score < 90 {
+			continue
+		}
+		if strings.EqualFold(strings.TrimSpace(a.Name), name) {
+			best = i
+			break
+		}
+		if a.Score > bestScore {
+			best = i
+			bestScore = a.Score
+		}
+	}
+	if best < 0 {
+		return nil, scraper.ErrNotFound
+	}
+	return p.LookupArtist(ctx, resp.Artists[best].ID)
 }
 
 func (p *Provider) waitTurn(ctx context.Context) error {

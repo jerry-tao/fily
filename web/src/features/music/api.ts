@@ -25,9 +25,47 @@ export type Track = {
   coverId?: number;
 };
 export type Source = { bucketId: number; path: string };
+export type ArtistAlias = {
+  aliasKey: string;
+  aliasName: string;
+  canonicalName: string;
+  mbid?: string;
+  source?: string;
+  updatedAt?: string;
+};
+export type ArtistAliasGroup = {
+  canonicalName: string;
+  mbid?: string;
+  source: string;
+  aliases: ArtistAlias[];
+};
+export type ArtistStat = {
+  name: string;
+  trackCount: number;
+  albumCount: number;
+};
+export type ArtistMergeSuggestion = {
+  suggestedCanonical: string;
+  reason: "variant" | "folder" | "mbid";
+  reasonLabel: string;
+  mbid?: string;
+  artists: ArtistStat[];
+};
+export type MergeArtistsResult = {
+  canonicalName: string;
+  merged: number;
+  syncedAlbums: number;
+};
+export type EnrichArtistsMBResult = {
+  queried: number;
+  matched: number;
+  groups: ArtistAliasGroup[];
+  errors?: Record<string, string>;
+};
 export type Library = {
   tracks: Track[];
   sources: Source[];
+  artistAliases?: ArtistAlias[];
   scanning: boolean;
   warnings: string[];
 };
@@ -419,4 +457,77 @@ export function dismissMusicScrapeReview(trackId: string) {
     "/api/music/scrape/queue/" + encodeURIComponent(trackId) + "/dismiss",
     { method: "POST" },
   );
+}
+
+export function normalizeArtistKey(name: string): string {
+  return name
+    .trim()
+    .toLocaleLowerCase()
+    .replace(/[.\u00b7'’\-_]+/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+export function buildArtistResolver(aliases?: ArtistAlias[]) {
+  const byKey = new Map<string, string>();
+  const aliasesByCanonical = new Map<string, string[]>();
+  if (aliases) {
+    for (const a of aliases) {
+      if (!a.canonicalName) continue;
+      if (a.aliasKey) byKey.set(a.aliasKey, a.canonicalName);
+      const nameKey = normalizeArtistKey(a.aliasName);
+      if (nameKey) byKey.set(nameKey, a.canonicalName);
+      const rawLower = a.aliasName.trim().toLocaleLowerCase();
+      if (rawLower) byKey.set(rawLower, a.canonicalName);
+      let list = aliasesByCanonical.get(a.canonicalName);
+      if (!list) {
+        list = [];
+        aliasesByCanonical.set(a.canonicalName, list);
+      }
+      if (!list.includes(a.aliasName)) list.push(a.aliasName);
+    }
+  }
+  return {
+    resolve(raw: string): string {
+      const trimmed = raw.trim();
+      if (!trimmed) return "";
+      const direct = byKey.get(trimmed.toLocaleLowerCase());
+      if (direct) return direct;
+      const key = normalizeArtistKey(trimmed);
+      return (key && byKey.get(key)) || trimmed;
+    },
+    aliasesOf(canonical: string): string[] {
+      return aliasesByCanonical.get(canonical) ?? [];
+    },
+  };
+}
+
+export const artistAliasesQuery = queryOptions({
+  queryKey: ["music", "artist-aliases"],
+  queryFn: ({ signal }) => request<ArtistAliasGroup[]>("/api/music/artists/aliases", { signal }),
+  staleTime: 0,
+});
+
+export const artistMergeSuggestionsQuery = queryOptions({
+  queryKey: ["music", "artist-suggestions"],
+  queryFn: ({ signal }) =>
+    request<ArtistMergeSuggestion[]>("/api/music/artists/suggestions", { signal }),
+  staleTime: 0,
+});
+
+export function mergeArtists(body: {
+  canonicalName: string;
+  aliases: string[];
+  mbid?: string;
+  syncNfo?: boolean;
+}) {
+  return request<MergeArtistsResult>("/api/music/artists/merge", jsonBody("POST", body));
+}
+
+export function unmergeArtist(body: { canonicalName?: string; aliasKey?: string }) {
+  return request<{ ok: boolean }>("/api/music/artists/unmerge", jsonBody("POST", body));
+}
+
+export function enrichArtistsMusicBrainz(body: { artists?: string[]; limit?: number } = {}) {
+  return request<EnrichArtistsMBResult>("/api/music/artists/enrich-mb", jsonBody("POST", body));
 }

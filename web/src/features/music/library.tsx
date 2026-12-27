@@ -15,6 +15,7 @@ import {
   Folder,
   Heart,
   ListPlus,
+  Merge,
   MoreHorizontal,
   Music2,
   Play,
@@ -27,7 +28,9 @@ import { usePlayer } from "./player";
 import { MetadataEditor } from "./metadata-editor";
 import { LyricsDialog } from "./lyrics-dialog";
 import { MusicScrapeReviewDialog } from "./scrape-review-dialog";
+import { ArtistMergeDialog } from "./artist-merge-dialog";
 import {
+  buildArtistResolver,
   playlistId,
   trackTitle,
   libraryQuery,
@@ -138,6 +141,7 @@ function MusicLibraryView({
   const library = useQuery(libraryQuery);
   const scrapeQueue = useQuery(musicScrapeSummaryQuery);
   const [reviewOpen, setReviewOpen] = useState(false);
+  const [mergeOpen, setMergeOpen] = useState(false);
   const pendingReviewCount =
     (scrapeQueue.data?.summary.ambiguous ?? 0) +
     (scrapeQueue.data?.summary.unmatched ?? 0) +
@@ -196,10 +200,13 @@ function MusicLibraryView({
         : undefined)
     );
   };
-  const artistNameOf = (t: Track) =>
-    showTrackArtists
+  const artistResolver = buildArtistResolver(original ? undefined : data.artistAliases);
+  const artistNameOf = (t: Track) => {
+    const raw = showTrackArtists
       ? t.artist || t.albumArtist
       : t.albumArtist || t.artist;
+    return original ? raw : artistResolver.resolve(raw);
+  };
   const keyOf = (t: Track) =>
     tab === "专辑" || tab === "待整理"
       ? t.group
@@ -213,11 +220,14 @@ function MusicLibraryView({
         ? t.album || albumFolderName(t) || tr("未归档专辑")
         : artistNameOf(t) || tr("未知艺术家");
   const term = search.trim().toLocaleLowerCase();
-  const filtered = songs.filter((t) =>
-    [trackTitle(t, tr), t.artist, t.album, t.albumArtist].some((v) =>
+  const filtered = songs.filter((t) => {
+    if (!term) return true;
+    const resolvedAA = original ? "" : artistResolver.resolve(t.albumArtist || t.artist);
+    const aliasNames = resolvedAA ? artistResolver.aliasesOf(resolvedAA) : [];
+    return [trackTitle(t, tr), t.artist, t.album, t.albumArtist, resolvedAA, ...aliasNames].some((v) =>
       v.toLocaleLowerCase().includes(term),
-    ),
-  );
+    );
+  });
   const folders = tab === "文件夹" && !term;
   const prefix = group ? group + "/" : "";
   const childFolders = new Set<string>();
@@ -457,18 +467,31 @@ function MusicLibraryView({
         </p>
       )}
       {tab === "艺术家" && !term && (
-        <label className="metadata-option">
-          <input
-            type="checkbox"
-            checked={showTrackArtists}
-            onChange={(e) => {
-              setShowTrackArtists(e.target.checked);
-              setGroup(null);
-              setArtistAlbum(null);
-            }}
-          />{" "}
-          {tr("显示歌曲艺术家")}
-        </label>
+        <div className="inline-actions" style={{ justifyContent: "space-between", flexWrap: "wrap" }}>
+          <label className="metadata-option">
+            <input
+              type="checkbox"
+              checked={showTrackArtists}
+              onChange={(e) => {
+                setShowTrackArtists(e.target.checked);
+                setGroup(null);
+                setArtistAlbum(null);
+              }}
+            />{" "}
+            {tr("显示歌曲艺术家")}
+          </label>
+          <button
+            type="button"
+            className="btn"
+            onClick={() => setMergeOpen(true)}
+          >
+            <Merge size={15} />
+            {tr("合并艺术家")}
+          </button>
+        </div>
+      )}
+      {mergeOpen && (
+        <ArtistMergeDialog tracks={songs} close={() => setMergeOpen(false)} />
       )}
       {hasPreferences && (
         <label className="metadata-option">

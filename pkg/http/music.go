@@ -221,6 +221,44 @@ func NewMusicAPI(s *music.Service, store *db.MusicStore) http.Handler {
 	router.HandleFunc("/scrape/queue/{id}/dismiss", func(w http.ResponseWriter, r *http.Request) {
 		musicResponse(w, map[string]bool{"ok": true}, s.DismissScrapeReview(r.Context(), mux.Vars(r)["id"]))
 	}).Methods("POST")
+	router.HandleFunc("/artists/aliases", func(w http.ResponseWriter, r *http.Request) {
+		out, err := s.ArtistAliasGroups(r.Context())
+		musicResponse(w, out, err)
+	}).Methods("GET")
+	router.HandleFunc("/artists/suggestions", func(w http.ResponseWriter, r *http.Request) {
+		out, err := s.ArtistMergeSuggestions(r.Context())
+		musicResponse(w, out, err)
+	}).Methods("GET")
+	router.HandleFunc("/artists/merge", func(w http.ResponseWriter, r *http.Request) {
+		account, ok := r.Context().Value(accountContextKey{}).(int)
+		if !ok {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		var input music.MergeArtistsRequest
+		if !musicBody(w, r, &input) {
+			return
+		}
+		out, err := s.MergeArtists(r.Context(), account, input)
+		musicResponse(w, out, err)
+	}).Methods("POST")
+	router.HandleFunc("/artists/unmerge", func(w http.ResponseWriter, r *http.Request) {
+		var input music.UnmergeArtistRequest
+		if !musicBody(w, r, &input) {
+			return
+		}
+		musicResponse(w, map[string]bool{"ok": true}, s.UnmergeArtist(r.Context(), input))
+	}).Methods("POST")
+	router.HandleFunc("/artists/enrich-mb", func(w http.ResponseWriter, r *http.Request) {
+		var input music.EnrichArtistsMBRequest
+		if r.ContentLength != 0 {
+			if !musicBody(w, r, &input) {
+				return
+			}
+		}
+		out, err := s.EnrichArtistsFromMusicBrainz(r.Context(), input)
+		musicResponse(w, out, err)
+	}).Methods("POST")
 	router.HandleFunc("/scrape/test", func(w http.ResponseWriter, r *http.Request) {
 		var input music.ScraperTestRequest
 		if r.ContentLength != 0 {

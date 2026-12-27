@@ -1,6 +1,9 @@
 package scraper
 
-import "strings"
+import (
+	"context"
+	"strings"
+)
 
 // Kind identifies the category of a media or music item being scraped.
 type Kind string
@@ -277,4 +280,25 @@ type Lyrics struct {
 type FingerprintQuery struct {
 	Fingerprint string `json:"fingerprint"`
 	DurationSec int    `json:"durationSec"`
+}
+
+// ArtistAlias represents a localized or alternate name for an artist.
+type ArtistAlias struct {
+	Name    string `json:"name"`
+	Locale  string `json:"locale,omitempty"`
+	Primary bool   `json:"primary,omitempty"`
+}
+
+// ArtistInfo holds an artist's canonical provider ID, primary name, and aliases.
+type ArtistInfo struct {
+	ID      string        `json:"id"`
+	Name    string        `json:"name"`
+	Aliases []ArtistAlias `json:"aliases,omitempty"`
+}
+
+// ArtistLookupProvider is optionally implemented by music providers that expose
+// stable artist IDs and multi-language alias tables (e.g. MusicBrainz).
+type ArtistLookupProvider interface {
+	LookupArtist(ctx context.Context, id string) (*ArtistInfo, error)
+	SearchArtist(ctx context.Context, name string) (*ArtistInfo, error)
 }

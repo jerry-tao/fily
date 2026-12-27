@@ -105,10 +105,11 @@ type record struct {
 	LyricsPath    string
 }
 type Library struct {
-	Sources  []db.MusicSource `json:"sources"`
-	Tracks   []Track          `json:"tracks"`
-	Warnings []string         `json:"warnings"`
-	Scanning bool             `json:"scanning"`
+	Sources       []db.MusicSource      `json:"sources"`
+	Tracks        []Track               `json:"tracks"`
+	ArtistAliases []db.MusicArtistAlias `json:"artistAliases,omitempty"`
+	Warnings      []string              `json:"warnings"`
+	Scanning      bool                  `json:"scanning"`
 }
 type sourceFile struct {
 	row           *db.File
@@ -480,6 +481,9 @@ func (s *Service) Library(ctx context.Context) (Library, error) {
 		}
 		return a.Path < b.Path
 	})
+	if aliases, aErr := s.store.ListArtistAliases(ctx); aErr == nil && len(aliases) > 0 {
+		out.ArtistAliases = aliases
+	}
 	return out, nil
 }
 
