@@ -101,6 +101,7 @@ type dbf struct {
 	f             *os.File
 	file          *db.File
 	writeErr      error
+	discarded     bool
 	strictReaddir bool
 	location      string
 	callback      func(*dbf) error
@@ -111,9 +112,23 @@ func (d *dbf) Readdir(count int) ([]fs.FileInfo, error) {
 	if err != nil {
 		return nil, err
 	}
+	root, rootErr := OpenBucketRoot(d.location)
+	if rootErr == nil {
+		defer root.Close()
+	}
 	infos := make([]fs.FileInfo, 0, len(files))
 	for _, file := range files {
-		stat, err := os.Stat(filepath.Join(d.location, file.Path))
+		var stat os.FileInfo
+		if rootErr != nil {
+			err = rootErr
+		} else {
+			local, cleanErr := cleanBucketRelPath(file.Path)
+			if cleanErr != nil {
+				err = cleanErr
+			} else {
+				stat, err = root.Stat(local)
+			}
+		}
 		// A recursive copy must fail if an indexed child cannot be read.
 		if err != nil && d.strictReaddir {
 			return nil, err
@@ -174,7 +189,35 @@ func (d *dbf) Read(bytes []byte) (int, error) {
 	return d.f.Read(bytes)
 }
 
+func (d *dbf) Discard() error {
+	if d.discarded {
+		return nil
+	}
+	d.discarded = true
+	d.event = nil
+	if d.callback == nil {
+		return d.f.Close()
+	}
+	err := d.f.Close()
+	_ = os.Remove(d.f.Name())
+	return err
+}
+
+// DiscardFile aborts a staged file without committing it to its final destination.
+func DiscardFile(f File) error {
+	if f == nil {
+		return nil
+	}
+	if d, ok := f.(interface{ Discard() error }); ok {
+		return d.Discard()
+	}
+	return f.Close()
+}
+
 func (d *dbf) Close() (err error) {
+	if d.discarded {
+		return nil
+	}
 	if d.callback == nil {
 		return d.f.Close()
 	}
@@ -325,7 +368,7 @@ func (d *dbb) Stat(name string) (FileInfo, error) {
 
 		return nil, err
 	}
-	stat, err := os.Stat(filepath.Join(d.bucket.Location, file.Path))
+	stat, err := StatInBucket(d.bucket.Location, file.Path)
 	if err != nil {
 		return nil, err
 	}
@@ -347,7 +390,7 @@ func (d *dbb) mkdirAll(name string, perm fs.FileMode, source string) error {
 	defer publishMu.Unlock()
 	defer treeRevision.Add(1)
 	name = d.cleanName(name)
-	err := os.MkdirAll(filepath.Join(d.bucket.Location, name), perm)
+	err := MkdirAllInBucket(d.bucket.Location, name, perm)
 	if err != nil {
 		return err
 	}
@@ -357,8 +400,7 @@ func (d *dbb) mkdirAll(name string, perm fs.FileMode, source string) error {
 	var created []db.FileEvent
 	for i := range paths {
 		dirPath = dirPath + Sep + paths[i]
-		dir := filepath.Join(d.bucket.Location, dirPath)
-		stat, err := os.Stat(dir)
+		stat, err := StatInBucket(d.bucket.Location, dirPath)
 		if err != nil {
 			// TODO it should not be nil at all
 			return err
@@ -395,8 +437,7 @@ func (d *dbb) removeAll(file string, event audit.Event) (err error) {
 	event.BucketID = d.bucket.ID
 	event.Path = path.Clean("/" + d.cleanName(file))
 	defer func() { event.Record(err) }()
-	target, err := resolveDAVPath(d, file, false)
-	if err != nil {
+	if _, err := resolveDAVPath(d, file, false); err != nil {
 		return err
 	}
 	info, err := d.Stat(file)
@@ -424,7 +465,7 @@ func (d *dbb) removeAll(file string, event audit.Event) (err error) {
 	if err := CheckBucketMarker(d.bucket.Location, d.bucket.MarkerID); err != nil {
 		return err
 	}
-	if err := os.RemoveAll(target); err != nil {
+	if err := RemoveAllInBucket(d.bucket.Location, event.Path); err != nil {
 		return err
 	}
 	if err := d.db.DeleteFileTree(d.bucket.ID, event.Path); err != nil {
@@ -626,7 +667,7 @@ func (d *dbb) removeMissingIndexEntry(file *db.File, revision uint64, scan *scan
 		return err
 	}
 	if treeRevision.Load() != revision {
-		if _, err := os.Lstat(filepath.Join(d.bucket.Location, file.Path)); !os.IsNotExist(err) {
+		if _, err := LstatInBucket(d.bucket.Location, file.Path); !os.IsNotExist(err) {
 			return err
 		}
 		current, err := d.db.GetFile(d.bucket.ID, file.Path)
@@ -658,7 +699,7 @@ func (d *dbb) Open(name string) (File, error) {
 	if err != nil {
 		return nil, err
 	}
-	file, err := os.Open(filepath.Join(d.bucket.Location, dbFile.Path))
+	file, err := OpenInBucket(d.bucket.Location, dbFile.Path)
 	if err != nil {
 		return nil, err
 	}
@@ -718,12 +759,19 @@ func (d *dbb) indexEntry(file string, info os.FileInfo, existing *db.File, scan 
 				return err
 			}
 		}
-	} else if d.hashAll && !entry.IsDir {
-		checksum, err := Hash("xxh3", filename)
-		if err != nil {
+	} else if !entry.IsDir {
+		// Confine non-regular entries (such as symlinks) strictly to the bucket
+		// root via os.Root so escaping symlinks are rejected in both hash and
+		// lazy-hash modes.
+		if d.hashAll {
+			checksum, err := HashInBucket(d.bucket.Location, file)
+			if err != nil {
+				return err
+			}
+			entry.Checksum = checksum
+		} else if _, err := StatInBucket(d.bucket.Location, file); err != nil {
 			return err
 		}
-		entry.Checksum = checksum
 	}
 
 	// Hash outside the publication lock. A move during the scan must not

@@ -31,12 +31,18 @@ func NewFS(db db.Database) IndexedFileSystem {
 
 // NewFSWithHashPolicy snapshots the current policy at the start of each bucket operation.
 func NewFSWithHashPolicy(db db.Database, hashAll func() bool) IndexedFileSystem {
-	return &fsDB{db: db, hashAll: hashAll, actor: audit.Actor{Source: "filesystem"}}
+	return NewFSWithPolicy(db, hashAll, nil)
+}
+
+// NewFSWithPolicy creates a filesystem enforcing both the hash policy and host access policy.
+func NewFSWithPolicy(db db.Database, hashAll func() bool, policy *AccessPolicy) IndexedFileSystem {
+	return &fsDB{db: db, hashAll: hashAll, policy: policy, actor: audit.Actor{Source: "filesystem"}}
 }
 
 type fsDB struct {
 	actor   audit.Actor
 	hashAll func() bool
+	policy  *AccessPolicy
 	db      db.Database
 }
 
@@ -89,6 +95,11 @@ func (fs *fsDB) openFile(name string, flag int, perm os.FileMode) (File, error) 
 		}
 		infos := make([]os.FileInfo, 0, len(buckets))
 		for _, bucket := range buckets {
+			if fs.policy != nil {
+				if _, err := fs.policy.CheckPath(bucket.Location); err != nil {
+					continue
+				}
+			}
 			stat, err := os.Stat(bucket.Location)
 			if err != nil {
 				log.Error("bucket is not exist", err)
@@ -171,6 +182,12 @@ func (fs *fsDB) IndexBucketChanges(bucket string) (IndexChanges, error) {
 		audit.Event{Actor: audit.Actor{Source: "full"}, Action: "scan", Bucket: bucket}.Record(err)
 		return IndexChanges{}, err
 	}
+	if fs.policy != nil {
+		if _, err := fs.policy.CheckPath(b.Location); err != nil {
+			audit.Event{Actor: audit.Actor{Source: "full"}, Action: "scan", Bucket: bucket}.Record(err)
+			return IndexChanges{}, err
+		}
+	}
 	var changes IndexChanges
 	d := fs.bucketFS(b)
 	d.changes = &changes
@@ -205,7 +222,12 @@ func (fs *fsDB) Copy(source string, target string) (err error) {
 		if err != nil {
 			return err
 		}
-		return os.CopyFS(targetFile.AbsPath(), os.DirFS(sourceFile.AbsPath()))
+		srcRoot, err := OpenBucketRoot(sourceFile.AbsPath())
+		if err != nil {
+			return err
+		}
+		defer srcRoot.Close()
+		return os.CopyFS(targetFile.AbsPath(), srcRoot.FS())
 	}
 
 	// Publish the copy through the same staged write as an upload. A file
@@ -520,6 +542,11 @@ func (fs *fsDB) bucket(name string) (*dbb, error) {
 		// TODO wrap error
 		return nil, err
 	}
+	if fs.policy != nil {
+		if _, err := fs.policy.CheckPath(b.Location); err != nil {
+			return nil, err
+		}
+	}
 	d := fs.bucketFS(b)
 	relative := strings.TrimPrefix(path.Clean("/"+d.cleanName(name)), "/")
 	top, _, _ := strings.Cut(relative, "/")
@@ -536,6 +563,11 @@ func (fs *fsDB) bucket(name string) (*dbb, error) {
 }
 
 func (fs *fsDB) walkBucket(b *db.Bucket, root string, fn WalkFunc) error {
+	if fs.policy != nil {
+		if _, err := fs.policy.CheckPath(b.Location); err != nil {
+			return err
+		}
+	}
 	d := fs.bucketFS(b)
 
 	return d.Walk(root, fn)
@@ -575,5 +607,10 @@ func (fs *fsDB) bucketFS(b *db.Bucket) *dbb {
 }
 
 func (fs *fsDB) indexBucket(b *db.Bucket) error {
+	if fs.policy != nil {
+		if _, err := fs.policy.CheckPath(b.Location); err != nil {
+			return err
+		}
+	}
 	return fs.bucketFS(b).Index()
 }
