@@ -152,3 +152,50 @@ func TestScrapeSearchAndFetchWithMockProviders(t *testing.T) {
 		t.Fatalf("unexpected album metadata: %+v", meta)
 	}
 }
+
+func TestAlbumDirOfAndFolderGrouping(t *testing.T) {
+	cases := map[string]string{
+		"/Artist/Album (2004)/01.flac": "/Artist/Album (2004)",
+		"/Artist/Album/CD1/01.flac":    "/Artist/Album",
+		"/Artist/Album/Disc 2/01.flac": "/Artist/Album",
+		"/Artist/Album/CD/01.flac":     "/Artist/Album",
+		"/Album/CD1/01.flac":           "/Album",
+		"/loose.mp3":                   "/",
+	}
+	for in, want := range cases {
+		if got := albumDirOf(in); got != want {
+			t.Fatalf("albumDirOf(%q) = %q, want %q", in, got, want)
+		}
+	}
+
+	tracks := []Track{
+		// Same album in two different folders must stay two independent units.
+		{ID: "1", Bucket: "Music", Path: "/FLAC/Adele/21/01.flac", Album: "21", Artist: "Adele"},
+		{ID: "2", Bucket: "Music", Path: "/FLAC/Adele/21/02.flac", Album: "21", Artist: "Adele"},
+		{ID: "3", Bucket: "Music", Path: "/MP3/Adele/21/01.mp3", Album: "21", Artist: "Adele"},
+		// Multi-disc album in CD1/CD2 collapses into a single unit.
+		{ID: "4", Bucket: "Music", Path: "/HOT/Best/CD1/01.flac", Album: "Best CD1", Artist: "H.O.T."},
+		{ID: "5", Bucket: "Music", Path: "/HOT/Best/CD2/01.flac", Album: "Best CD2", Artist: "H.O.T."},
+		// Root loose file stays a single-track unit.
+		{ID: "6", Bucket: "Music", Path: "/single.mp3", Title: "Single", Artist: "Solo"},
+	}
+	units := groupScrapeUnits(tracks)
+	if len(units) != 4 {
+		t.Fatalf("expected 4 scrape units, got %d: %+v", len(units), units)
+	}
+	albumUnits := 0
+	trackUnits := 0
+	for _, u := range units {
+		if u.isAlbum {
+			albumUnits++
+			if u.albumDir == "/HOT/Best" && (len(u.tracks) != 2 || u.albumTitle != "Best") {
+				t.Fatalf("unexpected multi-disc unit: %+v", u)
+			}
+		} else {
+			trackUnits++
+		}
+	}
+	if albumUnits != 3 || trackUnits != 1 {
+		t.Fatalf("expected 3 album units and 1 track unit, got %d album / %d track", albumUnits, trackUnits)
+	}
+}

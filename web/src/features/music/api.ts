@@ -321,6 +321,11 @@ export type MusicScrapeQueueSummary = {
 
 export type MusicScrapeReviewItem = {
   track: Track;
+  kind?: "album" | "track";
+  albumDir?: string;
+  albumTitle?: string;
+  artist?: string;
+  trackCount?: number;
   status: "ambiguous" | "unmatched" | "failed" | "matched" | "locked";
   error?: string;
   candidates?: ScrapeCandidate[];

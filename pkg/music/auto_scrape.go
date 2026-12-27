@@ -7,10 +7,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path"
+	"regexp"
+	"sort"
 	"strings"
 	"time"
 
 	"github.com/jerry-tao/fily/pkg/db"
+	"github.com/jerry-tao/fily/pkg/fs"
 	"github.com/jerry-tao/fily/pkg/log"
 	"github.com/jerry-tao/fily/pkg/scraper"
 )
@@ -25,6 +29,15 @@ const (
 	ScrapeStatusLocked    = "locked"
 
 	maxAutoScrapeAttempts = 3
+)
+
+var (
+	discSubdirPattern        = regexp.MustCompile(`(?i)^(?:disc|disk|cd)[\s\-_.]*\d*$`)
+	trailingDiscTagPattern   = regexp.MustCompile(`(?i)[\s\-_]*[\[(]?(?:disc|disk|cd)[\s\-_.]*\d+[\])]?\s*$`)
+	trailingYearTagPattern   = regexp.MustCompile(`\s*[\[(](?:19|20)\d{2}[^)\]]*[\])]\s*$`)
+	trailingUnknownYearTag   = regexp.MustCompile(`\s*[\[(]年份不详[\])]\s*$`)
+	cjkBracketTitlePattern   = regexp.MustCompile(`^\s*\d*\s*【([^】]+)】`)
+	leadingFolderNumPattern  = regexp.MustCompile(`^\s*\d{1,3}[\s\-_.)]+`)
 )
 
 // ScrapeQueueSummary summarizes the music auto-scrape review queue.
@@ -46,9 +59,14 @@ type ScrapeQueueQuery struct {
 	SummaryOnly bool
 }
 
-// ScrapeReviewItem represents a music track waiting for user confirmation or retry.
+// ScrapeReviewItem represents a music album folder (or root loose track) in the review queue.
 type ScrapeReviewItem struct {
 	Track      Track               `json:"track"`
+	Kind       string              `json:"kind,omitempty"`
+	AlbumDir   string              `json:"albumDir,omitempty"`
+	AlbumTitle string              `json:"albumTitle,omitempty"`
+	Artist     string              `json:"artist,omitempty"`
+	TrackCount int                 `json:"trackCount,omitempty"`
 	Status     string              `json:"status"`
 	Error      string              `json:"error,omitempty"`
 	Candidates []scraper.Candidate `json:"candidates,omitempty"`
@@ -69,10 +87,196 @@ type TriggerAutoScrapeRequest struct {
 	Mode string `json:"mode,omitempty"`
 }
 
-// ConfirmScrapeCandidateRequest confirms a cached candidate for a track.
+// ConfirmScrapeCandidateRequest confirms a cached candidate for an album or track.
 type ConfirmScrapeCandidateRequest struct {
 	ProviderID string `json:"providerId"`
 	ID         string `json:"id"`
+}
+
+// albumDirOf collapses multi-disc subdirectories (CD1, Disc 2, CD, etc.) into
+// the owning album folder. Files directly in the bucket root return "/".
+func albumDirOf(trackPath string) string {
+	dir := path.Dir(trackPath)
+	if dir == "" || dir == "." || dir == "/" {
+		return "/"
+	}
+	parts := strings.Split(strings.Trim(dir, "/"), "/")
+	for len(parts) > 1 {
+		if discSubdirPattern.MatchString(strings.TrimSpace(parts[len(parts)-1])) {
+			parts = parts[:len(parts)-1]
+		} else {
+			break
+		}
+	}
+	if len(parts) == 0 {
+		return "/"
+	}
+	return "/" + strings.Join(parts, "/")
+}
+
+func cleanAlbumTag(raw string) string {
+	s := strings.TrimSpace(raw)
+	s = trailingDiscTagPattern.ReplaceAllString(s, "")
+	return strings.TrimSpace(s)
+}
+
+func cleanAlbumFolderName(folder, parentArtist string) string {
+	raw := strings.TrimSpace(folder)
+	if raw == "" {
+		return ""
+	}
+	if m := cjkBracketTitlePattern.FindStringSubmatch(raw); len(m) == 2 && strings.TrimSpace(m[1]) != "" {
+		return strings.TrimSpace(m[1])
+	}
+	s := bracketTagPattern.ReplaceAllString(raw, " ")
+	s = trailingYearTagPattern.ReplaceAllString(s, "")
+	s = trailingUnknownYearTag.ReplaceAllString(s, "")
+	s = trailingDiscTagPattern.ReplaceAllString(s, "")
+	s = leadingFolderNumPattern.ReplaceAllString(s, "")
+	s = strings.TrimSpace(s)
+	if parentArtist != "" {
+		for _, sep := range []string{" - ", " – ", " — "} {
+			if prefix, rest, ok := strings.Cut(s, sep); ok && strings.EqualFold(strings.TrimSpace(prefix), strings.TrimSpace(parentArtist)) {
+				s = strings.TrimSpace(rest)
+				break
+			}
+		}
+	}
+	if s == "" {
+		return raw
+	}
+	return s
+}
+
+func mostCommonValue(values []string) string {
+	counts := map[string]int{}
+	best := ""
+	bestCount := 0
+	for _, v := range values {
+		v = strings.TrimSpace(v)
+		if v == "" {
+			continue
+		}
+		counts[v]++
+		if counts[v] > bestCount {
+			bestCount = counts[v]
+			best = v
+		}
+	}
+	return best
+}
+
+type albumScrapeUnit struct {
+	key        string
+	albumDir   string
+	isAlbum    bool
+	rep        Track
+	tracks     []Track
+	albumTitle string
+	artist     string
+	year       string
+}
+
+func groupScrapeUnits(tracks []Track) []albumScrapeUnit {
+	byFolder := make(map[string]*albumScrapeUnit)
+	order := make([]string, 0)
+	var singles []albumScrapeUnit
+
+	for _, tr := range tracks {
+		if tr.Offline {
+			continue
+		}
+		dir := albumDirOf(tr.Path)
+		if dir == "/" {
+			singles = append(singles, albumScrapeUnit{
+				key:        "track:" + tr.ID,
+				albumDir:   "/",
+				isAlbum:    false,
+				rep:        tr,
+				tracks:     []Track{tr},
+				albumTitle: strings.TrimSpace(tr.Album),
+				artist:     strings.TrimSpace(first(tr.Artist, tr.AlbumArtist)),
+				year:       strings.TrimSpace(tr.Year),
+			})
+			continue
+		}
+		// Bucket + albumDir guarantees two different folders containing the same
+		// album (e.g. FLAC vs MP3 or different buckets) are scraped independently.
+		key := tr.Bucket + "\x00" + dir
+		u, ok := byFolder[key]
+		if !ok {
+			u = &albumScrapeUnit{
+				key:      key,
+				albumDir: dir,
+				isAlbum:  true,
+				rep:      tr,
+			}
+			byFolder[key] = u
+			order = append(order, key)
+		}
+		u.tracks = append(u.tracks, tr)
+	}
+
+	sort.Strings(order)
+	units := make([]albumScrapeUnit, 0, len(order)+len(singles))
+	for _, key := range order {
+		u := byFolder[key]
+		u.rep = u.tracks[0]
+		albums := make([]string, 0, len(u.tracks))
+		artists := make([]string, 0, len(u.tracks))
+		years := make([]string, 0, len(u.tracks))
+		for _, tr := range u.tracks {
+			if a := cleanAlbumTag(tr.Album); a != "" {
+				albums = append(albums, a)
+			}
+			if ar := strings.TrimSpace(first(tr.AlbumArtist, tr.Artist)); ar != "" {
+				artists = append(artists, ar)
+			}
+			if y := strings.TrimSpace(tr.Year); y != "" {
+				years = append(years, y)
+			}
+		}
+		parentDir := path.Dir(u.albumDir)
+		parentArtist := ""
+		if parentDir != "/" && parentDir != "." {
+			parentArtist = strings.TrimSpace(path.Base(parentDir))
+		}
+		u.artist = first(mostCommonValue(artists), parentArtist)
+		u.albumTitle = first(mostCommonValue(albums), cleanAlbumFolderName(path.Base(u.albumDir), u.artist))
+		u.year = mostCommonValue(years)
+		units = append(units, *u)
+	}
+	units = append(units, singles...)
+	return units
+}
+
+func (u albumScrapeUnit) needsAutoScrape() bool {
+	for _, tr := range u.tracks {
+		if trackNeedsAutoScrape(tr) {
+			return true
+		}
+	}
+	return false
+}
+
+func (u albumScrapeUnit) fingerprint() string {
+	if !u.isAlbum {
+		return trackFingerprint(u.rep)
+	}
+	allCover := true
+	allMeta := true
+	for _, tr := range u.tracks {
+		if !tr.Cover {
+			allCover = false
+		}
+		if tr.GeneratedTitle || strings.TrimSpace(tr.Artist) == "" || strings.TrimSpace(tr.Album) == "" {
+			allMeta = false
+		}
+	}
+	raw := fmt.Sprintf("album|%s|%s|%s|%s|%s|%v|%v|%d",
+		u.rep.Bucket, u.albumDir, u.albumTitle, u.artist, u.year, allCover, allMeta, len(u.tracks))
+	sum := sha256.Sum256([]byte(raw))
+	return hex.EncodeToString(sum[:16])
 }
 
 // SetAutoScrape configures whether automatic incremental scraping is enabled for music.
@@ -131,7 +335,8 @@ func (s *Service) runAutoScrapePass(ctx context.Context) {
 		s.autoMu.Unlock()
 	}()
 
-	if len(s.scraperRegistry().Searchers(scraper.KindTrack, nil)) == 0 {
+	if len(s.scraperRegistry().Searchers(scraper.KindAlbum, nil)) == 0 &&
+		len(s.scraperRegistry().Searchers(scraper.KindTrack, nil)) == 0 {
 		return
 	}
 
@@ -144,6 +349,7 @@ func (s *Service) runAutoScrapePass(ctx context.Context) {
 		return
 	}
 
+	units := groupScrapeUnits(lib.Tracks)
 	now := time.Now().UTC()
 	var matched, ambiguous, unmatched, failed, processed int
 	var run *db.TaskRun
@@ -154,15 +360,15 @@ func (s *Service) runAutoScrapePass(ctx context.Context) {
 		}
 	}
 
-	for _, tr := range lib.Tracks {
+	for _, unit := range units {
 		if ctx.Err() != nil {
 			break
 		}
-		if !trackNeedsAutoScrape(tr) {
+		if !unit.needsAutoScrape() {
 			continue
 		}
-		fp := trackFingerprint(tr)
-		if !shouldAutoScrapeTrack(states[tr.ID], fp, now) {
+		fp := unit.fingerprint()
+		if !shouldAutoScrapeTrack(states[unit.rep.ID], fp, now) {
 			continue
 		}
 
@@ -176,7 +382,12 @@ func (s *Service) runAutoScrapePass(ctx context.Context) {
 			}
 		}
 
-		status := s.autoScrapeTrack(ctx, tr, fp, states[tr.ID].Attempts)
+		var status string
+		if unit.isAlbum {
+			status = s.autoScrapeAlbum(ctx, unit, fp, states[unit.rep.ID].Attempts)
+		} else {
+			status = s.autoScrapeTrack(ctx, unit.rep, fp, states[unit.rep.ID].Attempts)
+		}
 		switch status {
 		case ScrapeStatusMatched:
 			matched++
@@ -241,6 +452,54 @@ func shouldAutoScrapeTrack(st db.MusicScrapeState, fp string, now time.Time) boo
 	}
 }
 
+func (s *Service) autoScrapeAlbum(ctx context.Context, unit albumScrapeUnit, fp string, prevAttempts int) string {
+	albumTitle := strings.TrimSpace(unit.albumTitle)
+	if albumTitle == "" {
+		_ = s.saveMusicScrapeState(ctx, unit.rep.ID, ScrapeStatusUnmatched, fp, nil, "无法识别专辑名称", 0, "")
+		return ScrapeStatusUnmatched
+	}
+
+	searchRes, err := s.ScrapeSearch(ctx, ScrapeSearchRequest{
+		Kind:        scraper.KindAlbum,
+		Title:       albumTitle,
+		Album:       albumTitle,
+		Artist:      unit.artist,
+		AlbumArtist: unit.artist,
+	})
+	if err != nil {
+		s.recordMusicScrapeFailure(ctx, unit.rep.ID, fp, prevAttempts, err.Error())
+		return ScrapeStatusFailed
+	}
+	if len(searchRes.Candidates) == 0 && len(searchRes.Errors) > 0 {
+		var firstErr string
+		for _, msg := range searchRes.Errors {
+			firstErr = msg
+			break
+		}
+		s.recordMusicScrapeFailure(ctx, unit.rep.ID, fp, prevAttempts, firstErr)
+		return ScrapeStatusFailed
+	}
+
+	outcome := scraper.ScoreMusicCandidates(albumTitle, unit.artist, "", searchRes.Candidates)
+	switch outcome.Decision {
+	case scraper.MatchMatched:
+		best := outcome.Best
+		if err := s.applyCandidateToAlbum(ctx, 0, unit, best.ProviderID, best.ID, best.ExternalIDs, ScrapeStatusMatched, fp); err != nil {
+			s.recordMusicScrapeFailure(ctx, unit.rep.ID, fp, prevAttempts, err.Error())
+			return ScrapeStatusFailed
+		}
+		return ScrapeStatusMatched
+
+	case scraper.MatchAmbiguous:
+		_ = s.saveMusicScrapeState(ctx, unit.rep.ID, ScrapeStatusAmbiguous, fp, outcome.Candidates, "", 0, "")
+		return ScrapeStatusAmbiguous
+
+	default:
+		_ = s.saveMusicScrapeState(ctx, unit.rep.ID, ScrapeStatusUnmatched, fp, nil, "", 0, "")
+		return ScrapeStatusUnmatched
+	}
+}
+
 func (s *Service) autoScrapeTrack(ctx context.Context, tr Track, fp string, prevAttempts int) string {
 	cleanTitle := cleanSearchTitle(tr.Title)
 	if cleanTitle == "" {
@@ -287,6 +546,107 @@ func (s *Service) autoScrapeTrack(ctx context.Context, tr Track, fp string, prev
 		_ = s.saveMusicScrapeState(ctx, tr.ID, ScrapeStatusUnmatched, fp, nil, "", 0, "")
 		return ScrapeStatusUnmatched
 	}
+}
+
+func (s *Service) applyCandidateToAlbum(
+	ctx context.Context,
+	account int,
+	unit albumScrapeUnit,
+	providerID, candID string,
+	extIDs scraper.ExternalIDs,
+	stateStatus, fp string,
+) error {
+	meta, err := s.ScrapeFetch(ctx, ScrapeFetchRequest{
+		ProviderID:  providerID,
+		ID:          candID,
+		Kind:        scraper.KindAlbum,
+		ExternalIDs: extIDs,
+	})
+	if err != nil {
+		return err
+	}
+
+	// Apply album.nfo & cover to each immediate audio directory inside this album
+	// folder (usually 1, or 1 per disc subdirectory such as CD1/CD2).
+	seenDirs := make(map[string]bool)
+	dirReps := make([]Track, 0, 2)
+	for _, tr := range unit.tracks {
+		d := path.Dir(tr.Path)
+		if !seenDirs[d] {
+			seenDirs[d] = true
+			dirReps = append(dirReps, tr)
+		}
+	}
+	if len(dirReps) == 0 {
+		dirReps = []Track{unit.rep}
+	}
+
+	albumVal := first(meta.Album, meta.Title)
+	albumArtistVal := first(meta.AlbumArtist, meta.Artist)
+	coverURL := ""
+	for _, art := range meta.Artworks {
+		if u := strings.TrimSpace(art.URL); u != "" {
+			coverURL = u
+			break
+		}
+	}
+
+	for _, dirRep := range dirReps {
+		previews := s.PreviewMetadata(ctx, account, []string{dirRep.ID}, true)
+		if len(previews) == 0 {
+			return errors.New("无法读取专辑编辑信息")
+		}
+		if previews[0].Error != "" {
+			return errors.New(previews[0].Error)
+		}
+		preview := previews[0]
+
+		changes := tagChanges{}
+		setIfPresent := func(field, val string) {
+			val = strings.TrimSpace(val)
+			if val == "" {
+				return
+			}
+			if _, allowed := preview.Values[field]; !allowed {
+				return
+			}
+			if preview.Values[field] != val {
+				v := val
+				changes[field] = &v
+			}
+		}
+		setIfPresent("album", albumVal)
+		setIfPresent("albumArtist", albumArtistVal)
+		setIfPresent("year", meta.Year)
+		if len(meta.Genres) > 0 {
+			setIfPresent("genre", meta.Genres[0])
+		}
+
+		if len(changes) > 0 {
+			results := s.ApplyMetadata(ctx, account, []EditItem{{
+				TrackID: dirRep.ID,
+				Base:    preview.Base,
+				Changes: changes,
+			}})
+			if len(results) > 0 && results[0].Error != "" {
+				return errors.New(results[0].Error)
+			}
+		}
+
+		if coverURL != "" {
+			_, _ = s.SaveAlbumCover(ctx, account, AlbumCoverRequest{
+				TrackID: dirRep.ID,
+				URL:     coverURL,
+			})
+		}
+
+		// Refresh sibling audio files in the same directory so they pick up album.nfo & cover.
+		if f, fErr := s.file(dirRep.FileID); fErr == nil {
+			s.BucketChanged(f.bucket.ID, []string{nfoRelPath(f.row.Path)}, fs.PathChanges{})
+		}
+	}
+
+	return s.saveMusicScrapeState(ctx, unit.rep.ID, stateStatus, fp, nil, "", 0, "")
 }
 
 func (s *Service) applyCandidateToTrack(
@@ -403,7 +763,7 @@ func (s *Service) saveMusicScrapeState(
 	})
 }
 
-// ScrapeQueue returns music tracks waiting for user confirmation or retry.
+// ScrapeQueue returns music items waiting for user confirmation or retry.
 func (s *Service) ScrapeQueue(ctx context.Context) (ScrapeQueueResponse, error) {
 	return s.ScrapeQueuePage(ctx, ScrapeQueueQuery{Limit: 200})
 }
@@ -505,11 +865,30 @@ func (s *Service) ScrapeQueuePage(ctx context.Context, q ScrapeQueueQuery) (Scra
 		if !ok {
 			continue
 		}
+		dir := albumDirOf(tr.Path)
+		isAlbum := dir != "/"
+		kind := "track"
+		albumTitle := tr.Title
+		artist := first(tr.Artist, tr.AlbumArtist)
+		if isAlbum {
+			kind = "album"
+			parentDir := path.Dir(dir)
+			parentArtist := ""
+			if parentDir != "/" && parentDir != "." {
+				parentArtist = strings.TrimSpace(path.Base(parentDir))
+			}
+			artist = first(strings.TrimSpace(tr.AlbumArtist), strings.TrimSpace(tr.Artist), parentArtist)
+			albumTitle = first(cleanAlbumTag(tr.Album), cleanAlbumFolderName(path.Base(dir), artist), tr.Title)
+		}
 		entry := ScrapeReviewItem{
-			Track:     tr,
-			Status:    st.Status,
-			Error:     st.Error,
-			UpdatedAt: st.UpdatedAt,
+			Track:      tr,
+			Kind:       kind,
+			AlbumDir:   dir,
+			AlbumTitle: albumTitle,
+			Artist:     artist,
+			Status:     st.Status,
+			Error:      st.Error,
+			UpdatedAt:  st.UpdatedAt,
 		}
 		if st.Candidates != "" {
 			var cands []scraper.Candidate
@@ -541,10 +920,36 @@ func (s *Service) ConfirmScrapeCandidate(ctx context.Context, account int, track
 	if strings.TrimSpace(trackID) == "" || strings.TrimSpace(req.ProviderID) == "" || strings.TrimSpace(req.ID) == "" {
 		return errors.New("缺少曲目或候选条目信息")
 	}
+	fid, err := trackFileID(trackID)
+	if err != nil {
+		return err
+	}
+	f, err := s.file(fid)
+	if err != nil {
+		return err
+	}
+	dir := albumDirOf(f.row.Path)
+	if dir != "/" {
+		lib, lErr := s.Library(ctx)
+		if lErr == nil {
+			for _, u := range groupScrapeUnits(lib.Tracks) {
+				if u.isAlbum && u.rep.Bucket == f.bucket.Name && u.albumDir == dir {
+					u.rep.ID = trackID
+					return s.applyCandidateToAlbum(ctx, account, u, req.ProviderID, req.ID, nil, ScrapeStatusLocked, "")
+				}
+			}
+		}
+		return s.applyCandidateToAlbum(ctx, account, albumScrapeUnit{
+			albumDir: dir,
+			isAlbum:  true,
+			rep:      Track{ID: trackID, FileID: fid, Bucket: f.bucket.Name, Path: f.row.Path},
+			tracks:   []Track{{ID: trackID, FileID: fid, Bucket: f.bucket.Name, Path: f.row.Path}},
+		}, req.ProviderID, req.ID, nil, ScrapeStatusLocked, "")
+	}
 	return s.applyCandidateToTrack(ctx, account, trackID, req.ProviderID, req.ID, nil, ScrapeStatusLocked, "")
 }
 
-// DismissScrapeReview removes a track from the review queue and locks it against auto-scraping.
+// DismissScrapeReview removes an album or track from the review queue and locks it against auto-scraping.
 func (s *Service) DismissScrapeReview(ctx context.Context, trackID string) error {
 	if strings.TrimSpace(trackID) == "" {
 		return errors.New("缺少曲目编号")

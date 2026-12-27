@@ -45,3 +45,11 @@ func init() {
 		return err
 	})
 }
+
+// Migrate from per-track auto-scrape states to album-folder granularity.
+func init() {
+	AddMigrations(2026122701, func(db *sql.DB) error {
+		_, err := db.Exec(`DELETE FROM music_scrape_state WHERE status <> 'locked'`)
+		return err
+	})
+}

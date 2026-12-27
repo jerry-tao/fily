@@ -23,17 +23,16 @@ import {
   triggerMusicAutoScrape,
   type MusicScrapeReviewItem,
   type MusicScrapeTab,
-  type Track,
 } from "./api";
 
 type Props = {
   close: () => void;
-  onEditTrack?: (track: Track) => void;
+  onEditEntry?: (entry: MusicScrapeReviewItem) => void;
 };
 
 const PAGE_SIZE = 50;
 
-export function MusicScrapeReviewDialog({ close, onEditTrack }: Props) {
+export function MusicScrapeReviewDialog({ close, onEditEntry }: Props) {
   const tr = useTranslation();
   const client = useQueryClient();
   const [tab, setTab] = useState<MusicScrapeTab>("ambiguous");
@@ -137,6 +136,19 @@ export function MusicScrapeReviewDialog({ close, onEditTrack }: Props) {
   const isPendingStatus = (status: MusicScrapeReviewItem["status"]) =>
     status === "ambiguous" || status === "unmatched" || status === "failed";
 
+  const entryTitle = (entry: MusicScrapeReviewItem) =>
+    entry.kind === "album"
+      ? entry.albumTitle || entry.track.album || entry.track.title
+      : entry.track.title;
+
+  const entrySub = (entry: MusicScrapeReviewItem) =>
+    entry.kind === "album"
+      ? entry.artist || entry.track.albumArtist || entry.track.artist
+      : [entry.track.artist, entry.track.album].filter(Boolean).join(" · ");
+
+  const entryPath = (entry: MusicScrapeReviewItem) =>
+    entry.kind === "album" && entry.albumDir ? entry.albumDir : entry.track.path;
+
   return (
     <Dialog
       title={tr("自动刮削队列")}
@@ -236,14 +248,14 @@ export function MusicScrapeReviewDialog({ close, onEditTrack }: Props) {
                 {tr("返回列表")}
               </button>
               <div className="inline-actions">
-                {onEditTrack && (
+                {onEditEntry && (
                   <button
                     type="button"
                     className="btn"
                     disabled={busy}
                     onClick={() => {
                       close();
-                      onEditTrack(selected.track);
+                      onEditEntry(selected);
                     }}
                   >
                     {tr("手动刮削")}
@@ -265,22 +277,20 @@ export function MusicScrapeReviewDialog({ close, onEditTrack }: Props) {
 
             <div className="scrape-review-detail-card">
               <div className="scrape-review-detail-head">
-                <strong>{selected.track.title}</strong>
+                <strong>{entryTitle(selected)}</strong>
                 <span className={`scrape-review-badge ${statusMeta(selected).cls}`}>
                   {statusMeta(selected).label}
                 </span>
               </div>
-              {(selected.track.artist || selected.track.album) && (
+              {entrySub(selected) && (
                 <div className="scrape-review-detail-meta">
-                  {[selected.track.artist, selected.track.album]
-                    .filter(Boolean)
-                    .join(" · ")}
+                  {entrySub(selected)}
                 </div>
               )}
               <div className="scrape-review-detail-path">
                 {selected.track.bucket
-                  ? `${selected.track.bucket}${selected.track.path}`
-                  : selected.track.path}
+                  ? `${selected.track.bucket}${entryPath(selected)}`
+                  : entryPath(selected)}
               </div>
               {selected.error && (
                 <div className="error-text" style={{ fontSize: 12 }}>
@@ -373,9 +383,9 @@ export function MusicScrapeReviewDialog({ close, onEditTrack }: Props) {
                 <tbody>
                   {items.map((entry) => {
                     const meta = statusMeta(entry);
-                    const sub = [entry.track.artist, entry.track.album]
-                      .filter(Boolean)
-                      .join(" · ");
+                    const title = entryTitle(entry);
+                    const sub = entrySub(entry);
+                    const displayPath = entryPath(entry);
                     return (
                       <tr
                         key={entry.track.id}
@@ -389,8 +399,8 @@ export function MusicScrapeReviewDialog({ close, onEditTrack }: Props) {
                         }}
                       >
                         <td className="scrape-review-cell-title">
-                          <span className="scrape-review-title-main" title={entry.track.title}>
-                            {entry.track.title}
+                          <span className="scrape-review-title-main" title={title}>
+                            {title}
                           </span>
                           {sub && (
                             <span className="scrape-review-title-sub" title={sub}>
@@ -399,8 +409,8 @@ export function MusicScrapeReviewDialog({ close, onEditTrack }: Props) {
                           )}
                         </td>
                         <td className="scrape-review-cell-path">
-                          <span className="scrape-review-path" title={entry.track.path}>
-                            {entry.track.path}
+                          <span className="scrape-review-path" title={displayPath}>
+                            {displayPath}
                           </span>
                         </td>
                         <td className="scrape-review-cell-status">

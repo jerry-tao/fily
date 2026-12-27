@@ -406,7 +406,22 @@ function MusicLibraryView({
       {reviewOpen && (
         <MusicScrapeReviewDialog
           close={() => setReviewOpen(false)}
-          onEditTrack={(track) => setEditing({ items: [track], album: false })}
+          onEditEntry={(entry) => {
+            if (entry.kind === "album" && entry.albumDir) {
+              const prefix = entry.albumDir + "/";
+              const albumItems = songs.filter(
+                (t) =>
+                  t.bucket === entry.track.bucket &&
+                  t.path.startsWith(prefix),
+              );
+              setEditing({
+                items: albumItems.length > 0 ? albumItems : [entry.track],
+                album: true,
+              });
+              return;
+            }
+            setEditing({ items: [entry.track], album: false });
+          }}
         />
       )}
       <div className="music-toolbar">
