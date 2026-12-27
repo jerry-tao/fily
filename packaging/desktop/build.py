@@ -1,6 +1,7 @@
 """Build an offline Fily installer from the current checkout."""
 
 import argparse
+import base64
 import os
 import platform
 import plistlib
@@ -36,8 +37,24 @@ BUILD = ROOT / "build"
 CACHE = BUILD / "desktop-cache"
 
 
+TMDB_BUILTIN_MASK = b"fily-tmdb-builtin-v1"
+
+
+def encode_builtin_tmdb_key(raw):
+    data = raw.encode("utf-8")
+    masked = bytes(b ^ TMDB_BUILTIN_MASK[i % len(TMDB_BUILTIN_MASK)] for i, b in enumerate(data))
+    return base64.b64encode(masked).decode("ascii")
+
+
 def run(*args, cwd=ROOT, env=None):
-    subprocess.run(args, cwd=cwd, env=env, check=True)
+    try:
+        subprocess.run(args, cwd=cwd, env=env, check=True)
+    except subprocess.CalledProcessError as exc:
+        redacted = [
+            re.sub(r"(builtinAPIKey(?:Encoded)?=)[^\s]+", r"\1<redacted>", str(a))
+            for a in args
+        ]
+        raise subprocess.CalledProcessError(exc.returncode, redacted, exc.output, exc.stderr) from None
 
 
 def build_version(base, commit, dev_run):
@@ -55,7 +72,12 @@ def installer_prefix(version, commit):
 
 def linker_flags(version, commit):
     pkg = "github.com/jerry-tao/fily/pkg"
-    return f"-ldflags=-s -w -X {pkg}.Commit={commit} -X {pkg}.buildVersion={version}"
+    flags = f"-ldflags=-s -w -X {pkg}.Commit={commit} -X {pkg}.buildVersion={version}"
+    tmdb_key = os.environ.get("FILY_TMDB_API_KEY", "").strip()
+    if tmdb_key:
+        encoded = encode_builtin_tmdb_key(tmdb_key)
+        flags += f" -X {pkg}/scraper/tmdb.builtinAPIKeyEncoded={encoded}"
+    return flags
 
 
 def web_export(work, commit, version, desktop=True):
