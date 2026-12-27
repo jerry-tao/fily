@@ -308,17 +308,20 @@ export function saveAlbumCover(body: {
   );
 }
 
+export type MusicScrapeTab = "ambiguous" | "unmatched" | "matched";
+
 export type MusicScrapeQueueSummary = {
   ambiguous: number;
   unmatched: number;
   failed: number;
+  matched: number;
   running: boolean;
   enabled: boolean;
 };
 
 export type MusicScrapeReviewItem = {
   track: Track;
-  status: "ambiguous" | "unmatched" | "failed";
+  status: "ambiguous" | "unmatched" | "failed" | "matched" | "locked";
   error?: string;
   candidates?: ScrapeCandidate[];
   updatedAt?: string;
@@ -327,15 +330,39 @@ export type MusicScrapeReviewItem = {
 export type MusicScrapeQueue = {
   summary: MusicScrapeQueueSummary;
   items: MusicScrapeReviewItem[];
+  total: number;
+  offset: number;
+  limit: number;
 };
 
-export const musicScrapeQueueQuery = queryOptions({
-  queryKey: ["music", "scrape-queue"],
+export const musicScrapeSummaryQuery = queryOptions({
+  queryKey: ["music", "scrape-queue", "summary"],
   queryFn: ({ signal }) =>
-    request<MusicScrapeQueue>("/api/music/scrape/queue", { signal }),
+    request<MusicScrapeQueue>("/api/music/scrape/queue?summary=1", { signal }),
   staleTime: 0,
-  refetchInterval: (query) => (query.state.data?.summary.running ? 2000 : 15000),
+  refetchInterval: (query) => (query.state.data?.summary.running ? 5000 : 30000),
 });
+
+export function musicScrapeQueuePageQuery(params: {
+  tab: MusicScrapeTab;
+  q: string;
+  offset: number;
+  limit: number;
+}) {
+  const qs = new URLSearchParams({
+    tab: params.tab,
+    offset: String(params.offset),
+    limit: String(params.limit),
+  });
+  if (params.q.trim()) qs.set("q", params.q.trim());
+  return queryOptions({
+    queryKey: ["music", "scrape-queue", "page", params.tab, params.q.trim(), params.offset, params.limit],
+    queryFn: ({ signal }) =>
+      request<MusicScrapeQueue>("/api/music/scrape/queue?" + qs.toString(), { signal }),
+    staleTime: 0,
+    refetchInterval: (query) => (query.state.data?.summary.running ? 5000 : 15000),
+  });
+}
 
 export function triggerMusicAutoScrape(mode: "missing" | "retry" = "missing") {
   return request<{ ok: boolean }>(

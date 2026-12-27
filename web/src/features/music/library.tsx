@@ -31,7 +31,7 @@ import {
   playlistId,
   trackTitle,
   libraryQuery,
-  musicScrapeQueueQuery,
+  musicScrapeSummaryQuery,
   useCollection,
   coverUrl,
   time,
@@ -136,7 +136,7 @@ function MusicLibraryView({
 }) {
   const tr = useTranslation();
   const library = useQuery(libraryQuery);
-  const scrapeQueue = useQuery(musicScrapeQueueQuery);
+  const scrapeQueue = useQuery(musicScrapeSummaryQuery);
   const [reviewOpen, setReviewOpen] = useState(false);
   const pendingReviewCount =
     (scrapeQueue.data?.summary.ambiguous ?? 0) +

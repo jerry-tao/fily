@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"strings"
 
 	sq "github.com/Masterminds/squirrel"
 	"github.com/jmoiron/sqlx"
@@ -283,4 +284,111 @@ func (s *MusicStore) UpsertScrapeState(ctx context.Context, st MusicScrapeState)
 func (s *MusicStore) ClearRetryableScrapeStates(ctx context.Context) error {
 	_, err := s.db.ExecContext(ctx, `DELETE FROM music_scrape_state WHERE status IN ('failed','unmatched','ambiguous')`)
 	return err
+}
+
+func (s *MusicStore) ScrapeStateCounts(ctx context.Context) (map[string]int, error) {
+	var rows []struct {
+		Status string `db:"status"`
+		Count  int    `db:"cnt"`
+	}
+	err := s.db.SelectContext(ctx, &rows, `SELECT status, COUNT(*) AS cnt FROM music_scrape_state GROUP BY status`)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]int, len(rows))
+	for _, r := range rows {
+		out[r.Status] = r.Count
+	}
+	return out, nil
+}
+
+func (s *MusicStore) LoadScrapeStatesPage(ctx context.Context, statuses []string, query string, limit, offset int) ([]MusicScrapeState, int, error) {
+	if len(statuses) == 0 {
+		return nil, 0, nil
+	}
+	q := strings.TrimSpace(strings.ToLower(query))
+	if q == "" {
+		countSQL, countArgs, err := sqlx.In(`SELECT COUNT(*) FROM music_scrape_state WHERE status IN (?)`, statuses)
+		if err != nil {
+			return nil, 0, err
+		}
+		var total int
+		if err := s.db.GetContext(ctx, &total, countSQL, countArgs...); err != nil {
+			return nil, 0, err
+		}
+		if total == 0 || limit <= 0 {
+			return nil, total, nil
+		}
+		pageSQL, pageArgs, err := sqlx.In(`SELECT track_id,status,fingerprint,candidates,error,attempts,retry_after,updated_at
+ FROM music_scrape_state
+ WHERE status IN (?)
+ ORDER BY updated_at DESC, track_id
+ LIMIT ? OFFSET ?`, statuses, limit, offset)
+		if err != nil {
+			return nil, 0, err
+		}
+		var rows []MusicScrapeState
+		if err := s.db.SelectContext(ctx, &rows, pageSQL, pageArgs...); err != nil {
+			return nil, 0, err
+		}
+		return rows, total, nil
+	}
+
+	like := "%" + q + "%"
+	countSQL, countArgs, err := sqlx.In(`SELECT COUNT(*)
+ FROM music_scrape_state st
+ JOIN files f ON f.id = CAST(st.track_id AS INTEGER)
+ JOIN music_index m ON m.file_id = f.id
+ WHERE st.status IN (?) AND (lower(f.path) LIKE ? OR lower(CAST(m.metadata AS TEXT)) LIKE ?)`, statuses, like, like)
+	if err != nil {
+		return nil, 0, err
+	}
+	var total int
+	if err := s.db.GetContext(ctx, &total, countSQL, countArgs...); err != nil {
+		return nil, 0, err
+	}
+	if total == 0 || limit <= 0 {
+		return nil, total, nil
+	}
+	pageSQL, pageArgs, err := sqlx.In(`SELECT st.track_id,st.status,st.fingerprint,st.candidates,st.error,st.attempts,st.retry_after,st.updated_at
+ FROM music_scrape_state st
+ JOIN files f ON f.id = CAST(st.track_id AS INTEGER)
+ JOIN music_index m ON m.file_id = f.id
+ WHERE st.status IN (?) AND (lower(f.path) LIKE ? OR lower(CAST(m.metadata AS TEXT)) LIKE ?)
+ ORDER BY st.updated_at DESC, st.track_id
+ LIMIT ? OFFSET ?`, statuses, like, like, limit, offset)
+	if err != nil {
+		return nil, 0, err
+	}
+	var rows []MusicScrapeState
+	if err := s.db.SelectContext(ctx, &rows, pageSQL, pageArgs...); err != nil {
+		return nil, 0, err
+	}
+	return rows, total, nil
+}
+
+func (s *MusicStore) IndexedByFileIDs(ctx context.Context, fileIDs []int) ([]IndexedMusic, error) {
+	if len(fileIDs) == 0 {
+		return nil, nil
+	}
+	var out []IndexedMusic
+	for len(fileIDs) > 0 {
+		n := min(len(fileIDs), 500)
+		q, args, err := sqlx.In(`SELECT f.bucket_id,b.name AS bucket,
+ json_extract(CAST(m.metadata AS TEXT),'$.Tracks') AS tracks
+ FROM music_index m JOIN files f ON f.id=m.file_id JOIN buckets b ON b.id=f.bucket_id
+ WHERE f.id IN (?) AND `+inMusicSource+`
+ AND m.version <> json_extract(CAST(m.metadata AS TEXT),'$.SourceVersion')
+ AND f.path = json_extract(CAST(m.metadata AS TEXT),'$.Tracks[0].path')`, fileIDs[:n])
+		if err != nil {
+			return nil, err
+		}
+		var batch []IndexedMusic
+		if err := s.db.SelectContext(ctx, &batch, q, args...); err != nil {
+			return nil, err
+		}
+		out = append(out, batch...)
+		fileIDs = fileIDs[n:]
+	}
+	return out, nil
 }

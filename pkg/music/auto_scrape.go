@@ -32,8 +32,18 @@ type ScrapeQueueSummary struct {
 	Ambiguous int  `json:"ambiguous"`
 	Unmatched int  `json:"unmatched"`
 	Failed    int  `json:"failed"`
+	Matched   int  `json:"matched"`
 	Running   bool `json:"running"`
 	Enabled   bool `json:"enabled"`
+}
+
+// ScrapeQueueQuery controls filtering and pagination for GET /api/music/scrape/queue.
+type ScrapeQueueQuery struct {
+	Tab         string
+	Query       string
+	Limit       int
+	Offset      int
+	SummaryOnly bool
 }
 
 // ScrapeReviewItem represents a music track waiting for user confirmation or retry.
@@ -49,6 +59,9 @@ type ScrapeReviewItem struct {
 type ScrapeQueueResponse struct {
 	Summary ScrapeQueueSummary `json:"summary"`
 	Items   []ScrapeReviewItem `json:"items"`
+	Total   int                `json:"total"`
+	Offset  int                `json:"offset"`
+	Limit   int                `json:"limit"`
 }
 
 // TriggerAutoScrapeRequest triggers an incremental ("missing") or retry ("retry") pass.
@@ -392,36 +405,102 @@ func (s *Service) saveMusicScrapeState(
 
 // ScrapeQueue returns music tracks waiting for user confirmation or retry.
 func (s *Service) ScrapeQueue(ctx context.Context) (ScrapeQueueResponse, error) {
+	return s.ScrapeQueuePage(ctx, ScrapeQueueQuery{Limit: 200})
+}
+
+func scrapeTabStatuses(tab string) []string {
+	switch strings.ToLower(strings.TrimSpace(tab)) {
+	case "ambiguous":
+		return []string{ScrapeStatusAmbiguous}
+	case "unmatched":
+		return []string{ScrapeStatusUnmatched, ScrapeStatusFailed}
+	case "matched":
+		return []string{ScrapeStatusMatched, ScrapeStatusLocked}
+	default:
+		return []string{ScrapeStatusAmbiguous, ScrapeStatusUnmatched, ScrapeStatusFailed}
+	}
+}
+
+// ScrapeQueuePage returns summary counts and an optionally filtered, paginated slice of scrape queue items.
+func (s *Service) ScrapeQueuePage(ctx context.Context, q ScrapeQueueQuery) (ScrapeQueueResponse, error) {
 	s.autoMu.Lock()
 	enabled := s.autoScrape
 	running := s.autoRunning
 	s.autoMu.Unlock()
 
+	limit := q.Limit
+	if limit <= 0 {
+		limit = 50
+	}
+	if limit > 200 {
+		limit = 200
+	}
+	offset := q.Offset
+	if offset < 0 {
+		offset = 0
+	}
+
 	res := ScrapeQueueResponse{
 		Summary: ScrapeQueueSummary{Running: running, Enabled: enabled},
 		Items:   []ScrapeReviewItem{},
+		Offset:  offset,
+		Limit:   limit,
 	}
 
-	states, err := s.store.LoadScrapeStates(ctx)
+	counts, err := s.store.ScrapeStateCounts(ctx)
 	if err != nil {
 		return res, err
 	}
+	res.Summary.Ambiguous = counts[ScrapeStatusAmbiguous]
+	res.Summary.Unmatched = counts[ScrapeStatusUnmatched]
+	res.Summary.Failed = counts[ScrapeStatusFailed]
+	res.Summary.Matched = counts[ScrapeStatusMatched] + counts[ScrapeStatusLocked]
+
+	if q.SummaryOnly {
+		res.Limit = 0
+		return res, nil
+	}
+
+	statuses := scrapeTabStatuses(q.Tab)
+	states, total, err := s.store.LoadScrapeStatesPage(ctx, statuses, q.Query, limit, offset)
+	if err != nil {
+		return res, err
+	}
+	res.Total = total
 	if len(states) == 0 {
 		return res, nil
 	}
-	lib, err := s.Library(ctx)
+
+	seenFiles := make(map[int]struct{}, len(states))
+	fileIDs := make([]int, 0, len(states))
+	for _, st := range states {
+		if fid, err := trackFileID(st.TrackID); err == nil && fid > 0 {
+			if _, dup := seenFiles[fid]; !dup {
+				seenFiles[fid] = struct{}{}
+				fileIDs = append(fileIDs, fid)
+			}
+		}
+	}
+
+	indexed, err := s.store.IndexedByFileIDs(ctx, fileIDs)
 	if err != nil {
 		return res, err
 	}
-	byID := make(map[string]Track, len(lib.Tracks))
-	for _, tr := range lib.Tracks {
-		byID[tr.ID] = tr
+	reports, _ := s.scans.snapshot()
+	byID := make(map[string]Track, len(states))
+	for _, row := range indexed {
+		var tracks []Track
+		if err := json.Unmarshal(row.Tracks, &tracks); err != nil {
+			continue
+		}
+		for _, t := range tracks {
+			t.Bucket = row.Bucket
+			t.Offline = reports[row.BucketID].offline
+			byID[t.ID] = t
+		}
 	}
 
 	for _, st := range states {
-		if st.Status != ScrapeStatusAmbiguous && st.Status != ScrapeStatusUnmatched && st.Status != ScrapeStatusFailed {
-			continue
-		}
 		tr, ok := byID[st.TrackID]
 		if !ok {
 			continue
@@ -437,14 +516,6 @@ func (s *Service) ScrapeQueue(ctx context.Context) (ScrapeQueueResponse, error) 
 			if json.Unmarshal([]byte(st.Candidates), &cands) == nil {
 				entry.Candidates = cands
 			}
-		}
-		switch st.Status {
-		case ScrapeStatusAmbiguous:
-			res.Summary.Ambiguous++
-		case ScrapeStatusUnmatched:
-			res.Summary.Unmatched++
-		case ScrapeStatusFailed:
-			res.Summary.Failed++
 		}
 		res.Items = append(res.Items, entry)
 	}

@@ -1,14 +1,28 @@
 "use client";
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, Disc3, RefreshCw, Sparkles, X } from "lucide-react";
+import { useEffect, useState } from "react";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  ArrowLeft,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Disc3,
+  RefreshCw,
+  Search,
+  Sparkles,
+  X,
+} from "lucide-react";
 import { Dialog, Loading, QueryError } from "@/components/workspace";
+import "@/components/scrape-review.css";
 import { useTranslation } from "@/i18n/provider";
 import {
   confirmMusicScrapeCandidate,
   dismissMusicScrapeReview,
-  musicScrapeQueueQuery,
+  musicScrapeQueuePageQuery,
   triggerMusicAutoScrape,
+  type MusicScrapeReviewItem,
+  type MusicScrapeTab,
   type Track,
 } from "./api";
 
@@ -17,15 +31,39 @@ type Props = {
   onEditTrack?: (track: Track) => void;
 };
 
+const PAGE_SIZE = 50;
+
 export function MusicScrapeReviewDialog({ close, onEditTrack }: Props) {
   const tr = useTranslation();
   const client = useQueryClient();
-  const queue = useQuery(musicScrapeQueueQuery);
+  const [tab, setTab] = useState<MusicScrapeTab>("ambiguous");
+  const [searchInput, setSearchInput] = useState("");
+  const [debouncedQuery, setDebouncedQuery] = useState("");
+  const [offset, setOffset] = useState(0);
+  const [selected, setSelected] = useState<MusicScrapeReviewItem | null>(null);
+
+  useEffect(() => {
+    const id = window.setTimeout(() => {
+      setDebouncedQuery(searchInput);
+      setOffset(0);
+    }, 250);
+    return () => window.clearTimeout(id);
+  }, [searchInput]);
+
+  const queue = useQuery({
+    ...musicScrapeQueuePageQuery({
+      tab,
+      q: debouncedQuery,
+      offset,
+      limit: PAGE_SIZE,
+    }),
+    placeholderData: keepPreviousData,
+  });
 
   const invalidate = async () => {
     await Promise.all([
       client.invalidateQueries({ queryKey: ["music", "scrape-queue"] }),
-      client.invalidateQueries({ queryKey: ["music", "library"] }),
+      client.invalidateQueries({ queryKey: ["music-library"] }),
     ]);
   };
 
@@ -44,12 +82,18 @@ export function MusicScrapeReviewDialog({ close, onEditTrack }: Props) {
       providerId: string;
       id: string;
     }) => confirmMusicScrapeCandidate(trackId, { providerId, id }),
-    onSuccess: invalidate,
+    onSuccess: async () => {
+      setSelected(null);
+      await invalidate();
+    },
   });
 
   const dismissMutation = useMutation({
     mutationFn: (trackId: string) => dismissMusicScrapeReview(trackId),
-    onSuccess: invalidate,
+    onSuccess: async () => {
+      setSelected(null);
+      await invalidate();
+    },
   });
 
   const busy =
@@ -59,24 +103,57 @@ export function MusicScrapeReviewDialog({ close, onEditTrack }: Props) {
 
   const summary = queue.data?.summary;
   const items = queue.data?.items ?? [];
+  const total = queue.data?.total ?? 0;
+  const unmatchedTotal = (summary?.unmatched ?? 0) + (summary?.failed ?? 0);
+  const pageCount = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const currentPage = Math.floor(offset / PAGE_SIZE) + 1;
+
+  const statusMeta = (entry: MusicScrapeReviewItem) => {
+    switch (entry.status) {
+      case "ambiguous": {
+        const n = entry.candidates?.length ?? 0;
+        return {
+          label: n > 0 ? tr("{0} 个候选", n) : tr("多候选待确认"),
+          cls: "is-ambiguous",
+        };
+      }
+      case "failed":
+        return { label: tr("刮削失败"), cls: "is-failed" };
+      case "matched":
+        return { label: tr("已自动识别"), cls: "is-matched" };
+      case "locked":
+        return { label: tr("已确认"), cls: "is-matched" };
+      default:
+        return { label: tr("未找到匹配"), cls: "" };
+    }
+  };
+
+  const switchTab = (next: MusicScrapeTab) => {
+    setTab(next);
+    setOffset(0);
+    setSelected(null);
+  };
+
+  const isPendingStatus = (status: MusicScrapeReviewItem["status"]) =>
+    status === "ambiguous" || status === "unmatched" || status === "failed";
 
   return (
     <Dialog
       title={tr("自动刮削队列")}
       close={close}
       busy={busy}
-      className="media-scrape-dialog"
+      className="scrape-review-dialog"
     >
-      <div className="media-scrape-body">
-        <div className="media-scrape-notice">
+      <div className="scrape-review-body">
+        <div className="scrape-review-notice">
           <span>
             {summary?.running
               ? tr("正在后台增量刮削缺失元数据…")
               : tr(
-                  "待确认 {0} · 未匹配 {1} · 失败 {2}",
+                  "多候选 {0} · 未找到 {1} · 已识别 {2}",
                   summary?.ambiguous ?? 0,
-                  summary?.unmatched ?? 0,
-                  summary?.failed ?? 0,
+                  unmatchedTotal,
+                  summary?.matched ?? 0,
                 )}
           </span>
           <div className="inline-actions">
@@ -110,126 +187,271 @@ export function MusicScrapeReviewDialog({ close, onEditTrack }: Props) {
           </p>
         )}
 
-        {queue.isPending ? (
+        <div className="scrape-review-toolbar">
+          <div className="scrape-review-tabs" role="tablist" aria-label={tr("刮削状态分类")}>
+            {(
+              [
+                ["ambiguous", tr("多候选"), summary?.ambiguous ?? 0],
+                ["unmatched", tr("未找到"), unmatchedTotal],
+                ["matched", tr("已识别"), summary?.matched ?? 0],
+              ] as const
+            ).map(([key, label, count]) => (
+              <button
+                key={key}
+                type="button"
+                role="tab"
+                className="scrape-review-tab"
+                aria-selected={tab === key}
+                onClick={() => switchTab(key)}
+              >
+                <span>{label}</span>
+                <span className="scrape-review-tab-count">{count}</span>
+              </button>
+            ))}
+          </div>
+
+          {!selected && (
+            <label className="scrape-review-search">
+              <Search size={14} />
+              <input
+                type="search"
+                aria-label={tr("搜索刮削队列")}
+                placeholder={tr("搜索曲名、艺术家或路径")}
+                value={searchInput}
+                onChange={(e) => setSearchInput(e.target.value)}
+              />
+            </label>
+          )}
+        </div>
+
+        {selected ? (
+          <div className="scrape-review-detail">
+            <div className="scrape-review-detail-bar">
+              <button
+                type="button"
+                className="btn"
+                onClick={() => setSelected(null)}
+              >
+                <ArrowLeft size={14} />
+                {tr("返回列表")}
+              </button>
+              <div className="inline-actions">
+                {onEditTrack && (
+                  <button
+                    type="button"
+                    className="btn"
+                    disabled={busy}
+                    onClick={() => {
+                      close();
+                      onEditTrack(selected.track);
+                    }}
+                  >
+                    {tr("手动刮削")}
+                  </button>
+                )}
+                {isPendingStatus(selected.status) && (
+                  <button
+                    type="button"
+                    className="btn"
+                    disabled={busy}
+                    onClick={() => dismissMutation.mutate(selected.track.id)}
+                  >
+                    <X size={14} />
+                    {tr("忽略")}
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="scrape-review-detail-card">
+              <div className="scrape-review-detail-head">
+                <strong>{selected.track.title}</strong>
+                <span className={`scrape-review-badge ${statusMeta(selected).cls}`}>
+                  {statusMeta(selected).label}
+                </span>
+              </div>
+              {(selected.track.artist || selected.track.album) && (
+                <div className="scrape-review-detail-meta">
+                  {[selected.track.artist, selected.track.album]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </div>
+              )}
+              <div className="scrape-review-detail-path">
+                {selected.track.bucket
+                  ? `${selected.track.bucket}${selected.track.path}`
+                  : selected.track.path}
+              </div>
+              {selected.error && (
+                <div className="error-text" style={{ fontSize: 12 }}>
+                  {selected.error}
+                </div>
+              )}
+            </div>
+
+            {selected.candidates && selected.candidates.length > 0 ? (
+              <div className="scrape-review-candidates-box">
+                <ul className="scrape-review-candidates-list">
+                  {selected.candidates.map((cand) => (
+                    <li
+                      key={`${cand.providerId}:${cand.id}`}
+                      className="scrape-review-candidate"
+                    >
+                      <div className="scrape-review-thumb">
+                        {cand.posterUrl ? (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img src={cand.posterUrl} alt="" loading="lazy" />
+                        ) : (
+                          <Disc3 size={18} />
+                        )}
+                      </div>
+                      <div className="scrape-review-cand-info">
+                        <div className="scrape-review-cand-head">
+                          <strong>{cand.title}</strong>
+                          {cand.year && <span>({cand.year})</span>}
+                          <span className="scrape-review-badge">
+                            {cand.providerId.toUpperCase()}
+                          </span>
+                        </div>
+                        {cand.subtitle && (
+                          <span className="scrape-review-cand-sub" title={cand.subtitle}>
+                            {cand.subtitle}
+                          </span>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        className="btn primary"
+                        disabled={busy}
+                        onClick={() =>
+                          confirmMutation.mutate({
+                            trackId: selected.track.id,
+                            providerId: cand.providerId,
+                            id: cand.id,
+                          })
+                        }
+                      >
+                        <Check size={14} />
+                        {tr("选用")}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : (
+              <p className="scrape-review-empty">
+                {isPendingStatus(selected.status)
+                  ? tr("暂无候选结果，可点击「手动刮削」搜索并应用元数据。")
+                  : tr("该曲目已完成刮削识别。")}
+              </p>
+            )}
+          </div>
+        ) : queue.isPending ? (
           <Loading />
         ) : queue.isError ? (
           <QueryError error={queue.error} retry={queue.refetch} />
         ) : items.length === 0 ? (
-          <p className="media-scrape-empty">
-            {tr("当前没有待确认或未匹配的音乐曲目。")}
-          </p>
-        ) : (
-          <div className="media-scrape-candidates" style={{ maxHeight: 420 }}>
-            <ul className="media-scrape-list">
-              {items.map((entry) => {
-                const statusLabel =
-                  entry.status === "ambiguous"
-                    ? tr("多候选待确认")
-                    : entry.status === "failed"
-                      ? tr("刮削失败")
-                      : tr("未找到匹配");
-                return (
-                  <li
-                    key={entry.track.id}
-                    className="media-scrape-candidate"
-                    style={{ flexDirection: "column", alignItems: "stretch", gap: 8 }}
-                  >
-                    <div
-                      style={{
-                        display: "flex",
-                        alignItems: "center",
-                        justifyContent: "space-between",
-                        gap: 8,
-                        flexWrap: "wrap",
-                      }}
-                    >
-                      <div style={{ minWidth: 0 }}>
-                        <strong>{entry.track.title}</strong>{" "}
-                        <span className="media-scrape-badge">{statusLabel}</span>
-                        <div style={{ fontSize: 12, color: "var(--muted)" }}>
-                          <code>{entry.track.path}</code>
-                        </div>
-                        {entry.error && (
-                          <div className="error-text" style={{ fontSize: 12 }}>
-                            {entry.error}
-                          </div>
-                        )}
-                      </div>
-                      <div className="inline-actions">
-                        {onEditTrack && (
-                          <button
-                            type="button"
-                            className="btn"
-                            disabled={busy}
-                            onClick={() => {
-                              close();
-                              onEditTrack(entry.track);
-                            }}
-                          >
-                            {tr("手动刮削")}
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          className="btn"
-                          disabled={busy}
-                          onClick={() => dismissMutation.mutate(entry.track.id)}
-                        >
-                          <X size={14} />
-                          {tr("忽略")}
-                        </button>
-                      </div>
-                    </div>
-
-                    {entry.candidates && entry.candidates.length > 0 && (
-                      <ul className="media-scrape-list" style={{ paddingLeft: 4 }}>
-                        {entry.candidates.map((cand) => (
-                          <li
-                            key={`${cand.providerId}:${cand.id}`}
-                            className="media-scrape-candidate"
-                          >
-                            <div className="media-scrape-thumb">
-                              {cand.posterUrl ? (
-                                // eslint-disable-next-line @next/next/no-img-element
-                                <img src={cand.posterUrl} alt="" />
-                              ) : (
-                                <Disc3 size={18} />
-                              )}
-                            </div>
-                            <div className="media-scrape-cand-info">
-                              <div className="media-scrape-cand-head">
-                                <strong>{cand.title}</strong>
-                                {cand.year && <span>({cand.year})</span>}
-                                <span className="media-scrape-badge">
-                                  {cand.providerId.toUpperCase()}
-                                </span>
-                              </div>
-                              {cand.subtitle && <small>{cand.subtitle}</small>}
-                            </div>
-                            <button
-                              type="button"
-                              className="btn primary"
-                              disabled={busy}
-                              onClick={() =>
-                                confirmMutation.mutate({
-                                  trackId: entry.track.id,
-                                  providerId: cand.providerId,
-                                  id: cand.id,
-                                })
-                              }
-                            >
-                              <Check size={14} />
-                              {tr("选用")}
-                            </button>
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                  </li>
-                );
-              })}
-            </ul>
+          <div className="scrape-review-table-wrap">
+            <p className="scrape-review-empty">
+              {debouncedQuery.trim()
+                ? tr("没有匹配搜索条件的曲目。")
+                : tr("当前分类下没有曲目。")}
+            </p>
           </div>
+        ) : (
+          <>
+            <div className="scrape-review-table-wrap">
+              <table className="scrape-review-table">
+                <thead>
+                  <tr>
+                    <th className="scrape-review-cell-title">{tr("曲目")}</th>
+                    <th className="scrape-review-cell-path">{tr("文件路径")}</th>
+                    <th className="scrape-review-cell-status">{tr("状态")}</th>
+                    <th className="scrape-review-cell-arrow" aria-label={tr("详情")} />
+                  </tr>
+                </thead>
+                <tbody>
+                  {items.map((entry) => {
+                    const meta = statusMeta(entry);
+                    const sub = [entry.track.artist, entry.track.album]
+                      .filter(Boolean)
+                      .join(" · ");
+                    return (
+                      <tr
+                        key={entry.track.id}
+                        tabIndex={0}
+                        onClick={() => setSelected(entry)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" || e.key === " ") {
+                            e.preventDefault();
+                            setSelected(entry);
+                          }
+                        }}
+                      >
+                        <td className="scrape-review-cell-title">
+                          <span className="scrape-review-title-main" title={entry.track.title}>
+                            {entry.track.title}
+                          </span>
+                          {sub && (
+                            <span className="scrape-review-title-sub" title={sub}>
+                              {sub}
+                            </span>
+                          )}
+                        </td>
+                        <td className="scrape-review-cell-path">
+                          <span className="scrape-review-path" title={entry.track.path}>
+                            {entry.track.path}
+                          </span>
+                        </td>
+                        <td className="scrape-review-cell-status">
+                          <span className={`scrape-review-badge ${meta.cls}`}>
+                            {meta.label}
+                          </span>
+                        </td>
+                        <td className="scrape-review-cell-arrow">
+                          <ChevronRight size={15} />
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="scrape-review-pager">
+              <span>
+                {tr(
+                  "第 {0}–{1} 条，共 {2} 条",
+                  offset + 1,
+                  Math.min(offset + items.length, total),
+                  total,
+                )}
+              </span>
+              <div className="inline-actions">
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={offset === 0}
+                  onClick={() => setOffset(Math.max(0, offset - PAGE_SIZE))}
+                >
+                  <ChevronLeft size={14} />
+                  {tr("上一页")}
+                </button>
+                <span>
+                  {currentPage} / {pageCount}
+                </span>
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={offset + PAGE_SIZE >= total}
+                  onClick={() => setOffset(offset + PAGE_SIZE)}
+                >
+                  {tr("下一页")}
+                  <ChevronRight size={14} />
+                </button>
+              </div>
+            </div>
+          </>
         )}
       </div>
     </Dialog>

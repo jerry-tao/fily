@@ -180,7 +180,17 @@ func NewMusicAPI(s *music.Service, store *db.MusicStore) http.Handler {
 		musicResponse(w, s.ScraperProviders(), nil)
 	}).Methods("GET")
 	router.HandleFunc("/scrape/queue", func(w http.ResponseWriter, r *http.Request) {
-		out, err := s.ScrapeQueue(r.Context())
+		q := r.URL.Query()
+		limit, _ := strconv.Atoi(q.Get("limit"))
+		offset, _ := strconv.Atoi(q.Get("offset"))
+		summaryOnly := q.Get("summary") == "1" || q.Get("summary") == "true"
+		out, err := s.ScrapeQueuePage(r.Context(), music.ScrapeQueueQuery{
+			Tab:         q.Get("tab"),
+			Query:       q.Get("q"),
+			Limit:       limit,
+			Offset:      offset,
+			SummaryOnly: summaryOnly,
+		})
 		musicResponse(w, out, err)
 	}).Methods("GET")
 	router.HandleFunc("/scrape/run", func(w http.ResponseWriter, r *http.Request) {

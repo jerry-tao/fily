@@ -179,17 +179,20 @@ export type ApplyScrapeResult = {
   updatedEpisodes?: number;
   warnings?: string[];
 };
+export type MediaScrapeTab = "ambiguous" | "unmatched" | "matched";
+
 export type MediaScrapeQueueSummary = {
   ambiguous: number;
   unmatched: number;
   failed: number;
+  matched: number;
   running: boolean;
   enabled: boolean;
 };
 export type MediaScrapeReviewItem = {
   item: MediaItem;
   show?: MediaItem;
-  status: "ambiguous" | "unmatched" | "failed";
+  status: "ambiguous" | "unmatched" | "failed" | "matched" | "locked";
   error?: string;
   candidates?: ScrapeCandidate[];
   updatedAt?: string;
@@ -197,6 +200,9 @@ export type MediaScrapeReviewItem = {
 export type MediaScrapeQueue = {
   summary: MediaScrapeQueueSummary;
   items: MediaScrapeReviewItem[];
+  total: number;
+  offset: number;
+  limit: number;
 };
 
 export const base = "/api/media";
@@ -239,12 +245,34 @@ export function applyMediaScrape(itemId: string, req: ApplyScrapeRequest) {
   );
 }
 
-export const mediaScrapeQueueQuery = queryOptions({
-  queryKey: ["media", "scrape-queue"],
-  queryFn: ({ signal }) => request<MediaScrapeQueue>(base + "/scrape/queue", { signal }),
+export const mediaScrapeSummaryQuery = queryOptions({
+  queryKey: ["media", "scrape-queue", "summary"],
+  queryFn: ({ signal }) =>
+    request<MediaScrapeQueue>(base + "/scrape/queue?summary=1", { signal }),
   staleTime: 0,
-  refetchInterval: (query) => (query.state.data?.summary.running ? 2000 : 15000),
+  refetchInterval: (query) => (query.state.data?.summary.running ? 5000 : 30000),
 });
+
+export function mediaScrapeQueuePageQuery(params: {
+  tab: MediaScrapeTab;
+  q: string;
+  offset: number;
+  limit: number;
+}) {
+  const qs = new URLSearchParams({
+    tab: params.tab,
+    offset: String(params.offset),
+    limit: String(params.limit),
+  });
+  if (params.q.trim()) qs.set("q", params.q.trim());
+  return queryOptions({
+    queryKey: ["media", "scrape-queue", "page", params.tab, params.q.trim(), params.offset, params.limit],
+    queryFn: ({ signal }) =>
+      request<MediaScrapeQueue>(base + "/scrape/queue?" + qs.toString(), { signal }),
+    staleTime: 0,
+    refetchInterval: (query) => (query.state.data?.summary.running ? 5000 : 15000),
+  });
+}
 
 export function triggerMediaAutoScrape(mode: "missing" | "retry" = "missing") {
   return request<{ ok: boolean }>(

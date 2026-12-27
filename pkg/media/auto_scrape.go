@@ -33,8 +33,18 @@ type ScrapeQueueSummary struct {
 	Ambiguous int  `json:"ambiguous"`
 	Unmatched int  `json:"unmatched"`
 	Failed    int  `json:"failed"`
+	Matched   int  `json:"matched"`
 	Running   bool `json:"running"`
 	Enabled   bool `json:"enabled"`
+}
+
+// ScrapeQueueQuery controls filtering and pagination for GET /api/media/scrape/queue.
+type ScrapeQueueQuery struct {
+	Tab         string
+	Query       string
+	Limit       int
+	Offset      int
+	SummaryOnly bool
 }
 
 // ScrapeReviewItem represents a media item that needs user confirmation or retry.
@@ -51,6 +61,9 @@ type ScrapeReviewItem struct {
 type ScrapeQueueResponse struct {
 	Summary ScrapeQueueSummary `json:"summary"`
 	Items   []ScrapeReviewItem `json:"items"`
+	Total   int                `json:"total"`
+	Offset  int                `json:"offset"`
+	Limit   int                `json:"limit"`
 }
 
 // TriggerAutoScrapeRequest triggers an incremental or retry auto-scrape pass.
@@ -539,22 +552,108 @@ func (s *Service) loadScrapeStates() (map[string]scrapeStateRow, error) {
 
 // ScrapeQueue returns media items waiting for user confirmation or retry.
 func (s *Service) ScrapeQueue(ctx context.Context) (ScrapeQueueResponse, error) {
+	return s.ScrapeQueuePage(ctx, ScrapeQueueQuery{Limit: 200})
+}
+
+func mediaScrapeTabClause(tab string) (clause string, isMatched bool) {
+	switch strings.ToLower(strings.TrimSpace(tab)) {
+	case "ambiguous":
+		return `st.status = 'ambiguous' AND coalesce(json_extract(i.data,'$.nfo'),'') = ''`, false
+	case "unmatched":
+		return `st.status IN ('unmatched','failed') AND coalesce(json_extract(i.data,'$.nfo'),'') = ''`, false
+	case "matched":
+		return `st.status IN ('matched','locked')`, true
+	default:
+		return `st.status IN ('ambiguous','unmatched','failed') AND coalesce(json_extract(i.data,'$.nfo'),'') = ''`, false
+	}
+}
+
+// ScrapeQueuePage returns summary counts and an optionally filtered, paginated slice of scrape queue items.
+func (s *Service) ScrapeQueuePage(ctx context.Context, q ScrapeQueueQuery) (ScrapeQueueResponse, error) {
 	enabled, _, _ := s.autoScrapeConfig()
 	s.mu.Lock()
 	running := s.autoRunning
 	s.mu.Unlock()
 
+	limit := q.Limit
+	if limit <= 0 {
+		limit = 50
+	}
+	if limit > 200 {
+		limit = 200
+	}
+	offset := q.Offset
+	if offset < 0 {
+		offset = 0
+	}
+
 	res := ScrapeQueueResponse{
 		Summary: ScrapeQueueSummary{Running: running, Enabled: enabled},
 		Items:   []ScrapeReviewItem{},
+		Offset:  offset,
+		Limit:   limit,
 	}
 
+	cRows, err := s.db.QueryContext(ctx, `SELECT st.status, COUNT(*)
+ FROM scrape_state st
+ JOIN items i ON i.id=st.item_id
+ WHERE st.status IN ('matched','locked')
+    OR coalesce(json_extract(i.data,'$.nfo'),'') = ''
+ GROUP BY st.status`)
+	if err != nil {
+		return res, err
+	}
+	for cRows.Next() {
+		var st string
+		var cnt int
+		if err := cRows.Scan(&st, &cnt); err != nil {
+			cRows.Close()
+			return res, err
+		}
+		switch st {
+		case ScrapeStatusAmbiguous:
+			res.Summary.Ambiguous += cnt
+		case ScrapeStatusUnmatched:
+			res.Summary.Unmatched += cnt
+		case ScrapeStatusFailed:
+			res.Summary.Failed += cnt
+		case ScrapeStatusMatched, ScrapeStatusLocked:
+			res.Summary.Matched += cnt
+		}
+	}
+	if err := cRows.Err(); err != nil {
+		cRows.Close()
+		return res, err
+	}
+	cRows.Close()
+
+	if q.SummaryOnly {
+		res.Limit = 0
+		return res, nil
+	}
+
+	where, _ := mediaScrapeTabClause(q.Tab)
+	args := []any{}
+	if search := strings.TrimSpace(strings.ToLower(q.Query)); search != "" {
+		where += ` AND lower(i.data) LIKE ?`
+		args = append(args, "%"+search+"%")
+	}
+
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM scrape_state st JOIN items i ON i.id=st.item_id WHERE `+where, args...).Scan(&res.Total); err != nil {
+		return res, err
+	}
+	if res.Total == 0 {
+		return res, nil
+	}
+
+	pageArgs := append(append([]any{}, args...), limit, offset)
 	rows, err := s.db.QueryContext(ctx, `SELECT st.status,st.candidates,st.error,st.updated_at,i.data,COALESCE(sh.data,'')
  FROM scrape_state st
  JOIN items i ON i.id=st.item_id
  LEFT JOIN items sh ON sh.id=i.show_id AND i.show_id<>''
- WHERE st.status IN ('ambiguous','unmatched','failed')
- ORDER BY CASE st.status WHEN 'ambiguous' THEN 0 WHEN 'failed' THEN 1 ELSE 2 END, st.updated_at DESC, i.id`)
+ WHERE `+where+`
+ ORDER BY CASE st.status WHEN 'ambiguous' THEN 0 WHEN 'failed' THEN 1 ELSE 2 END, st.updated_at DESC, i.id
+ LIMIT ? OFFSET ?`, pageArgs...)
 	if err != nil {
 		return res, err
 	}
@@ -567,10 +666,6 @@ func (s *Service) ScrapeQueue(ctx context.Context) (ScrapeQueueResponse, error) 
 		}
 		var it Item
 		if err := json.Unmarshal([]byte(itemData), &it); err != nil {
-			continue
-		}
-		// Skip items that already have an NFO on disk.
-		if it.NFO != "" {
 			continue
 		}
 		entry := ScrapeReviewItem{
@@ -590,14 +685,6 @@ func (s *Service) ScrapeQueue(ctx context.Context) (ScrapeQueueResponse, error) 
 			if json.Unmarshal([]byte(candRaw), &cands) == nil {
 				entry.Candidates = cands
 			}
-		}
-		switch status {
-		case ScrapeStatusAmbiguous:
-			res.Summary.Ambiguous++
-		case ScrapeStatusUnmatched:
-			res.Summary.Unmatched++
-		case ScrapeStatusFailed:
-			res.Summary.Failed++
 		}
 		res.Items = append(res.Items, entry)
 	}

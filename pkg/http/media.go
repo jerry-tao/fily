@@ -98,7 +98,17 @@ func NewMediaAPIWithTickets(s *media.Service, indexing func(int) bool, tickets *
 		mediaResult(w, s.ScraperProviders(), nil)
 	})
 	m.HandleFunc("GET /scrape/queue", func(w http.ResponseWriter, r *http.Request) {
-		out, err := s.ScrapeQueue(r.Context())
+		q := r.URL.Query()
+		limit, _ := strconv.Atoi(q.Get("limit"))
+		offset, _ := strconv.Atoi(q.Get("offset"))
+		summaryOnly := q.Get("summary") == "1" || q.Get("summary") == "true"
+		out, err := s.ScrapeQueuePage(r.Context(), media.ScrapeQueueQuery{
+			Tab:         q.Get("tab"),
+			Query:       q.Get("q"),
+			Limit:       limit,
+			Offset:      offset,
+			SummaryOnly: summaryOnly,
+		})
 		mediaResult(w, out, err)
 	})
 	m.HandleFunc("POST /scrape/run", func(w http.ResponseWriter, r *http.Request) {

@@ -13,7 +13,7 @@ import {
   base,
   detailUrl,
   isScanning,
-  mediaScrapeQueueQuery,
+  mediaScrapeSummaryQuery,
   numberLabel,
   playUrl,
   sourcesQuery,
@@ -77,7 +77,7 @@ export function MediaLibrary() {
   const [offset, setOffset] = useState(0);
   const [reviewOpen, setReviewOpen] = useState(false);
   const sources = useQuery(sourcesQuery);
-  const scrapeQueue = useQuery(mediaScrapeQueueQuery);
+  const scrapeQueue = useQuery(mediaScrapeSummaryQuery);
   const pendingReviewCount =
     (scrapeQueue.data?.summary.ambiguous ?? 0) +
     (scrapeQueue.data?.summary.unmatched ?? 0) +
