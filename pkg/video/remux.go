@@ -22,6 +22,7 @@ import (
 var (
 	ErrRemuxUnsupported = errors.New("当前视频编码不支持无损 fMP4 Remux")
 	ErrRemuxSegment     = errors.New("无效的 Remux 分片文件")
+	ErrRemuxAudioTrack  = errors.New("无效的 Remux 音轨")
 
 	remuxSegmentPattern = regexp.MustCompile(`^seg_[0-9]{5}\.m4s$`)
 )
@@ -58,9 +59,10 @@ type remuxSession struct {
 	done     chan struct{}
 	startIdx int
 
-	errMu      sync.Mutex
-	err        error
-	lastAccess atomic.Int64
+	errMu         sync.Mutex
+	err           error
+	lastAccess    atomic.Int64
+	renderedAudio atomic.Uint32
 }
 
 func NewRemuxManager(vs *Service, tmpRoot string) *RemuxManager {
@@ -165,6 +167,10 @@ func (m *RemuxManager) getOrStart(path string, audioIdx int) (*remuxSession, err
 	if !SupportsAppleFMP4Remux(info) {
 		return nil, ErrRemuxUnsupported
 	}
+	if (len(info.AudioTracks) > 0 && audioIdx >= len(info.AudioTracks)) || (len(info.AudioTracks) == 0 && audioIdx != 0) {
+		log.Warnf("fmp4 remux invalid audio index: index=%d source_tracks=%d", audioIdx, len(info.AudioTracks))
+		return nil, fmt.Errorf("%w: index=%d tracks=%d", ErrRemuxAudioTrack, audioIdx, len(info.AudioTracks))
+	}
 
 	if err := os.MkdirAll(m.tmpRoot, 0o700); err != nil {
 		return nil, err
@@ -258,21 +264,37 @@ func (m *RemuxManager) Playlist(ctx context.Context, path string) ([]byte, error
 }
 
 func (m *RemuxManager) PlaylistWithAudio(ctx context.Context, path string, audioIdx int) ([]byte, error) {
+	return m.RenditionPlaylist(ctx, path, audioIdx, "")
+}
+
+// RenditionPlaylist returns the video/main playlist or one of its alternate audio renditions.
+// All renditions belong to the same FFmpeg session and share the seek lifecycle.
+func (m *RemuxManager) RenditionPlaylist(ctx context.Context, path string, audioIdx int, rendition string) ([]byte, error) {
+	if rendition != "" && rendition != "native" && rendition != "aac" {
+		return nil, ErrRemuxSegment
+	}
 	sess, err := m.getOrStart(path, audioIdx)
 	if err != nil {
 		return nil, err
 	}
 	sess.touch()
+	if rendition != "" {
+		if !RemuxAudioPlanFor(sess.info, audioIdx).Alternate {
+			return nil, ErrRemuxSegment
+		}
+		sess.logAudioRequest(rendition, "playlist")
+	}
+	prefix := remuxRenditionPrefix(rendition)
 
 	// Pre-estimate the full VOD playlist from ProbeInfo.Duration (same approach as stream.go's
 	// contentHLS) so Apple AVPlayer immediately enters VOD mode with a full scrub bar instead
 	// of showing a LIVE badge, while segments are produced on demand (with seek restart).
 	if sess.info != nil && sess.info.Duration > 0 {
-		return buildVODRemuxPlaylist(sess.info.Duration), nil
+		return buildVODRemuxRenditionPlaylist(sess.info.Duration, prefix), nil
 	}
 
-	playlistPath := filepath.Join(sess.dir, "index.m3u8")
-	initPath := filepath.Join(sess.dir, "init.mp4")
+	playlistPath := filepath.Join(sess.dir, prefix+"index.m3u8")
+	initPath := filepath.Join(sess.dir, prefix+"init.mp4")
 
 	waitCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
@@ -321,7 +343,13 @@ func (m *RemuxManager) SegmentWithAudio(ctx context.Context, path, filename stri
 		return nil, "", err
 	}
 	sess.touch()
-
+	rendition, base := splitRemuxRenditionFile(filename)
+	if rendition != "" {
+		if !RemuxAudioPlanFor(sess.info, audioIdx).Alternate {
+			return nil, "", ErrRemuxSegment
+		}
+		sess.logAudioRequest(rendition, "segment")
+	}
 	target := filepath.Join(sess.dir, filename)
 	if isRemuxFileReady(sess.dir, filename, false) {
 		if f, err := os.Open(target); err == nil {
@@ -329,8 +357,8 @@ func (m *RemuxManager) SegmentWithAudio(ctx context.Context, path, filename stri
 		}
 	}
 
-	if segIdx, isSeg := parseRemuxSegmentIndex(filename); isSeg {
-		if err := sess.ensureSegmentReachable(segIdx); err != nil {
+	if segIdx, isSeg := parseRemuxSegmentIndex(base); isSeg {
+		if err := sess.ensureRenditionSegmentReachable(segIdx, remuxRenditionPrefix(rendition)); err != nil {
 			return nil, "", err
 		}
 	}
@@ -360,8 +388,13 @@ func (m *RemuxManager) SegmentWithAudio(ctx context.Context, path, filename stri
 					return f, contentType, nil
 				}
 			}
+			if runErr := sess.failed(); runErr != nil {
+				return nil, "", runErr
+			}
+			log.Warnf("fmp4 remux segment missing: dir=%s audio_index=%d file=%s", filepath.Base(sess.dir), audioIdx, filename)
 			return nil, "", os.ErrNotExist
 		case <-waitCtx.Done():
+			log.Warnf("fmp4 remux segment wait interrupted: dir=%s audio_index=%d file=%s error=%v", filepath.Base(sess.dir), audioIdx, filename, waitCtx.Err())
 			return nil, "", waitCtx.Err()
 		case <-ticker.C:
 		}
@@ -378,16 +411,18 @@ func isRemuxFileReady(sessDir, filename string, exited bool) bool {
 	if err != nil || !st.Mode().IsRegular() || st.Size() == 0 {
 		return false
 	}
-	if filename != "init.mp4" {
+	rendition, base := splitRemuxRenditionFile(filename)
+	if base != "init.mp4" {
 		return true
 	}
 	if exited {
 		return true
 	}
-	if segSt, err := os.Stat(filepath.Join(sessDir, "seg_00000.m4s")); err == nil && segSt.Size() > 0 {
+	prefix := remuxRenditionPrefix(rendition)
+	if segSt, err := os.Stat(filepath.Join(sessDir, prefix+"seg_00000.m4s")); err == nil && segSt.Size() > 0 {
 		return true
 	}
-	if data, err := os.ReadFile(filepath.Join(sessDir, "index.m3u8")); err == nil &&
+	if data, err := os.ReadFile(filepath.Join(sessDir, prefix+"index.m3u8")); err == nil &&
 		(bytes.Contains(data, []byte(".m4s")) || bytes.Contains(data, []byte("#EXT-X-ENDLIST"))) {
 		return true
 	}
@@ -395,6 +430,10 @@ func isRemuxFileReady(sessDir, filename string, exited bool) bool {
 }
 
 func buildVODRemuxPlaylist(duration float64) []byte {
+	return buildVODRemuxRenditionPlaylist(duration, "")
+}
+
+func buildVODRemuxRenditionPlaylist(duration float64, prefix string) []byte {
 	var buf bytes.Buffer
 	buf.WriteString("#EXTM3U\n")
 	buf.WriteString("#EXT-X-VERSION:7\n")
@@ -402,7 +441,7 @@ func buildVODRemuxPlaylist(duration float64) []byte {
 	buf.WriteString("#EXT-X-MEDIA-SEQUENCE:0\n")
 	buf.WriteString("#EXT-X-PLAYLIST-TYPE:VOD\n")
 	buf.WriteString("#EXT-X-INDEPENDENT-SEGMENTS\n")
-	buf.WriteString("#EXT-X-MAP:URI=\"init.mp4\"\n")
+	fmt.Fprintf(&buf, "#EXT-X-MAP:URI=\"%sinit.mp4\"\n", prefix)
 
 	rem := duration
 	idx := 0
@@ -412,7 +451,7 @@ func buildVODRemuxPlaylist(duration float64) []byte {
 			seg = rem
 		}
 		fmt.Fprintf(&buf, "#EXTINF:%.3f,\n", seg)
-		fmt.Fprintf(&buf, "seg_%05d.m4s\n", idx)
+		fmt.Fprintf(&buf, "%sseg_%05d.m4s\n", prefix, idx)
 		idx++
 		rem -= seg
 	}
@@ -457,18 +496,114 @@ func finalizeRemuxPlaylist(data []byte) []byte {
 	)
 }
 
+func remuxRenditionPrefix(rendition string) string {
+	if rendition == "native" || rendition == "aac" {
+		return rendition + "_"
+	}
+	return ""
+}
+
+func splitRemuxRenditionFile(filename string) (string, string) {
+	for _, name := range []string{"native", "aac"} {
+		if strings.HasPrefix(filename, name+"_") {
+			return name, strings.TrimPrefix(filename, name+"_")
+		}
+	}
+	return "", filename
+}
+
 func remuxContentType(filename string) (string, bool) {
-	if filename == "init.mp4" {
+	rendition, base := splitRemuxRenditionFile(filename)
+	if base == "init.mp4" {
+		if rendition != "" {
+			return "audio/mp4", true
+		}
 		return "video/mp4", true
 	}
-	if remuxSegmentPattern.MatchString(filename) {
+	if remuxSegmentPattern.MatchString(base) {
+		if rendition != "" {
+			return "audio/mp4", true
+		}
 		return "video/iso.segment", true
 	}
 	return "", false
 }
 
+// RemuxAudioPlan describes the actual output of the Apple-compatible audio policy,
+// and whether a separate AAC LC stereo rendition is necessary.
+type RemuxAudioPlan struct {
+	SourceCodec    string
+	SourceChannels int
+	Codec          string
+	Channels       int
+	Copy           bool
+	Present        bool
+	Alternate      bool
+}
+
+func RemuxAudioPlanFor(info *ProbeInfo, audioIdx int) RemuxAudioPlan {
+	if info == nil || audioIdx < 0 {
+		return RemuxAudioPlan{}
+	}
+	codec, channels := info.AudioCodec, info.AudioChannels
+	present := codec != ""
+	if audioIdx < len(info.AudioTracks) {
+		codec, channels, present = info.AudioTracks[audioIdx].Codec, info.AudioTracks[audioIdx].Channels, true
+	} else if audioIdx != 0 || len(info.AudioTracks) > 0 {
+		return RemuxAudioPlan{}
+	}
+	if !present {
+		return RemuxAudioPlan{}
+	}
+	codec = strings.ToLower(strings.TrimSpace(codec))
+	p := RemuxAudioPlan{SourceCodec: codec, SourceChannels: channels, Present: true}
+	if isAppleNativeAudioCodec(codec) {
+		p.Codec, p.Channels, p.Copy = codec, channels, true
+	} else if channels > 2 {
+		p.Codec, p.Channels = "eac3", channels
+		if p.Channels > 6 {
+			p.Channels = 6
+		}
+	} else {
+		p.Codec, p.Channels = "aac", 2
+	}
+	p.Alternate = p.Codec != "aac" || p.Channels > 2 || p.Channels <= 0
+	return p
+}
+
+func (p RemuxAudioPlan) ffmpegArgs() []string {
+	if p.Copy {
+		return []string{"-c:a", "copy"}
+	}
+	if p.Codec == "eac3" {
+		return []string{"-c:a", "eac3", "-ac", strconv.Itoa(p.Channels), "-b:a", "640k"}
+	}
+	return []string{"-c:a", "aac", "-profile:a", "aac_low", "-ac", "2", "-b:a", "256k"}
+}
+
+func (s *remuxSession) logAudioRequest(rendition, kind string) {
+	var bit uint32 = 1
+	if rendition == "aac" {
+		bit = 2
+	}
+	if kind == "segment" {
+		bit <<= 2
+	}
+	for {
+		old := s.renderedAudio.Load()
+		if old&bit != 0 {
+			return
+		}
+		if s.renderedAudio.CompareAndSwap(old, old|bit) {
+			break
+		}
+	}
+	log.Infof("fmp4 remux audio rendition requested: dir=%s audio_index=%d rendition=%s kind=%s (request does not establish decoder success)", filepath.Base(s.dir), s.audioIdx, rendition, kind)
+}
+
 // buildFMP4RemuxArgs constructs FFmpeg arguments for lossless video copy + Apple-compatible audio
-// into an fMP4 HLS stream. Expects cmd.Dir to be set to the session output directory so init.mp4,
+// into fMP4 HLS. Incompatible audio receives a native and AAC stereo rendition.
+// Expects cmd.Dir to be set to the session output directory so init.mp4,
 // segments, and index.m3u8 are always written inside that directory on Windows and Unix alike.
 func buildFMP4RemuxArgs(inputPath string, info *ProbeInfo, audioIdx, startIdx int) []string {
 	if audioIdx < 0 {
@@ -485,13 +620,11 @@ func buildFMP4RemuxArgs(inputPath string, info *ProbeInfo, audioIdx, startIdx in
 		ss := float64(startIdx * remuxSegmentDuration)
 		args = append(args, "-noaccurate_seek", "-ss", fmt.Sprintf("%.6f", ss))
 	}
-	args = append(args,
-		"-i", inputPath,
-		"-map", "0:v:0",
-		"-map", fmt.Sprintf("0:a:%d?", audioIdx),
-		"-sn",
-		"-c:v", "copy",
-	)
+	plan := RemuxAudioPlanFor(info, audioIdx)
+	args = append(args, "-i", inputPath, "-map", "0:v:0", "-sn", "-c:v", "copy")
+	if plan.Present && !plan.Alternate {
+		args = append(args, "-map", fmt.Sprintf("0:a:%d", audioIdx))
+	}
 	if startIdx > 0 {
 		args = append(args, "-copyts")
 	}
@@ -514,38 +647,30 @@ func buildFMP4RemuxArgs(inputPath string, info *ProbeInfo, audioIdx, startIdx in
 		}
 	}
 
-	audioCodec := info.AudioCodec
-	audioChannels := info.AudioChannels
-	if audioIdx < len(info.AudioTracks) {
-		audioCodec = info.AudioTracks[audioIdx].Codec
-		audioChannels = info.AudioTracks[audioIdx].Channels
+	if plan.Present && !plan.Alternate {
+		args = append(args, plan.ffmpegArgs()...)
 	}
-
-	if audioCodec != "" {
-		if isAppleNativeAudioCodec(audioCodec) {
-			args = append(args, "-c:a", "copy")
-		} else if audioChannels > 2 {
-			// Transcode DTS / TrueHD / multi-channel PCM to 5.1 EAC3 for AirPods Spatial Audio & AirPlay.
-			channels := audioChannels
-			if channels > 6 {
-				channels = 6
-			}
-			args = append(args, "-c:a", "eac3", "-ac", strconv.Itoa(channels), "-b:a", "640k")
-		} else {
-			args = append(args, "-c:a", "aac", "-ac", "2", "-b:a", "256k")
-		}
+	args = append(args, remuxHLSOutputArgs("", startIdx)...)
+	if plan.Alternate {
+		// Use one input/process for video and both audio renditions so they share source timestamps
+		// and seek restarts. No second copy of the video is generated.
+		args = append(args, "-map", fmt.Sprintf("0:a:%d", audioIdx), "-vn", "-sn")
+		args = append(args, plan.ffmpegArgs()...)
+		args = append(args, remuxHLSOutputArgs("native_", startIdx)...)
+		args = append(args, "-map", fmt.Sprintf("0:a:%d", audioIdx), "-vn", "-sn",
+			"-c:a", "aac", "-profile:a", "aac_low", "-ac", "2", "-b:a", "256k")
+		args = append(args, remuxHLSOutputArgs("aac_", startIdx)...)
 	}
+	return args
+}
 
-	initFilename := "init.mp4"
-	playlistFilename := "index.m3u8"
+func remuxHLSOutputArgs(prefix string, startIdx int) []string {
+	initFilename, playlistFilename := prefix+"init.mp4", prefix+"index.m3u8"
 	if startIdx > 0 {
-		// Use distinct init/playlist filenames on seek restarts to avoid Windows file-lock
-		// conflicts while another request is reading init.mp4.
-		initFilename = fmt.Sprintf("init_%05d.mp4", startIdx)
-		playlistFilename = fmt.Sprintf("index_%05d.m3u8", startIdx)
+		initFilename = fmt.Sprintf("%sinit_%05d.mp4", prefix, startIdx)
+		playlistFilename = fmt.Sprintf("%sindex_%05d.m3u8", prefix, startIdx)
 	}
-
-	args = append(args,
+	args := []string{
 		"-f", "hls",
 		"-hls_time", strconv.Itoa(remuxSegmentDuration),
 		"-hls_list_size", "0",
@@ -553,14 +678,12 @@ func buildFMP4RemuxArgs(inputPath string, info *ProbeInfo, audioIdx, startIdx in
 		"-hls_segment_type", "fmp4",
 		"-hls_fmp4_init_filename", initFilename,
 		"-hls_flags", "independent_segments+temp_file",
-		"-hls_segment_filename", "seg_%05d.m4s",
-	)
+		"-hls_segment_filename", prefix + "seg_%05d.m4s",
+	}
 	if startIdx > 0 {
 		args = append(args, "-start_number", strconv.Itoa(startIdx))
 	}
-	args = append(args, playlistFilename)
-
-	return args
+	return append(args, playlistFilename)
 }
 
 func isAppleNativeAudioCodec(codec string) bool {
@@ -628,6 +751,8 @@ func (s *remuxSession) startAtLocked(startIdx int) error {
 	cmd.Dir = s.dir
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
+	plan := RemuxAudioPlanFor(s.info, s.audioIdx)
+	log.Infof("fmp4 remux audio plan: dir=%s start=%d source_tracks=%d selected_index=%d present=%t source=%s/%dch output=%s/%dch copy=%t aac_alternate=%t", filepath.Base(s.dir), startIdx, len(s.info.AudioTracks), s.audioIdx, plan.Present, plan.SourceCodec, plan.SourceChannels, plan.Codec, plan.Channels, plan.Copy, plan.Alternate)
 	log.Infof("fmp4 remux command (dir=%s, start=%d): %s", s.dir, startIdx, cmd.String())
 
 	if err := cmd.Start(); err != nil {
@@ -650,7 +775,7 @@ func (s *remuxSession) startAtLocked(startIdx int) error {
 				waitErr = fmt.Errorf("ffmpeg remux failed: %w: %s", waitErr, msg)
 			}
 			s.setErr(waitErr)
-			log.Error(waitErr)
+			log.Errorf("fmp4 remux failure: dir=%s start=%d audio_index=%d error=%v", filepath.Base(s.dir), startIdx, s.audioIdx, waitErr)
 		}
 		close(done)
 	}()
@@ -660,10 +785,14 @@ func (s *remuxSession) startAtLocked(startIdx int) error {
 // ensureSegmentReachable checks whether the currently running FFmpeg remux process will
 // produce segIdx soon; if the user seeked backward or far ahead, it restarts FFmpeg at segIdx.
 func (s *remuxSession) ensureSegmentReachable(segIdx int) error {
+	return s.ensureRenditionSegmentReachable(segIdx, "")
+}
+
+func (s *remuxSession) ensureRenditionSegmentReachable(segIdx int, prefix string) error {
 	s.procMu.Lock()
 	defer s.procMu.Unlock()
 
-	if _, err := os.Stat(filepath.Join(s.dir, fmt.Sprintf("seg_%05d.m4s", segIdx))); err == nil {
+	if _, err := os.Stat(filepath.Join(s.dir, fmt.Sprintf("%sseg_%05d.m4s", prefix, segIdx))); err == nil {
 		return nil
 	}
 
@@ -677,7 +806,7 @@ func (s *remuxSession) ensureSegmentReachable(segIdx int) error {
 	}
 
 	if running && segIdx >= s.startIdx {
-		highest := s.highestProducedFrom(s.startIdx)
+		highest := s.highestRenditionProducedFrom(s.startIdx, prefix)
 		if segIdx <= highest+remuxLookaheadWindow {
 			return nil
 		}
@@ -693,13 +822,20 @@ func (s *remuxSession) ensureSegmentReachable(segIdx int) error {
 }
 
 func (s *remuxSession) highestProducedFrom(startIdx int) int {
+	return s.highestRenditionProducedFrom(startIdx, "")
+}
+
+func (s *remuxSession) highestRenditionProducedFrom(startIdx int, prefix string) int {
 	highest := startIdx - 1
 	entries, err := os.ReadDir(s.dir)
 	if err != nil {
 		return highest
 	}
 	for _, e := range entries {
-		if idx, ok := parseRemuxSegmentIndex(e.Name()); ok && idx >= startIdx && idx > highest {
+		if !strings.HasPrefix(e.Name(), prefix) {
+			continue
+		}
+		if idx, ok := parseRemuxSegmentIndex(strings.TrimPrefix(e.Name(), prefix)); ok && idx >= startIdx && idx > highest {
 			highest = idx
 		}
 	}

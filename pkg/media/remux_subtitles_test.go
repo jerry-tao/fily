@@ -3,6 +3,8 @@ package media
 import (
 	"strings"
 	"testing"
+
+	"github.com/jerry-tao/fily/pkg/video"
 )
 
 func TestParseRemuxSubtitleFile(t *testing.T) {
@@ -55,5 +57,33 @@ func TestBuildSubtitleMediaPlaylistExternalSingleFile(t *testing.T) {
 	}
 	if !strings.Contains(pl, "sub_e0123456789abcdef0123456789abcdef.vtt\n") {
 		t.Fatalf("expected single vtt entry for external sub, got:\n%s", pl)
+	}
+}
+
+func TestRemuxMasterAlternateAudio(t *testing.T) {
+	info := &video.ProbeInfo{VideoCodec: "hevc", Width: 3840, Height: 2160,
+		AudioTracks: []video.AudioTrack{{Codec: "aac", Channels: 2}, {Codec: "truehd", Channels: 8}}}
+	tracks := []Track{{ID: "a1", Kind: "audio", Language: "jpn"}, {ID: "s0", Kind: "subtitle", Language: "zho"}}
+	data, ok := buildRemuxMasterPlaylist(info, tracks, 1)
+	if !ok {
+		t.Fatal("expected audio master")
+	}
+	for _, want := range []string{
+		"NAME=\"EAC3\",LANGUAGE=\"ja\",DEFAULT=YES,AUTOSELECT=YES,CHANNELS=\"6\",URI=\"native.m3u8\"",
+		"NAME=\"AAC Stereo (Compatible)\",LANGUAGE=\"ja\",DEFAULT=NO,AUTOSELECT=YES,CHANNELS=\"2\",URI=\"aac.m3u8\"",
+		"AUDIO=\"audio\",SUBTITLES=\"subs\"",
+		"stream.m3u8",
+	} {
+		if !strings.Contains(string(data), want) {
+			t.Fatalf("missing %q in %s", want, data)
+		}
+	}
+	_, ok = buildRemuxMasterPlaylist(info, nil, 0)
+	if ok {
+		t.Fatal("stereo AAC should remain muxed")
+	}
+	data, ok = buildRemuxMasterPlaylist(info, nil, 1)
+	if !ok || !strings.Contains(string(data), "AUDIO=\"audio\"") {
+		t.Fatal("alternate audio must work even with no subtitles")
 	}
 }

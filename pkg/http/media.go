@@ -326,9 +326,23 @@ func serveRemuxPlaylist(s *media.Service, itemID string, audioIdx int, w http.Re
 	_, _ = w.Write(data)
 }
 
+// Relative rendition filenames work with both authenticated and play-ticket routes.
+func remuxPlaylistRendition(filename string) (string, bool) {
+	switch filename {
+	case "stream.m3u8":
+		return "", true
+	case "native.m3u8":
+		return "native", true
+	case "aac.m3u8":
+		return "aac", true
+	default:
+		return "", false
+	}
+}
+
 func serveRemuxSegment(s *media.Service, itemID, filename string, audioIdx int, w http.ResponseWriter, r *http.Request) {
-	if filename == "stream.m3u8" {
-		data, err := s.RemuxMediaPlaylistForAudio(r.Context(), itemID, audioIdx)
+	if rendition, ok := remuxPlaylistRendition(filename); ok {
+		data, err := s.RemuxRenditionPlaylistForAudio(r.Context(), itemID, audioIdx, rendition)
 		if err != nil {
 			mediaResult(w, nil, err)
 			return
@@ -451,7 +465,7 @@ func mediaResult(w http.ResponseWriter, value any, err error) {
 	}
 	code := 500
 	switch {
-	case errors.Is(err, media.ErrTrack), errors.Is(err, media.ErrQuality), errors.Is(err, media.ErrNotPlayable), errors.Is(err, scraper.ErrNotConfigured), errors.Is(err, video.ErrRemuxUnsupported), errors.Is(err, video.ErrRemuxSegment):
+	case errors.Is(err, media.ErrTrack), errors.Is(err, media.ErrQuality), errors.Is(err, media.ErrNotPlayable), errors.Is(err, scraper.ErrNotConfigured), errors.Is(err, video.ErrRemuxUnsupported), errors.Is(err, video.ErrRemuxSegment), errors.Is(err, video.ErrRemuxAudioTrack):
 		code = 400
 	case errors.Is(err, scraper.ErrUnauthorized):
 		code = 401

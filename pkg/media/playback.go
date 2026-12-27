@@ -79,13 +79,10 @@ func RemuxPlaylistFromFile(ctx context.Context, rm *video.RemuxManager, f *os.Fi
 	}
 	_, info, err := rm.SessionInfoWithAudio(path, audioIdx)
 	if err != nil {
-		return mediaPlaylist, nil
+		return nil, err
 	}
-	tracks, err := TracksFromFile(ctx, f)
-	if err != nil {
-		return mediaPlaylist, nil
-	}
-	if master, ok := buildRemuxMasterPlaylist(info, tracks); ok {
+	tracks, _ := TracksFromFile(ctx, f)
+	if master, ok := buildRemuxMasterPlaylist(info, tracks, audioIdx); ok {
 		return master, nil
 	}
 	return mediaPlaylist, nil
@@ -96,20 +93,28 @@ func (s *Service) RemuxMediaPlaylist(ctx context.Context, id string) ([]byte, er
 }
 
 func (s *Service) RemuxMediaPlaylistForAudio(ctx context.Context, id string, audioIdx int) ([]byte, error) {
+	return s.RemuxRenditionPlaylistForAudio(ctx, id, audioIdx, "")
+}
+
+func (s *Service) RemuxRenditionPlaylistForAudio(ctx context.Context, id string, audioIdx int, rendition string) ([]byte, error) {
 	f, err := s.Open(id, "file")
 	if err != nil {
 		return nil, err
 	}
 	path := f.Name()
 	_ = f.Close()
-	return RemuxMediaPlaylistFromFile(ctx, s.remuxManager(), path, audioIdx)
+	return RemuxRenditionPlaylistFromFile(ctx, s.remuxManager(), path, audioIdx, rendition)
 }
 
 func RemuxMediaPlaylistFromFile(ctx context.Context, rm *video.RemuxManager, path string, audioIdx int) ([]byte, error) {
+	return RemuxRenditionPlaylistFromFile(ctx, rm, path, audioIdx, "")
+}
+
+func RemuxRenditionPlaylistFromFile(ctx context.Context, rm *video.RemuxManager, path string, audioIdx int, rendition string) ([]byte, error) {
 	if rm == nil {
 		return nil, ErrTranscodeUnavailable
 	}
-	return rm.PlaylistWithAudio(ctx, path, audioIdx)
+	return rm.RenditionPlaylist(ctx, path, audioIdx, rendition)
 }
 
 func (s *Service) RemuxSubtitlePlaylist(ctx context.Context, id, trackKey string) ([]byte, error) {

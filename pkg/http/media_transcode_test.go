@@ -240,7 +240,7 @@ func TestMediaFMP4RemuxWithWebVTTSubtitles(t *testing.T) {
 	cmd := exec.Command(ffmpegPath, "-nostdin", "-loglevel", "error",
 		"-f", "lavfi", "-i", "testsrc2=size=640x360:rate=10:duration=4",
 		"-f", "lavfi", "-i", "sine=frequency=440:duration=4",
-		"-c:v", "libx264", "-preset", "ultrafast", "-g", "10", "-c:a", "aac",
+		"-c:v", "libx264", "-preset", "ultrafast", "-g", "10", "-c:a", "eac3", "-ac", "6",
 		mkvPath)
 	out, err := cmd.CombinedOutput()
 	require.NoError(t, err, string(out))
@@ -303,6 +303,25 @@ func TestMediaFMP4RemuxWithWebVTTSubtitles(t *testing.T) {
 	require.Contains(t, master, "#EXT-X-MEDIA:TYPE=SUBTITLES")
 	require.Contains(t, master, "DEFAULT=YES")
 	require.Contains(t, master, "stream.m3u8")
+	require.Contains(t, master, `AUDIO="audio"`)
+	require.Contains(t, master, `URI="native.m3u8"`)
+	require.Contains(t, master, `URI="aac.m3u8"`)
+
+	for _, prefix := range []string{"native", "aac"} {
+		for _, base := range []string{"/" + ticketResp.Ticket + "/remux/", "/" + ticketResp.Ticket + "/remux/a/0/"} {
+			audioRes := httptest.NewRecorder()
+			playAPI.ServeHTTP(audioRes, httptest.NewRequest("GET", base+prefix+".m3u8", nil))
+			require.Equal(t, http.StatusOK, audioRes.Code, audioRes.Body.String())
+			require.Contains(t, audioRes.Body.String(), prefix+"_init.mp4")
+			for _, file := range []string{prefix + "_init.mp4", prefix + "_seg_00000.m4s"} {
+				res := httptest.NewRecorder()
+				playAPI.ServeHTTP(res, httptest.NewRequest("GET", base+file, nil))
+				require.Equal(t, http.StatusOK, res.Code, res.Body.String())
+				require.Equal(t, "audio/mp4", res.Header().Get("Content-Type"))
+				require.NotEmpty(t, res.Body.Bytes())
+			}
+		}
+	}
 
 	subMatch := regexp.MustCompile(`URI="(sub_[^"]+\.m3u8)"`).FindStringSubmatch(master)
 	require.Len(t, subMatch, 2, "master: %s", master)

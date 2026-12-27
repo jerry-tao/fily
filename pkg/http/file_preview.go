@@ -341,9 +341,9 @@ func (s *FileService) serveFileRemuxSegment(virtualPath, filename string, audioI
 		return
 	}
 	absPath := f.Name()
-	if filename == "stream.m3u8" {
+	if rendition, ok := remuxPlaylistRendition(filename); ok {
 		_ = f.Close()
-		data, err := media.RemuxMediaPlaylistFromFile(r.Context(), s.remuxManager(), absPath, audioIdx)
+		data, err := media.RemuxRenditionPlaylistFromFile(r.Context(), s.remuxManager(), absPath, audioIdx, rendition)
 		if err != nil {
 			mediaResult(w, nil, err)
 			return

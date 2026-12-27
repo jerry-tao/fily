@@ -153,11 +153,12 @@ func pickDefaultSubtitleIndex(subs []Track) int {
 	return 0
 }
 
-// buildRemuxMasterPlaylist generates an HLS Master Playlist with WebVTT subtitle tracks
-// pointing to sub_<id>.m3u8 and the main fMP4 video/audio stream at stream.m3u8.
-func buildRemuxMasterPlaylist(info *video.ProbeInfo, tracks []Track) ([]byte, bool) {
+// buildRemuxMasterPlaylist generates an HLS master when alternate audio or WebVTT
+// subtitles are available. stream.m3u8 is video-only when audio renditions are advertised.
+func buildRemuxMasterPlaylist(info *video.ProbeInfo, tracks []Track, audioIdx int) ([]byte, bool) {
 	subs := textSubtitleTracks(tracks)
-	if len(subs) == 0 {
+	plan := video.RemuxAudioPlanFor(info, audioIdx)
+	if len(subs) == 0 && !plan.Alternate {
 		return nil, false
 	}
 
@@ -169,6 +170,22 @@ func buildRemuxMasterPlaylist(info *video.ProbeInfo, tracks []Track) ([]byte, bo
 	buf.WriteString("#EXT-X-VERSION:7\n")
 	buf.WriteString("#EXT-X-INDEPENDENT-SEGMENTS\n")
 
+	if plan.Alternate {
+		lang := "und"
+		for _, t := range tracks {
+			if t.Kind == "audio" && t.ID == fmt.Sprintf("a%d", audioIdx) {
+				lang = escapeHLSAttr(normalizeHLSLanguage(t.Language))
+				break
+			}
+		}
+		nativeName := strings.ToUpper(plan.Codec)
+		nativeChannels := ""
+		if plan.Channels > 0 {
+			nativeChannels = fmt.Sprintf(",CHANNELS=\"%d\"", plan.Channels)
+		}
+		fmt.Fprintf(&buf, "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"audio\",NAME=\"%s\",LANGUAGE=\"%s\",DEFAULT=YES,AUTOSELECT=YES%s,URI=\"native.m3u8\"\n", nativeName, lang, nativeChannels)
+		fmt.Fprintf(&buf, "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"audio\",NAME=\"AAC Stereo (Compatible)\",LANGUAGE=\"%s\",DEFAULT=NO,AUTOSELECT=YES,CHANNELS=\"2\",URI=\"aac.m3u8\"\n", lang)
+	}
 	for i, t := range subs {
 		name := subtitleDisplayName(t, i)
 		if cnt := usedNames[name]; cnt > 0 {
@@ -202,11 +219,19 @@ func buildRemuxMasterPlaylist(info *video.ProbeInfo, tracks []Track) ([]byte, bo
 			bandwidth = info.VideoBitrate
 		}
 	}
+	fmt.Fprintf(&buf, "#EXT-X-STREAM-INF:BANDWIDTH=%d", bandwidth)
 	if info != nil && info.Width > 0 && info.Height > 0 {
-		fmt.Fprintf(&buf, "#EXT-X-STREAM-INF:BANDWIDTH=%d,RESOLUTION=%dx%d,SUBTITLES=\"subs\"\n", bandwidth, info.Width, info.Height)
-	} else {
-		fmt.Fprintf(&buf, "#EXT-X-STREAM-INF:BANDWIDTH=%d,SUBTITLES=\"subs\"\n", bandwidth)
+		fmt.Fprintf(&buf, ",RESOLUTION=%dx%d", info.Width, info.Height)
 	}
+	// Omit CODECS, as in the previous subtitle master, so players probe actual
+	// video/Dolby Vision and audio formats rather than assume a single audio codec.
+	if plan.Alternate {
+		buf.WriteString(",AUDIO=\"audio\"")
+	}
+	if len(subs) > 0 {
+		buf.WriteString(",SUBTITLES=\"subs\"")
+	}
+	buf.WriteByte('\n')
 	buf.WriteString("stream.m3u8\n")
 	return buf.Bytes(), true
 }
