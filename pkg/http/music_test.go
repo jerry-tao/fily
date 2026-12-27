@@ -119,6 +119,8 @@ func TestMusicScrapeEndpoints(t *testing.T) {
 			w.Write([]byte(`{"recordings":[{"id":"rec-1","title":"晴天","score":99,"artist-credit":[{"name":"周杰伦"}],"releases":[{"id":"rel-1","title":"叶惠美","status":"Official","date":"2003-07-31"}]}]}`))
 		case "/recording/rec-1":
 			w.Write([]byte(`{"id":"rec-1","title":"晴天","length":269000,"artist-credit":[{"name":"周杰伦"}],"releases":[{"id":"rel-1","title":"叶惠美","status":"Official","date":"2003-07-31","artist-credit":[{"name":"周杰伦"}]}]}`))
+		case "/release/rel-1":
+			w.Write([]byte(`{"id":"rel-1","title":"Example Album","media":[{"position":1,"tracks":[{"position":1,"title":"藍色的海"},{"position":2,"title":"Quiet Morning"}]}]}`))
 		default:
 			http.NotFound(w, r)
 		}
@@ -169,6 +171,27 @@ func TestMusicScrapeEndpoints(t *testing.T) {
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &meta))
 	require.Equal(t, "晴天", meta.Title)
 	require.Equal(t, "叶惠美", meta.Album)
+
+	t.Run("album matches are scoped to the supplied tracks", func(t *testing.T) {
+		fetch := func(localTracks string) map[string]int {
+			t.Helper()
+			body := `{"providerId":"musicbrainz","id":"rel-1","kind":"album"` + localTracks + `}`
+			req := httptest.NewRequest(http.MethodPost, "/scrape/fetch", strings.NewReader(body))
+			req.Header.Set("Content-Type", "application/json")
+			w := httptest.NewRecorder()
+			api.ServeHTTP(w, req)
+			require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+			var result struct {
+				scraper.MusicMetadata
+				TrackMatches map[string]int `json:"trackMatches"`
+			}
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &result))
+			require.Len(t, result.Tracks, 2)
+			return result.TrackMatches
+		}
+		require.Equal(t, map[string]int{"101": 1, "102": 0}, fetch(`,"localTracks":[{"trackId":"101","fileName":"01 - Quiet Morning.flac"},{"trackId":"102","title":"蓝色的海"},{"trackId":"103","title":"Unknown"}]`))
+		require.Nil(t, fetch(""))
+	})
 
 	// 4. Lyrics fetch requires auth.
 	req = httptest.NewRequest(http.MethodPost, "/lyrics/fetch", strings.NewReader(`{"trackId":"1"}`))

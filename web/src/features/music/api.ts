@@ -280,6 +280,7 @@ export type ScrapeMusicMetadata = {
     artist?: string;
     durationSec?: number;
   }[];
+  trackMatches?: Record<string, number>;
   externalIds?: Record<string, string>;
   artworks?: { providerId: string; type: string; url: string }[];
 };
@@ -315,6 +316,7 @@ export function scrapeMusicFetch(body: {
   id: string;
   kind: "track" | "album";
   externalIds?: Record<string, string>;
+  localTracks?: { trackId: string; title?: string; fileName?: string }[];
 }) {
   return request<ScrapeMusicMetadata>(
     "/api/music/scrape/fetch",

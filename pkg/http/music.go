@@ -278,11 +278,21 @@ func NewMusicAPI(s *music.Service, store *db.MusicStore) http.Handler {
 		musicResponse(w, out, err)
 	}).Methods("POST")
 	router.HandleFunc("/scrape/fetch", func(w http.ResponseWriter, r *http.Request) {
-		var input music.ScrapeFetchRequest
+		var input struct {
+			music.ScrapeFetchRequest
+			LocalTracks []music.LocalAlbumTrack `json:"localTracks,omitempty"`
+		}
 		if !musicBody(w, r, &input) {
 			return
 		}
-		out, err := s.ScrapeFetch(r.Context(), input)
+		out, err := s.ScrapeFetch(r.Context(), input.ScrapeFetchRequest)
+		if err == nil && out != nil && input.Kind == scraper.KindAlbum && len(input.LocalTracks) > 0 {
+			musicResponse(w, struct {
+				*scraper.MusicMetadata
+				TrackMatches map[string]int `json:"trackMatches"`
+			}{out, music.MatchAlbumTracks(input.LocalTracks, out.Tracks)}, nil)
+			return
+		}
 		musicResponse(w, out, err)
 	}).Methods("POST")
 	router.HandleFunc("/lyrics/fetch", func(w http.ResponseWriter, r *http.Request) {

@@ -822,8 +822,7 @@ button.vinyl:disabled {
 .metadata-tracks {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  max-height: 32dvh;
+  max-height: 44dvh;
   overflow: auto;
   padding-right: 2px;
 }
@@ -832,6 +831,25 @@ button.vinyl:disabled {
   grid-template-columns: 56px minmax(0, 1.4fr) minmax(0, 1fr);
   gap: 6px;
   align-items: center;
+  padding: 8px 0;
+}
+.metadata-track-row + .metadata-track-row {
+  border-top: 1px solid var(--line);
+}
+.metadata-track-file,
+.metadata-track-original {
+  grid-column: 1 / -1;
+}
+.metadata-track-file {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 12px;
+  flex-wrap: wrap;
+  font-size: 13px;
+}
+.metadata-track-row small {
+  margin-top: 0;
 }
 .metadata-track-row input {
   min-width: 0;

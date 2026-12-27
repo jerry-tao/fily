@@ -41,6 +41,9 @@ export function MetadataEditor({ items, album, close }: Props) {
   const coll = useCollection();
   const [draft, setDraft] = useState<Changes>({});
   const [trackDrafts, setTrackDrafts] = useState<TrackDraftMap>({});
+  const [trackSuggestions, setTrackSuggestions] = useState<TrackDraftMap | null>(
+    null,
+  );
   const [results, setResults] = useState<Record<string, EditResult>>({});
   const [choices, setChoices] = useState<Record<string, "mine" | "disk">>({});
   const [writeSource, setWriteSource] = useState(false);
@@ -93,6 +96,7 @@ export function MetadataEditor({ items, album, close }: Props) {
   const common = (k: TagKey) => new Set(editable.map((p) => p.values?.[k]));
   const completed = Object.values(results).filter((r) => r.tracks).length;
   const trackMap = new Map(items.map((t) => [t.id, t]));
+  const fileName = (t?: Track) => t?.path.split("/").pop() || t?.path;
   const sharedTrackArtist = (() => {
     const artists = new Set(items.map((t) => t.artist.trim()).filter(Boolean));
     return artists.size === 1 ? [...artists][0] : "";
@@ -100,17 +104,30 @@ export function MetadataEditor({ items, album, close }: Props) {
   const trackLabel = (p: Preview) => {
     const t = trackMap.get(p.trackId);
     if (!t) return p.trackId;
-    const base = t.path.split("/").pop() || t.path;
+    const base = fileName(t) || p.trackId;
     const title = trackTitle(t, tr);
     return title && title !== base ? `${title} · ${base}` : base;
   };
 
+  function trackValue(trackId: string, key: TrackFieldKey) {
+    const manual = trackDrafts[trackId]?.[key];
+    return manual !== undefined ? manual : trackSuggestions?.[trackId]?.[key];
+  }
+
+  function proposedValue(trackId: string, key: TagKey) {
+    if (album && (key === "trackNumber" || key === "title" || key === "artist")) {
+      return trackValue(trackId, key);
+    }
+    return draft[key];
+  }
+
+  const editFields = album ? [...fields, ...trackFieldKeys] : fields;
   function diff(p: Preview) {
     const changes: Changes = {};
     const result = results[p.trackId];
     if (!p.values || result?.tracks) return changes;
-    for (const k of fields) {
-      const v = draft[k];
+    for (const k of editFields) {
+      const v = proposedValue(p.trackId, k);
       if (
         v === undefined ||
         p.values[k] === undefined ||
@@ -121,26 +138,6 @@ export function MetadataEditor({ items, album, close }: Props) {
         continue;
       changes[k] = v;
     }
-    if (album) {
-      const td = trackDrafts[p.trackId];
-      if (td) {
-        for (const k of trackFieldKeys) {
-          const v = td[k];
-          if (
-            v === undefined ||
-            p.values[k] === undefined ||
-            p.values[k] === (v ?? "")
-          )
-            continue;
-          if (
-            result?.conflicts?.includes(k) &&
-            choices[p.trackId + k] !== "mine"
-          )
-            continue;
-          changes[k] = v;
-        }
-      }
-    }
     return changes;
   }
 
@@ -148,9 +145,7 @@ export function MetadataEditor({ items, album, close }: Props) {
   const unresolved = pending.some((p) =>
     results[p.trackId]?.conflicts?.some(
       (k) =>
-        (draft[k] !== undefined ||
-          (album && trackDrafts[p.trackId]?.[k as TrackFieldKey] !== undefined)) &&
-        !choices[p.trackId + k],
+        proposedValue(p.trackId, k) !== undefined && !choices[p.trackId + k],
     ),
   );
   const patches = pending
@@ -173,7 +168,7 @@ export function MetadataEditor({ items, album, close }: Props) {
     (album &&
       editable.some((p) =>
         trackFieldKeys.some((k) => {
-          const v = trackDrafts[p.trackId]?.[k];
+          const v = trackValue(p.trackId, k);
           return typeof v === "string" && !v.trim() && !!p.values?.[k];
         }),
       ));
@@ -232,6 +227,13 @@ export function MetadataEditor({ items, album, close }: Props) {
         id: candidate.id,
         kind: album ? "album" : "track",
         externalIds: candidate.externalIds,
+        localTracks: album
+          ? editable.map((p) => ({
+              trackId: p.trackId,
+              title: p.values?.title || (p.cue ? undefined : p.fallback?.title),
+              fileName: p.cue ? undefined : fileName(trackMap.get(p.trackId)),
+            }))
+          : undefined,
       });
       const mapped: Partial<Record<TagKey, string>> = {
         title: meta.title,
@@ -254,33 +256,21 @@ export function MetadataEditor({ items, album, close }: Props) {
         setCoverDataUrl("");
         setCoverError("");
       }
-      if (album && meta.tracks && meta.tracks.length > 0) {
-        const byDiscNum = new Map<string, (typeof meta.tracks)[number]>();
-        const byNum = new Map<number, (typeof meta.tracks)[number]>();
-        for (const rt of meta.tracks) {
-          byDiscNum.set(`${rt.disc || 1}:${rt.number}`, rt);
-          if (!byNum.has(rt.number)) byNum.set(rt.number, rt);
+      if (album) {
+        const suggestions: TrackDraftMap = {};
+        for (const p of editable) {
+          const index = meta.trackMatches?.[p.trackId];
+          const matched = index === undefined ? undefined : meta.tracks?.[index];
+          if (!matched) continue;
+          suggestions[p.trackId] = {
+            trackNumber: matched.number > 0 ? String(matched.number) : undefined,
+            title: matched.title.trim() || undefined,
+            artist: matched.artist?.trim() || undefined,
+          };
         }
-        setTrackDrafts((old) => {
-          const next: TrackDraftMap = { ...old };
-          editable.forEach((p, idx) => {
-            const local = trackMap.get(p.trackId);
-            const disc = local?.disc || 1;
-            const num = local?.number || 0;
-            const matched =
-              (num > 0 && byDiscNum.get(`${disc}:${num}`)) ||
-              (num > 0 && byNum.get(num)) ||
-              meta.tracks?.[idx];
-            if (!matched) return;
-            const cur = { ...next[p.trackId] };
-            if (matched.number > 0) cur.trackNumber = String(matched.number);
-            if (matched.title?.trim()) cur.title = matched.title.trim();
-            if (matched.artist?.trim()) cur.artist = matched.artist.trim();
-            next[p.trackId] = cur;
-          });
-          return next;
-        });
+        setTrackSuggestions(suggestions);
       }
+      setChoices({});
       setShowCandidates(false);
     } catch {
       /* Mutation state surfaces the error in the scrape panel. */
@@ -639,61 +629,79 @@ export function MetadataEditor({ items, album, close }: Props) {
                 <strong>{tr("曲目列表")}</strong>
                 <small>{tr("轨号 / 曲名 / 曲目艺术家")}</small>
               </div>
+              {trackSuggestions && (
+                <small role="status">
+                  {tr(
+                    "按曲名或文件名匹配了 {0}/{1} 首。请核对文件名和待保存标签。",
+                    Object.keys(trackSuggestions).length,
+                    editable.length,
+                  )}
+                </small>
+              )}
               <div className="metadata-tracks">
-                {editable.map((p, idx) => {
-                  const td = trackDrafts[p.trackId] || {};
-                  const numVal =
-                    td.trackNumber !== undefined
-                      ? (td.trackNumber ?? "")
-                      : (p.values?.trackNumber ?? "");
-                  const titleVal =
-                    td.title !== undefined
-                      ? (td.title ?? "")
-                      : (p.values?.title ?? "");
-                  const artistVal =
-                    td.artist !== undefined
-                      ? (td.artist ?? "")
-                      : (p.values?.artist ?? "");
-                  const titleFallback =
-                    p.cue && p.fallback?.title
-                      ? tr.message(p.fallback.title)
-                      : p.fallback?.title;
+                {editable.map((p) => {
+                  const local = trackMap.get(p.trackId);
+                  const name = fileName(local) || p.trackId;
+                  const stored = results[p.trackId]?.tracks;
+                  const saved = stored?.find((t) => t.id === p.trackId);
+                  const savedValues = saved && {
+                    trackNumber: saved.number > 0 ? String(saved.number) : "",
+                    title: saved.generatedTitle ? "" : saved.title,
+                    artist: saved.artist,
+                  };
+                  const changed = trackFieldKeys.some((key) => {
+                    const value = trackValue(p.trackId, key);
+                    return value !== undefined && (value ?? "") !== p.values?.[key];
+                  });
+                  const fallback = {
+                    trackNumber: tr("未填写"),
+                    title:
+                      (p.cue && p.fallback?.title
+                        ? tr.message(p.fallback.title)
+                        : p.fallback?.title) || tr("曲名"),
+                    artist:
+                      p.fallback?.artist || sharedTrackArtist || tr("曲目艺术家"),
+                  };
                   return (
-                    <div key={p.trackId} className="metadata-track-row">
-                      <input
-                        aria-label={tr("轨号")}
-                        disabled={busy}
-                        value={numVal}
-                        maxLength={16}
-                        placeholder={String(idx + 1)}
-                        onChange={(e) =>
-                          updateTrack(p.trackId, "trackNumber", e.target.value)
-                        }
-                      />
-                      <input
-                        aria-label={tr("曲名")}
-                        disabled={busy}
-                        value={titleVal}
-                        maxLength={1024}
-                        placeholder={titleFallback || tr("曲名")}
-                        onChange={(e) =>
-                          updateTrack(p.trackId, "title", e.target.value)
-                        }
-                      />
-                      <input
-                        aria-label={tr("曲目艺术家")}
-                        disabled={busy}
-                        value={artistVal}
-                        maxLength={1024}
-                        placeholder={
-                          p.fallback?.artist ||
-                          sharedTrackArtist ||
-                          tr("曲目艺术家")
-                        }
-                        onChange={(e) =>
-                          updateTrack(p.trackId, "artist", e.target.value)
-                        }
-                      />
+                    <div
+                      key={p.trackId}
+                      className="metadata-track-row"
+                      role="group"
+                      aria-label={name}
+                    >
+                      <div className="metadata-track-file">
+                        <strong title={local ? local.bucket + local.path : undefined}>
+                          {name}
+                        </strong>
+                        {trackSuggestions && !trackSuggestions[p.trackId] && (
+                          <small>{tr("待手动核对")}</small>
+                        )}
+                      </div>
+                      {changed && (
+                        <small className="metadata-track-original">
+                          {tr(
+                            "原标签 {0} / {1} / {2}",
+                            label(p.values?.trackNumber),
+                            label(p.values?.title),
+                            label(p.values?.artist),
+                          )}
+                        </small>
+                      )}
+                      {trackFieldKeys.map((key) => {
+                        const proposed = trackValue(p.trackId, key);
+                        const value = proposed === undefined ? p.values?.[key] : proposed;
+                        return (
+                          <input
+                            key={key}
+                            aria-label={tr(tagLabels[key])}
+                            disabled={busy || !!stored}
+                            value={savedValues?.[key] ?? value ?? ""}
+                            maxLength={key === "trackNumber" ? 16 : 1024}
+                            placeholder={fallback[key]}
+                            onChange={(e) => updateTrack(p.trackId, key, e.target.value)}
+                          />
+                        );
+                      })}
                     </div>
                   );
                 })}
@@ -727,7 +735,7 @@ export function MetadataEditor({ items, album, close }: Props) {
                         </small>
                       )}
                       {result?.conflicts
-                        ?.filter((k) => draft[k] !== undefined)
+                        ?.filter((k) => proposedValue(p.trackId, k) !== undefined)
                         .map((k) => (
                           <div className="metadata-conflict" key={k}>
                             <strong>
@@ -743,7 +751,7 @@ export function MetadataEditor({ items, album, close }: Props) {
                             </small>
                             <small>
                               {tr("我的修改　")}
-                              {draft[k] ?? tr("删除")}
+                              {proposedValue(p.trackId, k) ?? tr("删除")}
                             </small>
                             <div className="inline-actions">
                               <button
@@ -819,19 +827,18 @@ export function MetadataEditor({ items, album, close }: Props) {
             </p>
           )}
 
-          <label className="metadata-checkbox">
-            <input
-              type="checkbox"
-              checked={writeSource}
-              disabled={busy}
-              onChange={(e) => setWriteSource(e.target.checked)}
-            />
-            <span>
-              {album
-                ? tr("同步覆盖源文件（仅更新专辑名与专辑艺术家，保留单曲歌手）")
-                : tr("同步覆盖源文件")}
-            </span>
-          </label>
+          <div>
+            <label className="metadata-checkbox">
+              <input
+                type="checkbox"
+                checked={writeSource}
+                disabled={busy}
+                onChange={(e) => setWriteSource(e.target.checked)}
+              />
+              <span>{tr("同时将已修改的曲名、曲目艺术家、专辑名和专辑艺术家写回源文件")}</span>
+            </label>
+            <small>{tr("轨号、年份和流派仅写入同目录的 album.nfo。")}</small>
+          </div>
 
           <div className="metadata-footer">
             <small role="status">
