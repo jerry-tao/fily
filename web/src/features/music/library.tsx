@@ -235,7 +235,7 @@ function MusicLibraryView({
         : undefined)
     );
   };
-  const artistResolver = buildArtistResolver(original ? undefined : data.artistAliases);
+  const artistResolver = buildArtistResolver(original ? undefined : data);
   const artistNameOf = (t: Track) => {
     const raw = showTrackArtists
       ? t.artist || t.albumArtist
@@ -437,8 +437,16 @@ function MusicLibraryView({
         return cmpText(titleA, titleB);
     }
   });
-  const activeGroup =
+  let activeGroup =
     tab === "待整理" && group !== null && !groups.has(group) ? null : group;
+  if (
+    tab === "艺术家" &&
+    activeGroup !== null &&
+    !original &&
+    !groups.has(activeGroup)
+  ) {
+    activeGroup = artistResolver.resolve(activeGroup);
+  }
   const playlist = tab === "歌单" && activeGroup !== null && !term;
   const ids = playlist
     ? activeGroup === "favorites"

@@ -66,6 +66,7 @@ export type Library = {
   tracks: Track[];
   sources: Source[];
   artistAliases?: ArtistAlias[];
+  resolvedArtistNames?: Record<string, string>;
   scanning: boolean;
   warnings: string[];
 };
@@ -461,44 +462,31 @@ export function dismissMusicScrapeReview(trackId: string) {
   );
 }
 
-export function normalizeArtistKey(name: string): string {
-  return name
-    .trim()
-    .toLocaleLowerCase()
-    .replace(/[.\u00b7'’\-_]+/g, "")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
-export function buildArtistResolver(aliases?: ArtistAlias[]) {
-  const byKey = new Map<string, string>();
-  const aliasesByCanonical = new Map<string, string[]>();
-  if (aliases) {
-    for (const a of aliases) {
-      if (!a.canonicalName) continue;
-      if (a.aliasKey) byKey.set(a.aliasKey, a.canonicalName);
-      const nameKey = normalizeArtistKey(a.aliasName);
-      if (nameKey) byKey.set(nameKey, a.canonicalName);
-      const rawLower = a.aliasName.trim().toLocaleLowerCase();
-      if (rawLower) byKey.set(rawLower, a.canonicalName);
-      let list = aliasesByCanonical.get(a.canonicalName);
-      if (!list) {
-        list = [];
-        aliasesByCanonical.set(a.canonicalName, list);
-      }
-      if (!list.includes(a.aliasName)) list.push(a.aliasName);
+export function buildArtistResolver(
+  library?: Pick<Library, "artistAliases" | "resolvedArtistNames">,
+) {
+  const resolved = new Map(Object.entries(library?.resolvedArtistNames ?? {}));
+  const aliasesByCanonical = new Map<string, Set<string>>();
+  const addAlias = (name: string, canonical: string) => {
+    let aliases = aliasesByCanonical.get(canonical);
+    if (!aliases) {
+      aliases = new Set();
+      aliasesByCanonical.set(canonical, aliases);
     }
+    aliases.add(name);
+  };
+  for (const { aliasName, canonicalName } of library?.artistAliases ?? []) {
+    addAlias(aliasName, canonicalName);
+  }
+  for (const [name, canonical] of resolved) {
+    addAlias(name, canonical);
   }
   return {
     resolve(raw: string): string {
       const trimmed = raw.trim();
-      if (!trimmed) return "";
-      const direct = byKey.get(trimmed.toLocaleLowerCase());
-      if (direct) return direct;
-      const key = normalizeArtistKey(trimmed);
-      return (key && byKey.get(key)) || trimmed;
+      return resolved.get(trimmed) ?? trimmed;
     },
-    aliasesOf(canonical: string): string[] {
+    aliasesOf(canonical: string): Iterable<string> {
       return aliasesByCanonical.get(canonical) ?? [];
     },
   };

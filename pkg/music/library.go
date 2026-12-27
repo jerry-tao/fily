@@ -105,11 +105,12 @@ type record struct {
 	LyricsPath    string
 }
 type Library struct {
-	Sources       []db.MusicSource      `json:"sources"`
-	Tracks        []Track               `json:"tracks"`
-	ArtistAliases []db.MusicArtistAlias `json:"artistAliases,omitempty"`
-	Warnings      []string              `json:"warnings"`
-	Scanning      bool                  `json:"scanning"`
+	Sources             []db.MusicSource      `json:"sources"`
+	Tracks              []Track               `json:"tracks"`
+	ArtistAliases       []db.MusicArtistAlias `json:"artistAliases,omitempty"`
+	ResolvedArtistNames map[string]string     `json:"resolvedArtistNames,omitempty"`
+	Warnings            []string              `json:"warnings"`
+	Scanning            bool                  `json:"scanning"`
 }
 type sourceFile struct {
 	row           *db.File
@@ -488,6 +489,18 @@ func (s *Service) Library(ctx context.Context) (Library, error) {
 	})
 	if aliases, aErr := s.store.ListArtistAliases(ctx); aErr == nil && len(aliases) > 0 {
 		out.ArtistAliases = aliases
+		aliasMap := buildAliasMap(aliases)
+		resolved := make(map[string]string)
+		for _, track := range out.Tracks {
+			for _, raw := range [...]string{track.Artist, track.AlbumArtist} {
+				name := strings.TrimSpace(raw)
+				if _, seen := resolved[name]; !seen {
+					resolved[name] = resolveArtistWithAliases(name, aliasMap)
+				}
+			}
+		}
+		maps.DeleteFunc(resolved, func(name, canonical string) bool { return name == canonical })
+		out.ResolvedArtistNames = resolved
 	}
 	return out, nil
 }

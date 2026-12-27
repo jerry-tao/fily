@@ -2,12 +2,14 @@ package music
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"testing"
 
 	"github.com/jerry-tao/fily/pkg/db"
 	"github.com/jerry-tao/fily/pkg/scraper"
 	"github.com/jerry-tao/fily/pkg/scraper/musicbrainz"
+	"github.com/stretchr/testify/require"
 )
 
 func TestNormalizeArtistKeyAndSimplified(t *testing.T) {
@@ -106,6 +108,57 @@ func TestArtistMergeUnmergeAndTransitive(t *testing.T) {
 	if len(groups) != 0 {
 		t.Fatalf("expected 0 groups after unmerge, got %+v", groups)
 	}
+}
+
+func TestLibraryResolvesArtistAliases(t *testing.T) {
+	s, bucket, add := setupMusic(t)
+	ctx := context.Background()
+	require.NoError(t, s.store.SetBucketSource(bucket.ID, true))
+
+	for _, track := range []Track{
+		{Path: "/simplified.flac", AlbumArtist: "陈奕迅", Artist: "陈奕迅"},
+		{Path: "/traditional.flac", AlbumArtist: "陳奕迅", Artist: "陳奕迅"},
+		{Path: "/collaboration.flac", AlbumArtist: "陳奕迅&謝霆鋒", Artist: "陳奕迅。"},
+	} {
+		track.FileID = add(track.Path[1:], nil)
+		file, err := s.database.GetFileByID(track.FileID)
+		require.NoError(t, err)
+		track.Group = track.Path
+		data, err := json.Marshal(record{Tracks: []Track{track}, SourceVersion: "source"})
+		require.NoError(t, err)
+		require.NoError(t, s.store.Index(file, "indexed", data))
+	}
+
+	before, err := s.Library(ctx)
+	require.NoError(t, err)
+	require.Len(t, before.Tracks, 3)
+	require.Empty(t, before.ResolvedArtistNames)
+	suggestions, err := s.ArtistMergeSuggestions(ctx)
+	require.NoError(t, err)
+	require.Len(t, suggestions, 1)
+	require.Equal(t, "陈奕迅", suggestions[0].SuggestedCanonical)
+
+	result, err := s.MergeArtists(ctx, 1, MergeArtistsRequest{
+		CanonicalName: "陈奕迅",
+		Aliases:       []string{"陈奕迅", "陳奕迅"},
+	})
+	require.NoError(t, err)
+	require.Equal(t, 1, result.Merged)
+	merged, err := s.Library(ctx)
+	require.NoError(t, err)
+	require.Equal(t, map[string]string{"陳奕迅": "陈奕迅", "陳奕迅。": "陈奕迅"}, merged.ResolvedArtistNames)
+	require.Equal(t, before.Tracks, merged.Tracks)
+	suggestions, err = s.ArtistMergeSuggestions(ctx)
+	require.NoError(t, err)
+	require.Empty(t, suggestions)
+
+	require.NoError(t, s.UnmergeArtist(ctx, UnmergeArtistRequest{CanonicalName: "陈奕迅"}))
+	lib, err := s.Library(ctx)
+	require.NoError(t, err)
+	require.Empty(t, lib.ResolvedArtistNames)
+	suggestions, err = s.ArtistMergeSuggestions(ctx)
+	require.NoError(t, err)
+	require.Len(t, suggestions, 1)
 }
 
 func TestMusicBrainzLookupArtistAndSync(t *testing.T) {
