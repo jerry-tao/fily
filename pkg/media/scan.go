@@ -92,12 +92,13 @@ func (c *collection) node(kind, key, rel string) *Item {
 	c.items[id] = v
 	return v
 }
-func movieMetadata(n nfo, stem string) Metadata {
+func movieMetadata(n nfo, stem string, parsed ParsedMedia) Metadata {
 	m := n.metadata(stem)
-	if m.Year == "" {
-		if year := yearPattern.FindStringSubmatch(stem); year != nil {
-			m.Year = year[1]
-		}
+	if m.Year == "" && parsed.Year > 0 {
+		m.Year = strconv.Itoa(parsed.Year)
+	}
+	if len(parsed.ExternalIDs) > 0 {
+		m.ExternalIDs = mergeExternalIDs(parsed.ExternalIDs, m.ExternalIDs)
 	}
 	return m
 }
@@ -148,7 +149,7 @@ func (c *collection) bluRayMovie(bdmv string, main videoCandidate) {
 		v.NFO = fallback
 		n = c.readNFO(fallback, "movie", rel)
 	}
-	v.Metadata = movieMetadata(n, stem)
+	v.Metadata = movieMetadata(n, stem, ParseMediaPath("movie", rel, filepath.Base(c.root)))
 	if index != "" && v.NFO == index {
 		c.artwork(v, n, bdmv, "index", true)
 		n = nfo{}
@@ -158,18 +159,24 @@ func (c *collection) bluRayMovie(bdmv string, main videoCandidate) {
 
 func (c *collection) movies(dir string) {
 	videos := c.collectBluRay(dir, c.videos[dir])
+	c.moviesFrom(dir, videos, false)
+}
+
+func (c *collection) moviesFrom(dir string, videos []videoCandidate, sharedDir bool) {
 	if len(videos) == 0 {
 		return
 	}
-	single := len(videos) == 1
+	single := len(videos) == 1 && !sharedDir
 	generic := c.named(dir, "movie.nfo")
 	if !single {
-		if generic != "" {
+		if generic != "" && !sharedDir {
 			c.issue(generic, "多部电影共用目录，通用 NFO 归属不明")
 		}
-		for _, name := range []string{"poster", "folder", "cover", "fanart", "backdrop"} {
-			if image := c.image(dir, name); image != "" {
-				c.issue(image, "多部电影共用目录，图片归属不明")
+		if !sharedDir {
+			for _, name := range []string{"poster", "folder", "cover", "fanart", "backdrop"} {
+				if image := c.image(dir, name); image != "" {
+					c.issue(image, "多部电影共用目录，图片归属不明")
+				}
 			}
 		}
 	}
@@ -186,8 +193,60 @@ func (c *collection) movies(dir string) {
 			v.NFO = generic
 		}
 		n := c.readNFO(v.NFO, "movie", rel)
-		v.Metadata = movieMetadata(n, stem)
+		v.Metadata = movieMetadata(n, stem, ParseMediaPath("movie", rel, filepath.Base(c.root)))
 		c.artwork(v, n, dir, stem, single)
+	}
+}
+
+func (c *collection) hasShowAncestor(dir string) bool {
+	for d := dir; ; d = path.Dir(d) {
+		if c.named(d, "tvshow.nfo") != "" {
+			return true
+		}
+		if d == "." {
+			break
+		}
+	}
+	if c.named(dir, "season.nfo") != "" {
+		return true
+	}
+	if _, ok := isDedicatedSeasonDir(path.Base(dir)); ok {
+		return true
+	}
+	return false
+}
+
+// mixed classifies files inside a mixed movie+show directory without moving or renaming files.
+func (c *collection) mixed(dir string) {
+	videos := c.collectBluRay(dir, c.videos[dir])
+	if len(videos) == 0 {
+		return
+	}
+	if c.hasShowAncestor(dir) {
+		c.episodesFrom(dir, videos, false)
+		return
+	}
+	var movieVideos, epVideos []videoCandidate
+	for _, video := range videos {
+		stem := strings.TrimSuffix(path.Base(video.rel), path.Ext(video.rel))
+		rootTag := c.peekNFORoot(c.named(dir, stem+".nfo"))
+		switch {
+		case rootTag == "episodedetails":
+			epVideos = append(epVideos, video)
+		case rootTag == "movie":
+			movieVideos = append(movieVideos, video)
+		case hasStrongEpisodeSignal(stem):
+			epVideos = append(epVideos, video)
+		default:
+			movieVideos = append(movieVideos, video)
+		}
+	}
+	mixedFolder := len(movieVideos) > 0 && len(epVideos) > 0
+	if len(movieVideos) > 0 {
+		c.moviesFrom(dir, movieVideos, mixedFolder)
+	}
+	if len(epVideos) > 0 {
+		c.episodesFrom(dir, epVideos, mixedFolder)
 	}
 }
 func (c *collection) showFolder(dir string) string {
@@ -199,32 +258,114 @@ func (c *collection) showFolder(dir string) string {
 			break
 		}
 	}
-	if c.named(dir, "season.nfo") != "" || seasonPattern.MatchString(path.Base(dir)) || strings.EqualFold(path.Base(dir), "Specials") {
+	if c.named(dir, "season.nfo") != "" {
+		return path.Dir(dir)
+	}
+	if _, ok := isDedicatedSeasonDir(path.Base(dir)); ok {
 		return path.Dir(dir)
 	}
 	return dir
 }
 func (c *collection) episodes(dir string) {
-	showDir := c.showFolder(dir)
-	show := c.node("show", showDir, showDir)
-	if show.Title == "" {
-		show.NFO = c.named(showDir, "tvshow.nfo")
-		n := c.readNFO(show.NFO, "tvshow", showDir)
-		name := path.Base(showDir)
-		if showDir == "." {
-			name = filepath.Base(c.root)
-		}
-		show.Metadata = n.metadata(name)
-		c.artwork(show, n, showDir, "", true)
+	c.episodesFrom(dir, c.videos[dir], false)
+}
+
+func (c *collection) episodesFrom(dir string, videos []videoCandidate, mixedWithMovies bool) {
+	if len(videos) == 0 {
+		return
 	}
+	showDir := c.showFolder(dir)
+	dedicated := c.named(showDir, "tvshow.nfo") != "" || c.named(dir, "season.nfo") != ""
+	if !dedicated {
+		if _, ok := isDedicatedSeasonDir(path.Base(dir)); ok {
+			dedicated = true
+		}
+	}
+
+	// Detect flat multi-show directory (or episodes mixed with movies in one folder):
+	// group episodes into virtual shows by parsed show title instead of merging them under the folder name.
+	virtualGroups := map[string]string{}
+	videoGroupKeys := make([]string, len(videos))
+	if !dedicated {
+		for i, video := range videos {
+			stem := strings.TrimSuffix(path.Base(video.rel), path.Ext(video.rel))
+			parsed := parseVideoName(stem, "episode")
+			if parsed.Title != "" {
+				if gk := normalizeShowGroupKey(parsed.Title); gk != "" {
+					videoGroupKeys[i] = gk
+					if _, exists := virtualGroups[gk]; !exists {
+						virtualGroups[gk] = parsed.Title
+					}
+				}
+			}
+		}
+	}
+	hasNamedShowSidecar := false
+	if !dedicated && len(virtualGroups) == 1 {
+		for _, displayTitle := range virtualGroups {
+			prefix := sanitizeSidecarPrefix(displayTitle)
+			if c.named(showDir, prefix+".tvshow.nfo") != "" {
+				hasNamedShowSidecar = true
+				break
+			}
+		}
+	}
+	useVirtual := !dedicated && (len(virtualGroups) >= 2 || (mixedWithMovies && len(virtualGroups) >= 1) || hasNamedShowSidecar)
+
 	seasonFile := c.named(dir, "season.nfo")
 	var seasonNFO nfo
-	if seasonFile != "" {
+	if seasonFile != "" && !useVirtual {
 		seasonNFO = c.readNFO(seasonFile, "season", dir)
 	}
-	for _, video := range c.videos[dir] {
+
+	for i, video := range videos {
 		rel := video.rel
 		stem := strings.TrimSuffix(path.Base(rel), path.Ext(rel))
+
+		var show *Item
+		var showKey string
+		if useVirtual && videoGroupKeys[i] != "" {
+			gk := videoGroupKeys[i]
+			displayTitle := virtualGroups[gk]
+			showKey = showDir + "#show:" + gk
+			show = c.node("show", showKey, showDir)
+			show.Virtual = true
+			if show.Title == "" {
+				prefix := sanitizeSidecarPrefix(displayTitle)
+				show.NFO = c.named(showDir, prefix+".tvshow.nfo")
+				n := c.readNFO(show.NFO, "tvshow", showDir)
+				show.Metadata = n.metadata(displayTitle)
+				parsed := parseVideoName(stem, "episode")
+				if show.Year == "" && parsed.Year > 0 {
+					show.Year = strconv.Itoa(parsed.Year)
+				}
+				if len(parsed.ExternalIDs) > 0 {
+					show.ExternalIDs = mergeExternalIDs(parsed.ExternalIDs, show.ExternalIDs)
+				}
+				c.artwork(show, n, showDir, prefix, false)
+			}
+		} else {
+			showKey = showDir
+			show = c.node("show", showDir, showDir)
+			if show.Title == "" {
+				show.NFO = c.named(showDir, "tvshow.nfo")
+				n := c.readNFO(show.NFO, "tvshow", showDir)
+				name := path.Base(showDir)
+				if showDir == "." {
+					name = filepath.Base(c.root)
+				}
+				show.Metadata = n.metadata(name)
+				showParsed := parseVideoName(name, "show")
+				if show.Year == "" && showParsed.Year > 0 {
+					show.Year = strconv.Itoa(showParsed.Year)
+				}
+				if len(showParsed.ExternalIDs) > 0 {
+					show.ExternalIDs = mergeExternalIDs(showParsed.ExternalIDs, show.ExternalIDs)
+				}
+				c.artwork(show, n, showDir, "", !mixedWithMovies)
+			}
+		}
+
 		v := c.node("episode", rel, rel)
 		v.AddedAt = video.modTime
 		if video.modTime > show.AddedAt {
@@ -235,18 +376,18 @@ func (c *collection) episodes(dir string) {
 		n := c.readNFO(v.NFO, "episodedetails", rel)
 		v.Metadata = n.metadata(stem)
 		v.Season, v.Episode = number(n.Season), number(n.Episode)
-		if m := episodePattern.FindStringSubmatch(stem); m != nil {
-			ss, ep := number(m[1]), number(m[2])
-			if (v.Season >= 0 && v.Season != ss) || (v.Episode >= 0 && v.Episode != ep) {
+		ss, ep, last, _ := parseEpisodeNumbers(stem)
+		if ss >= 0 || ep >= 0 {
+			if (ss >= 0 && v.Season >= 0 && v.Season != ss) || (ep >= 0 && v.Episode >= 0 && v.Episode != ep) {
 				c.issue(rel, "NFO 与文件名的季集编号冲突，已采用 NFO")
 			}
-			if v.Season < 0 {
+			if v.Season < 0 && ss >= 0 {
 				v.Season = ss
 			}
-			if v.Episode < 0 {
+			if v.Episode < 0 && ep >= 0 {
 				v.Episode = ep
 			}
-			if last := number(m[3]); v.Episode == ep && last > ep {
+			if v.Episode == ep && last > ep {
 				v.EndEpisode = last
 			}
 		}
@@ -254,11 +395,12 @@ func (c *collection) episodes(dir string) {
 			v.Season = number(first(seasonNFO.SeasonNumber, seasonNFO.Season))
 		}
 		if v.Season < 0 {
-			if m := seasonPattern.FindStringSubmatch(path.Base(dir)); m != nil {
-				v.Season = number(m[1])
-			} else if strings.EqualFold(path.Base(dir), "Specials") {
-				v.Season = 0
+			if dirSeason, ok := extractSeasonFromDir(path.Base(dir)); ok {
+				v.Season = dirSeason
 			}
+		}
+		if v.Episode >= 0 && v.Season < 0 {
+			v.Season = 1
 		}
 		if end := number(n.EndEpisode); end > v.Episode && end > 0 {
 			v.EndEpisode = end
@@ -267,7 +409,7 @@ func (c *collection) episodes(dir string) {
 			c.issue(rel, "无法确定季集编号")
 			v.Season = -1
 		}
-		season := c.node("season", showDir+"/"+strconv.Itoa(v.Season), dir)
+		season := c.node("season", showKey+"/"+strconv.Itoa(v.Season), dir)
 		if video.modTime > season.AddedAt {
 			season.AddedAt = video.modTime
 		}
@@ -280,16 +422,23 @@ func (c *collection) episodes(dir string) {
 				title = "待归类"
 			}
 			sn := seasonNFO
-			season.NFO = seasonFile
+			if !useVirtual {
+				season.NFO = seasonFile
+			}
 			if declared := number(first(sn.SeasonNumber, sn.Season)); declared >= 0 && declared != v.Season {
 				sn = nfo{}
 				season.NFO = ""
 			}
 			season.Metadata = sn.metadata(title)
 			season.GeneratedTitle = first(sn.Title, sn.LocalTitle, sn.Name) == ""
-			c.artwork(season, sn, dir, "", dir != showDir)
+			c.artwork(season, sn, dir, "", dir != showDir && !useVirtual)
 			if season.Poster == "" {
-				season.Poster = c.image(showDir, fmt.Sprintf("season%02d-poster", v.Season))
+				if show.Virtual {
+					prefix := sanitizeSidecarPrefix(show.Title)
+					season.Poster = c.image(showDir, fmt.Sprintf("%s-season%02d-poster", prefix, v.Season))
+				} else {
+					season.Poster = c.image(showDir, fmt.Sprintf("season%02d-poster", v.Season))
+				}
 			}
 		}
 		c.artwork(v, n, dir, stem, false)
@@ -304,7 +453,7 @@ func (s *Service) scan(ctx context.Context, src Source, scopes map[string]bool, 
 	committed := false
 	c := collection{root: root, source: src, dirs: map[string]map[string]string{}, videos: map[string][]videoCandidate{}, items: map[string]*Item{}, issues: map[Issue]bool{}}
 	// A disc at the source root may have artwork and movie.nfo outside BDMV.
-	if src.Kind == "movie" {
+	if src.Kind == "movie" || src.Kind == "mixed" {
 		for scope := range scopes {
 			if strings.EqualFold(scope, "BDMV") {
 				scopes = nil
@@ -313,7 +462,7 @@ func (s *Service) scan(ctx context.Context, src Source, scopes map[string]bool, 
 		}
 	}
 	// A source can itself be one series, in which case its seasons share a parent.
-	if src.Kind == "show" && scopes != nil {
+	if (src.Kind == "show" || src.Kind == "mixed") && scopes != nil {
 		var rootShow bool
 		if err := s.db.QueryRow("SELECT EXISTS(SELECT 1 FROM items WHERE source=? AND kind='show' AND path='.')", src.ID).Scan(&rootShow); err != nil {
 			return err
@@ -322,7 +471,7 @@ func (s *Service) scan(ctx context.Context, src Source, scopes map[string]bool, 
 			scopes = nil
 		}
 		for scope := range scopes {
-			if seasonPattern.MatchString(scope) || strings.EqualFold(scope, "Specials") {
+			if _, ok := isDedicatedSeasonDir(scope); ok {
 				scopes = nil
 				break
 			}
@@ -358,9 +507,12 @@ func (s *Service) scan(ctx context.Context, src Source, scopes map[string]bool, 
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if src.Kind == "movie" {
+		switch src.Kind {
+		case "movie":
 			c.movies(dir)
-		} else {
+		case "mixed":
+			c.mixed(dir)
+		default:
 			c.episodes(dir)
 		}
 	}
@@ -430,6 +582,7 @@ func (s *Service) scan(ctx context.Context, src Source, scopes map[string]bool, 
 		if len(c.issues) > 0 {
 			run.Status = db.TaskWarning
 		}
+		s.wakeAutoScrape()
 	}
 	return err
 }
@@ -551,7 +704,7 @@ func (c *collection) walk(ctx context.Context, previous directorySnapshot) (dire
 	for key, h := range digests {
 		current.groups[key] = hex.EncodeToString(h.Sum(nil))
 	}
-	if c.source.Kind == "show" {
+	if c.source.Kind == "show" || c.source.Kind == "mixed" {
 		for dir := range c.videos {
 			if c.showFolder(dir) == "." {
 				current.sharedShow = true

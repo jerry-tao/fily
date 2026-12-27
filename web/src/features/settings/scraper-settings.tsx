@@ -2,8 +2,9 @@
 
 import { useState } from "react";
 import { queryOptions, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ExternalLink, Eye, EyeOff, Film, Save } from "lucide-react";
+import { ExternalLink, Eye, EyeOff, Film, RotateCcw, Save } from "lucide-react";
 import { Loading, PageHeading, QueryError } from "@/components/workspace";
+import { mediaScrapeProvidersQuery } from "@/features/media/api";
 import { useTranslation } from "@/i18n/provider";
 import { jsonBody, request } from "@/lib/api-client";
 import { systemSettingsEndpoint, type SettingGroup } from "./s3-api";
@@ -59,9 +60,15 @@ const scraperSettingQuery = queryOptions({
     }
     const get = (key: string, fallback = "") =>
       String(group.items.find((item) => item.key === key)?.value ?? fallback);
+    const getBool = (key: string, fallback = true) => {
+      const found = group.items.find((item) => item.key === key);
+      return found === undefined ? fallback : Boolean(found.value);
+    };
     return {
       tmdbApiKey: get("tmdb_api_key"),
       tmdbLanguage: get("tmdb_language", "zh-CN") || "zh-CN",
+      autoScrapeMedia: getBool("auto_scrape_media", true),
+      autoScrapeMusic: getBool("auto_scrape_music", true),
       raw: group,
     };
   },
@@ -71,16 +78,30 @@ const scraperSettingQuery = queryOptions({
 function ScraperForm({
   tmdbApiKey,
   tmdbLanguage,
+  autoScrapeMedia: initialAutoMedia,
+  autoScrapeMusic: initialAutoMusic,
+  hasBuiltinKey,
+  keySource,
   raw,
 }: {
   tmdbApiKey: string;
   tmdbLanguage: string;
+  autoScrapeMedia: boolean;
+  autoScrapeMusic: boolean;
+  hasBuiltinKey: boolean;
+  keySource: "custom" | "builtin" | "none";
   raw: SettingGroup;
 }) {
   const tr = useTranslation();
   const client = useQueryClient();
+  const hasSavedCustomKey = tmdbApiKey.trim().length > 0;
+  const [useCustomKey, setUseCustomKey] = useState(
+    hasSavedCustomKey || !hasBuiltinKey,
+  );
   const [apiKey, setApiKey] = useState(tmdbApiKey);
   const [language, setLanguage] = useState(tmdbLanguage);
+  const [autoMedia, setAutoMedia] = useState(initialAutoMedia);
+  const [autoMusic, setAutoMusic] = useState(initialAutoMusic);
   const [showKey, setShowKey] = useState(false);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState("");
@@ -89,12 +110,16 @@ function ScraperForm({
     mutationFn: async (next: {
       tmdbApiKey: string;
       tmdbLanguage: string;
+      autoScrapeMedia: boolean;
+      autoScrapeMusic: boolean;
     }) => {
       const payload: SettingGroup = {
         ...raw,
         items: raw.items.map((item) => {
           if (item.key === "tmdb_api_key") return { ...item, value: next.tmdbApiKey };
           if (item.key === "tmdb_language") return { ...item, value: next.tmdbLanguage };
+          if (item.key === "auto_scrape_media") return { ...item, value: next.autoScrapeMedia };
+          if (item.key === "auto_scrape_music") return { ...item, value: next.autoScrapeMusic };
           return item;
         }),
       };
@@ -109,6 +134,8 @@ function ScraperForm({
       await Promise.all([
         client.invalidateQueries({ queryKey: scraperSettingQuery.queryKey }),
         client.invalidateQueries({ queryKey: ["media", "scrape-providers"] }),
+        client.invalidateQueries({ queryKey: ["media", "scrape-queue"] }),
+        client.invalidateQueries({ queryKey: ["music", "scrape-queue"] }),
       ]);
     },
     onError: (err) => {
@@ -118,9 +145,19 @@ function ScraperForm({
   });
 
   const busy = mutation.isPending;
+  const effectiveApiKey = hasBuiltinKey && !useCustomKey ? "" : apiKey.trim();
   const dirty =
-    apiKey.trim() !== tmdbApiKey.trim() ||
-    language !== tmdbLanguage;
+    effectiveApiKey !== tmdbApiKey.trim() ||
+    language !== tmdbLanguage ||
+    autoMedia !== initialAutoMedia ||
+    autoMusic !== initialAutoMusic;
+
+  const statusActive = hasSavedCustomKey || hasBuiltinKey || keySource === "builtin";
+  const statusLabel = hasSavedCustomKey
+    ? tr("已使用自定义 Key")
+    : hasBuiltinKey || keySource === "builtin"
+      ? tr("已使用内置 Key")
+      : tr("未配置");
 
   return (
     <section className="panel">
@@ -129,72 +166,104 @@ function ScraperForm({
           <Film size={18} />
           {tr("影视刮削（TMDB）")}
         </h2>
-        <span className={tmdbApiKey ? "task-state active" : "task-state"}>
-          {tmdbApiKey ? tr("已配置") : tr("未配置")}
+        <span className={statusActive ? "task-state active" : "task-state"}>
+          {statusLabel}
         </span>
       </div>
       <form
         className="settings-body form"
         onSubmit={(e) => {
           e.preventDefault();
+          if (hasBuiltinKey && useCustomKey && apiKey.trim() === "") {
+            setSaved(false);
+            setError("请输入自定义 TMDB API Key，或关闭覆盖以使用内置 Key。");
+            return;
+          }
           mutation.mutate({
-            tmdbApiKey: apiKey.trim(),
+            tmdbApiKey: effectiveApiKey,
             tmdbLanguage: language,
+            autoScrapeMedia: autoMedia,
+            autoScrapeMusic: autoMusic,
           });
         }}
       >
-        <label>
-          <span
-            style={{
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              gap: 12,
-              flexWrap: "wrap",
-            }}
-          >
-            <span>{tr("TMDB API Key / Read Access Token")}</span>
-            <a
-              href={TMDB_API_SETTINGS_URL}
-              target="_blank"
-              rel="noopener noreferrer"
-              style={{
-                display: "inline-flex",
-                alignItems: "center",
-                gap: 4,
-                fontSize: 13,
-                fontWeight: 500,
-              }}
-            >
-              {tr("前往 TMDB 申请 API Key")}
-              <ExternalLink size={13} />
-            </a>
-          </span>
-          <div style={{ display: "flex", gap: 8 }}>
+        {hasBuiltinKey && (
+          <label className="token-perm-option">
             <input
-              type={showKey ? "text" : "password"}
-              value={apiKey}
+              type="checkbox"
+              checked={useCustomKey}
               disabled={busy}
-              placeholder={tr("输入 TMDB v3 API Key 或 v4 Read Access Token")}
               onChange={(e) => {
-                setApiKey(e.target.value);
+                setUseCustomKey(e.target.checked);
                 setSaved(false);
                 setError("");
               }}
             />
-            <button
-              type="button"
-              className="btn"
-              aria-label={showKey ? tr("隐藏密钥") : tr("显示密钥")}
-              onClick={() => setShowKey((v) => !v)}
+            <span>
+              <strong>{tr("使用自定义 TMDB API Key 覆盖内置配置")}</strong>
+              <small>
+                {tr("当前版本已内置默认 TMDB Key，无需配置即可直接刮削电影与剧集；开启后将优先使用你自己的 Key。")}
+              </small>
+            </span>
+          </label>
+        )}
+
+        {(!hasBuiltinKey || useCustomKey) && (
+          <label>
+            <span
+              style={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: 12,
+                flexWrap: "wrap",
+              }}
             >
-              {showKey ? <EyeOff size={15} /> : <Eye size={15} />}
-            </button>
-          </div>
-          <small>
-            {tr("用于电影与剧集手动刮削（片名、简介、演职员、海报与背景图）。剧集也可免 Key 使用 TVMaze。")}
-          </small>
-        </label>
+              <span>{tr("TMDB API Key / Read Access Token")}</span>
+              <a
+                href={TMDB_API_SETTINGS_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 4,
+                  fontSize: 13,
+                  fontWeight: 500,
+                }}
+              >
+                {tr("前往 TMDB 申请 API Key")}
+                <ExternalLink size={13} />
+              </a>
+            </span>
+            <div style={{ display: "flex", gap: 8 }}>
+              <input
+                type={showKey ? "text" : "password"}
+                value={apiKey}
+                disabled={busy}
+                placeholder={tr("输入 TMDB v3 API Key 或 v4 Read Access Token")}
+                onChange={(e) => {
+                  setApiKey(e.target.value);
+                  setSaved(false);
+                  setError("");
+                }}
+              />
+              <button
+                type="button"
+                className="btn"
+                aria-label={showKey ? tr("隐藏密钥") : tr("显示密钥")}
+                onClick={() => setShowKey((v) => !v)}
+              >
+                {showKey ? <EyeOff size={15} /> : <Eye size={15} />}
+              </button>
+            </div>
+            <small>
+              {hasBuiltinKey
+                ? tr("保存后将覆盖内置 Key；清空或关闭覆盖即可恢复使用内置 Key。")
+                : tr("用于电影与剧集手动刮削（片名、简介、演职员、海报与背景图）。剧集也可免 Key 使用 TVMaze。")}
+            </small>
+          </label>
+        )}
 
         <label>
           {tr("默认影视刮削语言")}
@@ -215,6 +284,44 @@ function ScraperForm({
           </select>
         </label>
 
+        <label className="token-perm-option">
+          <input
+            type="checkbox"
+            checked={autoMedia}
+            disabled={busy}
+            onChange={(e) => {
+              setAutoMedia(e.target.checked);
+              setSaved(false);
+              setError("");
+            }}
+          />
+          <span>
+            <strong>{tr("新增影视自动增量刮削")}</strong>
+            <small>
+              {tr("扫描到新增且无本地 NFO 的电影或剧集时自动刮削并下载海报；存在多个相近候选时保留到待确认队列。")}
+            </small>
+          </span>
+        </label>
+
+        <label className="token-perm-option">
+          <input
+            type="checkbox"
+            checked={autoMusic}
+            disabled={busy}
+            onChange={(e) => {
+              setAutoMusic(e.target.checked);
+              setSaved(false);
+              setError("");
+            }}
+          />
+          <span>
+            <strong>{tr("新增音乐自动增量刮削")}</strong>
+            <small>
+              {tr("扫描到缺少标签或封面的新曲目时自动匹配元数据并保存封面；存在多个候选时保留到待确认队列。")}
+            </small>
+          </span>
+        </label>
+
         {error && (
           <p role="alert" className="error-text">
             {tr.message(error)}
@@ -230,6 +337,27 @@ function ScraperForm({
             <Save size={15} />
             {mutation.isPending ? tr("正在保存…") : tr("保存配置")}
           </button>
+          {hasBuiltinKey && hasSavedCustomKey && (
+            <button
+              type="button"
+              className="btn"
+              disabled={busy}
+              onClick={() => {
+                setUseCustomKey(false);
+                setApiKey("");
+                setError("");
+                mutation.mutate({
+                  tmdbApiKey: "",
+                  tmdbLanguage: language,
+                  autoScrapeMedia: autoMedia,
+                  autoScrapeMusic: autoMusic,
+                });
+              }}
+            >
+              <RotateCcw size={15} />
+              {tr("恢复使用内置 Key")}
+            </button>
+          )}
         </div>
 
         <div
@@ -263,6 +391,12 @@ function ScraperForm({
 export function ScraperSettings() {
   const tr = useTranslation();
   const setting = useQuery(scraperSettingQuery);
+  const providers = useQuery(mediaScrapeProvidersQuery);
+  const tmdbProvider = providers.data?.find((p) => p.id === "tmdb");
+  const hasBuiltinKey = Boolean(tmdbProvider?.hasBuiltinKey);
+  const keySource =
+    tmdbProvider?.keySource ??
+    (setting.data?.tmdbApiKey?.trim() ? "custom" : "none");
 
   return (
     <>
@@ -276,9 +410,13 @@ export function ScraperSettings() {
         <QueryError error={setting.error} retry={setting.refetch} />
       ) : (
         <ScraperForm
-          key={`${setting.data.tmdbApiKey}|${setting.data.tmdbLanguage}`}
+          key={`${setting.data.tmdbApiKey}|${setting.data.tmdbLanguage}|${setting.data.autoScrapeMedia}|${setting.data.autoScrapeMusic}|${hasBuiltinKey}`}
           tmdbApiKey={setting.data.tmdbApiKey}
           tmdbLanguage={setting.data.tmdbLanguage}
+          autoScrapeMedia={setting.data.autoScrapeMedia}
+          autoScrapeMusic={setting.data.autoScrapeMusic}
+          hasBuiltinKey={hasBuiltinKey}
+          keySource={keySource}
           raw={setting.data.raw}
         />
       )}

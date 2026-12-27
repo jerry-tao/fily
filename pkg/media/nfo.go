@@ -7,7 +7,6 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -91,10 +90,6 @@ func (n nfo) metadata(fallback string) Metadata {
 	return Metadata{Title: first(n.Title, n.LocalTitle, n.Name, fallback), Original: n.Original, Year: n.Year, Plot: n.Plot, Rating: rating, Aired: n.Aired, Genres: n.Genres, Directors: n.Directors, Actors: n.Actors, ExternalIDs: ids}
 }
 
-var episodePattern = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])s(\d{1,3})[ ._-]*e(\d{1,4})(?:(?:-?e|-)(\d{1,4}))?`)
-var seasonPattern = regexp.MustCompile(`(?i)^season[ ._-]*(\d+)$`)
-var yearPattern = regexp.MustCompile(`(?:^|[ ._-])\(((?:19|20)\d\d)\)`)
-
 func (c *collection) readNFO(rel, expected, owner string) nfo {
 	if rel == "" {
 		c.issue(owner, "缺少 NFO")
@@ -149,6 +144,30 @@ func (c *collection) readNFO(rel, expected, owner string) nfo {
 	return n
 }
 func (c *collection) named(dir, name string) string { return c.dirs[dir][strings.ToLower(name)] }
+
+// peekNFORoot returns the XML root tag name of a sidecar NFO (e.g. "movie", "episodedetails")
+// without recording scan issues. Used by mixed-content classification.
+func (c *collection) peekNFORoot(rel string) string {
+	if rel == "" {
+		return ""
+	}
+	file, err := openRelative(c.root, rel)
+	if err != nil {
+		return ""
+	}
+	defer file.Close()
+	dec := xml.NewDecoder(io.LimitReader(file, 64<<10))
+	dec.CharsetReader = charset.NewReaderLabel
+	for {
+		tok, err := dec.Token()
+		if err != nil {
+			return ""
+		}
+		if se, ok := tok.(xml.StartElement); ok {
+			return strings.ToLower(se.Name.Local)
+		}
+	}
+}
 func (c *collection) image(dir string, names ...string) string {
 	for _, name := range names {
 		for _, ext := range []string{".jpg", ".jpeg", ".png", ".webp", ".tbn"} {

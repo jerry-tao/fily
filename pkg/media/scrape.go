@@ -9,7 +9,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"path"
@@ -32,16 +34,15 @@ const (
 )
 
 var (
-	releaseYearPattern = regexp.MustCompile(`(?:^|[\s._(\[-])((?:19|20)\d\d)(?:$|[\s._)\]-])`)
-	releaseTagPattern  = regexp.MustCompile(`(?i)(?:^|[\s._(\[-])(?:2160p|1080p|720p|480p|4k|uhd|hdr10\+?|hdr|dv|dovi|bluray|blu-ray|bdrip|brrip|remux|web-dl|webdl|webrip|hdtv|dvdrip|x264|x265|h\.?264|h\.?265|hevc|av1|aac|ac3|eac3|dts(?:-hd)?|truehd|atmos|flac|10bit|8bit|proper|repack|extended|unrated|directors?\.?cut|imax|complete|s\d{1,2}e\d{1,3}.*).*$`)
-	bracketNoise       = regexp.MustCompile(`[\[\(【][^\]\)】]*[\]\)】]`)
-	multiSpacePattern  = regexp.MustCompile(`\s+`)
+	multiSpacePattern = regexp.MustCompile(`\s+`)
 )
 
 // ScraperProviderStatus describes a video scraper provider and whether it is configured.
 type ScraperProviderStatus struct {
 	scraper.ProviderInfo
-	Configured bool `json:"configured"`
+	Configured    bool   `json:"configured"`
+	HasBuiltinKey bool   `json:"hasBuiltinKey,omitempty"`
+	KeySource     string `json:"keySource,omitempty"`
 }
 
 // ScrapeSearchRequest searches movie or TV show metadata candidates.
@@ -89,6 +90,10 @@ type ApplyScrapeRequest struct {
 	BackdropURL     string            `json:"backdropUrl,omitempty"`
 	DownloadArtwork bool              `json:"downloadArtwork,omitempty"`
 
+	// Optional episode numbering overrides (useful when scraping an unrecognized episode).
+	Season  *int `json:"season,omitempty"`
+	Episode *int `json:"episode,omitempty"`
+
 	// Optional TV show child scraping: when true on a show item, also scrape
 	// existing seasons and episodes using ProviderID + ProviderItemID.
 	ScrapeEpisodes bool   `json:"scrapeEpisodes,omitempty"`
@@ -110,6 +115,11 @@ type ApplyScrapeResult struct {
 
 type configurableCheck interface {
 	Configured() bool
+}
+
+type keySourceReporter interface {
+	HasBuiltinKey() bool
+	KeySource() string
 }
 
 // SetScrapers replaces the video scraper registry (for shared registry or tests).
@@ -149,14 +159,22 @@ func (s *Service) ScraperProviders() []ScraperProviderStatus {
 			continue
 		}
 		configured := !info.AuthRequired
+		hasBuiltinKey := false
+		keySource := ""
 		if p, err := reg.Get(info.ID); err == nil {
 			if cc, ok := p.(configurableCheck); ok {
 				configured = cc.Configured()
 			}
+			if kr, ok := p.(keySourceReporter); ok {
+				hasBuiltinKey = kr.HasBuiltinKey()
+				keySource = kr.KeySource()
+			}
 		}
 		out = append(out, ScraperProviderStatus{
-			ProviderInfo: info,
-			Configured:   configured,
+			ProviderInfo:  info,
+			Configured:    configured,
+			HasBuiltinKey: hasBuiltinKey,
+			KeySource:     keySource,
 		})
 	}
 	return out
@@ -172,6 +190,16 @@ func (s *Service) ScrapeSearch(ctx context.Context, req ScrapeSearchRequest) (Sc
 		ExternalIDs: req.ExternalIDs,
 	}
 
+	// Support direct external ID or TMDB/IMDb URL input in the search box (e.g. "tt1375666", "tmdb:27205").
+	directIDQuery := false
+	if ids, ok := parseDirectExternalIDQuery(q.Title); ok {
+		q.ExternalIDs = scraper.ExternalIDs(mergeExternalIDs(q.ExternalIDs, ids))
+		q.Title = ""
+		q.Year = 0
+		directIDQuery = true
+	}
+
+	var altTitle string
 	if req.ItemID != "" {
 		item, err := s.item(req.ItemID)
 		if err != nil {
@@ -181,26 +209,47 @@ func (s *Service) ScrapeSearch(ctx context.Context, req ScrapeSearchRequest) (Sc
 			kind = scraper.Kind(item.Kind)
 		}
 		// Searching for an episode or season resolves against its parent TV show.
+		var showPtr *Item
 		target := item
 		if (item.Kind == "episode" || item.Kind == "season") && item.ShowID != "" {
 			if show, showErr := s.item(item.ShowID); showErr == nil {
 				target = show
+				showPtr = &show
 			}
 		}
-		if q.Title == "" {
-			cleaned, detectedYear := cleanVideoSearchTitle(first(target.Original, target.Title, path.Base(target.Path)))
-			q.Title = cleaned
-			if q.Year == 0 && detectedYear > 0 {
-				q.Year = detectedYear
+		src, _ := s.source(item.SourceID)
+		parsed := ParseItemForScrape(item, showPtr, src)
+		altTitle = parsed.AlternateTitle
+
+		if !directIDQuery {
+			if q.Title == "" {
+				if target.NFO != "" && strings.TrimSpace(first(target.Original, target.Title)) != "" {
+					q.Title = first(target.Original, target.Title)
+				} else if parsed.Title != "" {
+					q.Title = parsed.Title
+				} else {
+					cleaned, detectedYear := cleanVideoSearchTitle(first(target.Original, target.Title, path.Base(target.Path)))
+					q.Title = cleaned
+					if q.Year == 0 && detectedYear > 0 {
+						q.Year = detectedYear
+					}
+				}
+				if q.Year == 0 && parsed.Year > 0 {
+					q.Year = parsed.Year
+				}
+			}
+			if q.Year == 0 && target.Year != "" {
+				if y, convErr := strconv.Atoi(strings.TrimSpace(target.Year)); convErr == nil && y > 1800 {
+					q.Year = y
+				}
 			}
 		}
-		if q.Year == 0 && target.Year != "" {
-			if y, convErr := strconv.Atoi(strings.TrimSpace(target.Year)); convErr == nil && y > 1800 {
-				q.Year = y
+		if len(q.ExternalIDs) == 0 {
+			if len(target.ExternalIDs) > 0 {
+				q.ExternalIDs = scraper.ExternalIDs(target.ExternalIDs)
+			} else if len(parsed.ExternalIDs) > 0 {
+				q.ExternalIDs = scraper.ExternalIDs(parsed.ExternalIDs)
 			}
-		}
-		if len(q.ExternalIDs) == 0 && len(target.ExternalIDs) > 0 {
-			q.ExternalIDs = scraper.ExternalIDs(target.ExternalIDs)
 		}
 	}
 
@@ -225,26 +274,56 @@ func (s *Service) ScrapeSearch(ctx context.Context, req ScrapeSearchRequest) (Sc
 		return ScrapeSearchResult{}, errors.New("没有可用的影视元数据刮削源")
 	}
 
-	res := ScrapeSearchResult{
-		Query:      q,
-		Candidates: []scraper.Candidate{},
-	}
-	for _, p := range searchers {
-		if ctx.Err() != nil {
-			return res, ctx.Err()
+	runQuery := func(sq scraper.SearchQuery) (ScrapeSearchResult, error) {
+		out := ScrapeSearchResult{
+			Query:      sq,
+			Candidates: []scraper.Candidate{},
 		}
-		items, err := p.Search(ctx, q)
-		if err != nil {
-			if errors.Is(err, scraper.ErrNotFound) {
+		for _, p := range searchers {
+			if ctx.Err() != nil {
+				return out, ctx.Err()
+			}
+			items, err := p.Search(ctx, sq)
+			if err != nil {
+				if errors.Is(err, scraper.ErrNotFound) {
+					continue
+				}
+				if out.Errors == nil {
+					out.Errors = map[string]string{}
+				}
+				out.Errors[p.Info().ID] = friendlyScraperError(p.Info().Name, err)
 				continue
 			}
-			if res.Errors == nil {
-				res.Errors = map[string]string{}
-			}
-			res.Errors[p.Info().ID] = friendlyScraperError(p.Info().Name, err)
-			continue
+			out.Candidates = append(out.Candidates, items...)
 		}
-		res.Candidates = append(res.Candidates, items...)
+		return out, nil
+	}
+
+	res, err := runQuery(q)
+	if err != nil {
+		return res, err
+	}
+	// Fallback 1: if searching with a year returned nothing, retry without year (handles +/-1 year mismatches).
+	if len(res.Candidates) == 0 && len(res.Errors) == 0 && q.Title != "" && q.Year > 0 {
+		fallback := q
+		fallback.Year = 0
+		if retry, rErr := runQuery(fallback); rErr == nil && len(retry.Candidates) > 0 {
+			return retry, nil
+		}
+	}
+	// Fallback 2: for bilingual filenames (e.g. "流浪地球2 The Wandering Earth II"), try the alternate title.
+	if len(res.Candidates) == 0 && len(res.Errors) == 0 && altTitle != "" && !strings.EqualFold(altTitle, q.Title) {
+		fallback := q
+		fallback.Title = altTitle
+		if retry, rErr := runQuery(fallback); rErr == nil && len(retry.Candidates) > 0 {
+			return retry, nil
+		}
+		if fallback.Year > 0 {
+			fallback.Year = 0
+			if retry, rErr := runQuery(fallback); rErr == nil && len(retry.Candidates) > 0 {
+				return retry, nil
+			}
+		}
 	}
 	return res, nil
 }
@@ -286,6 +365,10 @@ func (s *Service) ScrapeFetch(ctx context.Context, req ScrapeFetchRequest) (*scr
 // ApplyScrape writes the item's NFO file and optional artwork to disk, updates media.db
 // immediately, and optionally scrapes seasons/episodes for a TV show.
 func (s *Service) ApplyScrape(ctx context.Context, account int, itemID string, req ApplyScrapeRequest) (ApplyScrapeResult, error) {
+	return s.applyScrapeInternal(ctx, account, itemID, req, ScrapeStatusLocked, "")
+}
+
+func (s *Service) applyScrapeInternal(ctx context.Context, account int, itemID string, req ApplyScrapeRequest, stateStatus, stateFP string) (ApplyScrapeResult, error) {
 	if strings.TrimSpace(itemID) == "" {
 		return ApplyScrapeResult{}, errors.New("缺少媒体条目 ID")
 	}
@@ -367,6 +450,15 @@ func (s *Service) ApplyScrape(ctx context.Context, account int, itemID string, r
 		}
 	}
 
+	if item.Kind == "episode" {
+		if req.Season != nil && *req.Season >= 0 {
+			item.Season = *req.Season
+		}
+		if req.Episode != nil && *req.Episode >= 0 {
+			item.Episode = *req.Episode
+		}
+	}
+
 	nfoRel := nfoTargetPath(item)
 	if nfoRel == "" {
 		return ApplyScrapeResult{}, errors.New("无法确定 NFO 保存路径")
@@ -385,6 +477,9 @@ func (s *Service) ApplyScrape(ctx context.Context, account int, itemID string, r
 	item.GeneratedTitle = false
 	if err := s.saveItem(ctx, item, posterRel != ""); err != nil {
 		return ApplyScrapeResult{}, err
+	}
+	if stateStatus != "" {
+		_ = s.upsertScrapeState(ctx, item.ID, stateStatus, stateFP, nil, "", 0, "")
 	}
 	result.NFOPath = nfoRel
 
@@ -462,7 +557,7 @@ func (s *Service) scrapeShowChildren(
 			if req.DownloadArtwork {
 				if u := firstArtworkURL(vm.Artworks, scraper.ArtworkPoster); u != "" {
 					if raw, ext, dlErr := s.downloadArtwork(ctx, u); dlErr == nil {
-						targetRel := seasonPosterPath(show.Path, child.Path, child.Season, ext)
+						targetRel := seasonPosterPath(show, child.Path, child.Season, ext)
 						if wErr := s.writeMediaFile(ctx, account, src, bucket, root, targetRel, raw); wErr == nil {
 							posterRel = targetRel
 							child.Poster = targetRel
@@ -471,7 +566,7 @@ func (s *Service) scrapeShowChildren(
 				}
 			}
 			// Only write season.nfo when the season has its own directory distinct from the show root.
-			if child.Path != show.Path {
+			if child.Path != show.Path && !show.Virtual {
 				nfoRel := path.Join(child.Path, "season.nfo")
 				if nfoBytes, mErr := marshalNFO("season", meta, child.Season, -1, 0, relFromDir(child.Path, posterRel), ""); mErr == nil {
 					if wErr := s.writeMediaFile(ctx, account, src, bucket, root, nfoRel, nfoBytes); wErr == nil {
@@ -563,20 +658,121 @@ func (s *Service) saveItem(ctx context.Context, item Item, clearPosterCache bool
 	return tx.Commit()
 }
 
-func (s *Service) downloadArtwork(ctx context.Context, rawURL string) ([]byte, string, error) {
+func isDisallowedOutboundIP(ip net.IP) bool {
+	if ip == nil {
+		return true
+	}
+	addr, ok := netip.AddrFromSlice(ip)
+	if !ok {
+		return true
+	}
+	addr = addr.Unmap()
+	if addr.IsLoopback() ||
+		addr.IsPrivate() ||
+		addr.IsLinkLocalUnicast() ||
+		addr.IsLinkLocalMulticast() ||
+		addr.IsMulticast() ||
+		addr.IsUnspecified() ||
+		!addr.IsGlobalUnicast() {
+		return true
+	}
+	// Reject Carrier-Grade NAT 100.64.0.0/10 (RFC 6598) and benchmark 198.18.0.0/15
+	if addr.Is4() {
+		b := addr.As4()
+		if b[0] == 100 && b[1] >= 64 && b[1] <= 127 {
+			return true
+		}
+		if b[0] == 198 && (b[1] == 18 || b[1] == 19) {
+			return true
+		}
+	}
+	return false
+}
+
+func validateOutboundArtworkURL(rawURL string) (*url.URL, error) {
 	u, err := url.Parse(strings.TrimSpace(rawURL))
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		return nil, "", errors.New("无效的图片链接")
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil {
+		return nil, errors.New("无效的图片链接")
+	}
+	host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
+	if host == "" || host == "localhost" || strings.HasSuffix(host, ".localhost") ||
+		strings.HasSuffix(host, ".local") || strings.HasSuffix(host, ".internal") {
+		return nil, errors.New("不允许访问本地或内网图片链接")
+	}
+	if ip := net.ParseIP(host); ip != nil && isDisallowedOutboundIP(ip) {
+		return nil, errors.New("不允许访问内网或保留地址的图片链接")
+	}
+	return u, nil
+}
+
+func newSafeArtworkHTTPClient() *http.Client {
+	dialer := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
+	transport := &http.Transport{
+		Proxy: nil,
+		DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
+			host, port, err := net.SplitHostPort(address)
+			if err != nil {
+				return nil, err
+			}
+			ips, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+			if err != nil {
+				return nil, err
+			}
+			if len(ips) == 0 {
+				return nil, errors.New("无法解析图片服务器地址")
+			}
+			for _, ipAddr := range ips {
+				if isDisallowedOutboundIP(ipAddr.IP) {
+					return nil, errors.New("不允许访问内网或保留地址的图片链接")
+				}
+			}
+			var lastErr error
+			for _, ipAddr := range ips {
+				conn, dialErr := dialer.DialContext(ctx, network, net.JoinHostPort(ipAddr.IP.String(), port))
+				if dialErr == nil {
+					return conn, nil
+				}
+				lastErr = dialErr
+			}
+			return nil, lastErr
+		},
+		TLSHandshakeTimeout:   10 * time.Second,
+		ResponseHeaderTimeout: 15 * time.Second,
+	}
+	return &http.Client{
+		Timeout:   25 * time.Second,
+		Transport: transport,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 5 {
+				return errors.New("图片链接重定向次数过多")
+			}
+			_, err := validateOutboundArtworkURL(req.URL.String())
+			return err
+		},
+	}
+}
+
+func (s *Service) downloadArtwork(ctx context.Context, rawURL string) ([]byte, string, error) {
+	var u *url.URL
+	var err error
+	client := s.downloadClient
+	if client == nil {
+		u, err = validateOutboundArtworkURL(rawURL)
+		if err != nil {
+			return nil, "", err
+		}
+		client = newSafeArtworkHTTPClient()
+	} else {
+		u, err = url.Parse(strings.TrimSpace(rawURL))
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			return nil, "", errors.New("无效的图片链接")
+		}
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
 		return nil, "", err
 	}
 	req.Header.Set("User-Agent", "Fily/1.0")
-	client := s.downloadClient
-	if client == nil {
-		client = scraper.NewHTTPClient(25 * time.Second)
-	}
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, "", err
@@ -776,10 +972,14 @@ func nfoTargetPath(item Item) string {
 	}
 	switch item.Kind {
 	case "show":
-		if item.Path == "" || item.Path == "." {
-			return "tvshow.nfo"
+		fileName := "tvshow.nfo"
+		if item.Virtual {
+			fileName = sanitizeSidecarPrefix(item.Title) + ".tvshow.nfo"
 		}
-		return path.Join(item.Path, "tvshow.nfo")
+		if item.Path == "" || item.Path == "." {
+			return fileName
+		}
+		return path.Join(item.Path, fileName)
 	case "movie":
 		dir, name := path.Split(item.Path)
 		dir = path.Clean(dir)
@@ -820,6 +1020,14 @@ func artworkTargetPath(item Item, role, ext string) string {
 		name := "poster" + ext
 		if role == "backdrop" {
 			name = "fanart" + ext
+		}
+		if item.Virtual {
+			prefix := sanitizeSidecarPrefix(item.Title)
+			if role == "backdrop" {
+				name = prefix + "-fanart" + ext
+			} else {
+				name = prefix + "-poster" + ext
+			}
 		}
 		if item.Path == "" || item.Path == "." {
 			return name
@@ -872,15 +1080,18 @@ func artworkTargetPath(item Item, role, ext string) string {
 	}
 }
 
-func seasonPosterPath(showPath, seasonPath string, season int, ext string) string {
-	if seasonPath != "" && seasonPath != showPath {
+func seasonPosterPath(show Item, seasonPath string, season int, ext string) string {
+	if !show.Virtual && seasonPath != "" && seasonPath != show.Path {
 		return path.Join(seasonPath, "poster"+ext)
 	}
 	name := fmt.Sprintf("season%02d-poster%s", season, ext)
-	if showPath == "" || showPath == "." {
+	if show.Virtual {
+		name = fmt.Sprintf("%s-season%02d-poster%s", sanitizeSidecarPrefix(show.Title), season, ext)
+	}
+	if show.Path == "" || show.Path == "." {
 		return name
 	}
-	return path.Join(showPath, name)
+	return path.Join(show.Path, name)
 }
 
 func relFromDir(dir, target string) string {
@@ -1023,28 +1234,8 @@ func marshalNFO(kind string, meta Metadata, season, episode, endEpisode int, pos
 }
 
 func cleanVideoSearchTitle(raw string) (string, int) {
-	s := strings.TrimSpace(raw)
-	if s == "" {
-		return "", 0
-	}
-	// Strip video file extension if present.
-	if videoFile(s) {
-		s = strings.TrimSuffix(s, path.Ext(s))
-	}
-	var year int
-	if m := releaseYearPattern.FindStringSubmatch(s); m != nil {
-		if y, err := strconv.Atoi(m[1]); err == nil && y >= 1900 && y <= 2100 {
-			year = y
-		}
-	}
-	s = releaseTagPattern.ReplaceAllString(s, " ")
-	s = bracketNoise.ReplaceAllString(s, " ")
-	if year > 0 {
-		s = strings.ReplaceAll(s, strconv.Itoa(year), " ")
-	}
-	s = strings.NewReplacer(".", " ", "_", " ").Replace(s)
-	s = multiSpacePattern.ReplaceAllString(s, " ")
-	return strings.TrimSpace(s), year
+	parsed := parseVideoName(raw, "movie")
+	return parsed.Title, parsed.Year
 }
 
 func videoMetaToMetadata(vm *scraper.VideoMetadata, fallbackTitle string) Metadata {

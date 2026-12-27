@@ -2,6 +2,7 @@ package tmdb
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -25,9 +26,80 @@ func mockClient(handler http.HandlerFunc) *http.Client {
 }
 
 func TestTMDBNotConfigured(t *testing.T) {
+	t.Setenv("FILY_TMDB_API_KEY", "")
 	p := New()
+	if p.Configured() || p.HasBuiltinKey() || p.KeySource() != KeySourceNone {
+		t.Fatalf("expected unconfigured state, got configured=%v builtin=%v source=%q", p.Configured(), p.HasBuiltinKey(), p.KeySource())
+	}
 	if err := p.Test(context.Background()); !errors.Is(err, scraper.ErrNotConfigured) {
 		t.Fatalf("expected ErrNotConfigured, got %v", err)
+	}
+}
+
+func encodeTestBuiltinKey(raw string) string {
+	mask := []byte(builtinKeyMask)
+	buf := []byte(raw)
+	out := make([]byte, len(buf))
+	for i, b := range buf {
+		out[i] = b ^ mask[i%len(mask)]
+	}
+	return base64.StdEncoding.EncodeToString(out)
+}
+
+func TestTMDBBuiltinKeyAndCustomOverride(t *testing.T) {
+	t.Setenv("FILY_TMDB_API_KEY", "")
+	origPlain, origEncoded := builtinAPIKey, builtinAPIKeyEncoded
+	t.Cleanup(func() {
+		builtinAPIKey = origPlain
+		builtinAPIKeyEncoded = origEncoded
+	})
+
+	builtinAPIKey = ""
+	builtinAPIKeyEncoded = encodeTestBuiltinKey("builtin-v3-key")
+
+	var seenKey string
+	client := mockClient(func(w http.ResponseWriter, r *http.Request) {
+		seenKey = r.URL.Query().Get("api_key")
+		_, _ = w.Write([]byte(`{"images":{"secure_base_url":"https://image.tmdb.org/t/p/"}}`))
+	})
+
+	p := New(Options{BaseURL: "https://tmdb.test", HTTPClient: client})
+	if !p.Configured() || !p.HasBuiltinKey() || p.KeySource() != KeySourceBuiltin {
+		t.Fatalf("expected builtin key state, got configured=%v builtin=%v source=%q", p.Configured(), p.HasBuiltinKey(), p.KeySource())
+	}
+	if err := p.Test(context.Background()); err != nil {
+		t.Fatalf("Test with builtin key failed: %v", err)
+	}
+	if seenKey != "builtin-v3-key" {
+		t.Fatalf("expected builtin-v3-key, got %q", seenKey)
+	}
+
+	// Custom key overrides built-in key.
+	if err := p.Configure(scraper.Config{"api_key": "custom-v3-key"}); err != nil {
+		t.Fatal(err)
+	}
+	if !p.Configured() || !p.HasBuiltinKey() || p.KeySource() != KeySourceCustom {
+		t.Fatalf("expected custom key state, got configured=%v builtin=%v source=%q", p.Configured(), p.HasBuiltinKey(), p.KeySource())
+	}
+	if err := p.Test(context.Background()); err != nil {
+		t.Fatalf("Test with custom key failed: %v", err)
+	}
+	if seenKey != "custom-v3-key" {
+		t.Fatalf("expected custom-v3-key, got %q", seenKey)
+	}
+
+	// Clearing custom key reverts to built-in key.
+	if err := p.Configure(scraper.Config{"api_key": ""}); err != nil {
+		t.Fatal(err)
+	}
+	if p.KeySource() != KeySourceBuiltin {
+		t.Fatalf("expected KeySourceBuiltin after clearing custom key, got %q", p.KeySource())
+	}
+	if err := p.Test(context.Background()); err != nil {
+		t.Fatalf("Test after reverting to builtin key failed: %v", err)
+	}
+	if seenKey != "builtin-v3-key" {
+		t.Fatalf("expected builtin-v3-key after revert, got %q", seenKey)
 	}
 }
 
@@ -196,5 +268,62 @@ func TestTMDBBearerTokenAndShowSeasonEpisode(t *testing.T) {
 	}
 	if ep.Title != "试播集" || ep.Rating != "8.3" || len(ep.Artworks) != 1 || ep.Artworks[0].Type != scraper.ArtworkThumb {
 		t.Fatalf("unexpected episode: %+v", ep)
+	}
+}
+
+func TestTMDBFindByIMDbAndTVDB(t *testing.T) {
+	client := mockClient(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/find/tt1375666":
+			if r.URL.Query().Get("external_source") != "imdb_id" {
+				t.Fatalf("expected imdb_id source, got %q", r.URL.Query().Get("external_source"))
+			}
+			_, _ = w.Write([]byte(`{
+				"movie_results": [{
+					"id": 27205,
+					"title": "盗梦空间",
+					"original_title": "Inception",
+					"release_date": "2010-07-16"
+				}]
+			}`))
+		case "/find/81189":
+			if r.URL.Query().Get("external_source") != "tvdb_id" {
+				t.Fatalf("expected tvdb_id source, got %q", r.URL.Query().Get("external_source"))
+			}
+			_, _ = w.Write([]byte(`{
+				"tv_results": [{
+					"id": 1396,
+					"name": "绝命毒师",
+					"original_name": "Breaking Bad",
+					"first_air_date": "2008-01-20"
+				}]
+			}`))
+		default:
+			http.NotFound(w, r)
+		}
+	})
+
+	p := New(Options{BaseURL: "https://tmdb.test", APIKey: "test-key", HTTPClient: client})
+
+	movies, err := p.Search(context.Background(), scraper.SearchQuery{
+		Kind:        scraper.KindMovie,
+		ExternalIDs: scraper.ExternalIDs{"imdb": "tt1375666"},
+	})
+	if err != nil {
+		t.Fatalf("imdb find failed: %v", err)
+	}
+	if len(movies) != 1 || movies[0].ID != "27205" || movies[0].Title != "盗梦空间" {
+		t.Fatalf("unexpected imdb find result: %+v", movies)
+	}
+
+	shows, err := p.Search(context.Background(), scraper.SearchQuery{
+		Kind:        scraper.KindShow,
+		ExternalIDs: scraper.ExternalIDs{"tvdb": "81189"},
+	})
+	if err != nil {
+		t.Fatalf("tvdb find failed: %v", err)
+	}
+	if len(shows) != 1 || shows[0].ID != "1396" || shows[0].Title != "绝命毒师" {
+		t.Fatalf("unexpected tvdb find result: %+v", shows)
 	}
 }

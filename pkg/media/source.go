@@ -49,6 +49,13 @@ type Service struct {
 	wake      chan struct{}
 	cancel    context.CancelFunc
 	done      chan struct{}
+	autoScrape   bool
+	autoLanguage string
+	autoForced   bool
+	autoRunning  bool
+	autoPace     time.Duration
+	autoWake     chan struct{}
+	autoDone     chan struct{}
 }
 
 func New(root string, buckets db.Database, requestBucketIndex func(int) error) (*Service, error) {
@@ -65,6 +72,8 @@ func New(root string, buckets db.Database, requestBucketIndex func(int) error) (
 		scrapers: reg,
 		snapshots: make(map[int]directorySnapshot), pending: make(map[int]map[string]bool),
 		posterSlots: make(chan struct{}, 2), wake: make(chan struct{}, 1), cancel: cancel, done: make(chan struct{}),
+		autoScrape: true, autoLanguage: "zh-CN", autoPace: 300 * time.Millisecond,
+		autoWake: make(chan struct{}, 1), autoDone: make(chan struct{}),
 	}
 	if err := s.SyncBuckets(); err != nil {
 		cancel()
@@ -73,11 +82,13 @@ func New(root string, buckets db.Database, requestBucketIndex func(int) error) (
 	}
 	s.QueueScan()
 	go s.work(ctx)
+	go s.autoScrapeLoop(ctx)
 	return s, nil
 }
 func (s *Service) Close() error {
 	s.cancel()
 	<-s.done
+	<-s.autoDone
 	if s.remux != nil {
 		_ = s.remux.Close()
 	}
@@ -191,8 +202,8 @@ func (s *Service) Add(src Source) (int, error) {
 	if src.BucketID <= 0 || (src.Path != "" && src.Path != ".") {
 		return 0, errors.New("请选择已有存储桶作为媒体来源")
 	}
-	if src.Kind != "movie" && src.Kind != "show" {
-		return 0, errors.New("请选择电影或剧集")
+	if src.Kind != "movie" && src.Kind != "show" && src.Kind != "mixed" {
+		return 0, errors.New("请选择电影、剧集或混合类型")
 	}
 	s.configMu.Lock()
 	defer s.configMu.Unlock()

@@ -2,11 +2,13 @@ package tmdb
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -23,7 +25,48 @@ const (
 	defaultUserAgent = "Fily/1.0 (https://github.com/jerry-tao/fily)"
 	maxResponseBytes = 8 << 20
 	maxActors        = 20
+
+	KeySourceNone    = "none"
+	KeySourceBuiltin = "builtin"
+	KeySourceCustom  = "custom"
+
+	builtinKeyMask = "fily-tmdb-builtin-v1"
 )
+
+// Build-time injected default TMDB credentials (kept empty in source).
+// Release builds inject builtinAPIKeyEncoded via -ldflags -X; local builds may
+// also inject builtinAPIKey directly or pass FILY_TMDB_API_KEY in the environment.
+var (
+	builtinAPIKey        = ""
+	builtinAPIKeyEncoded = ""
+)
+
+func decodeBuiltinAPIKey(encoded string) string {
+	encoded = strings.TrimSpace(encoded)
+	if encoded == "" {
+		return ""
+	}
+	raw, err := base64.StdEncoding.DecodeString(encoded)
+	if err != nil || len(raw) == 0 {
+		return ""
+	}
+	mask := []byte(builtinKeyMask)
+	out := make([]byte, len(raw))
+	for i, b := range raw {
+		out[i] = b ^ mask[i%len(mask)]
+	}
+	return strings.TrimSpace(string(out))
+}
+
+func resolveBuiltinAPIKey() string {
+	if k := strings.TrimSpace(builtinAPIKey); k != "" {
+		return k
+	}
+	if k := decodeBuiltinAPIKey(builtinAPIKeyEncoded); k != "" {
+		return k
+	}
+	return strings.TrimSpace(os.Getenv("FILY_TMDB_API_KEY"))
+}
 
 // Options customizes the TMDB provider.
 type Options struct {
@@ -127,11 +170,39 @@ func (p *Provider) Configure(cfg scraper.Config) error {
 	return nil
 }
 
-// Configured reports whether a TMDB API key or token is currently set.
+// Configured reports whether a TMDB API key or token is currently available
+// (either custom-configured or built-in).
 func (p *Provider) Configured() bool {
+	return p.effectiveAPIKey() != ""
+}
+
+// HasBuiltinKey reports whether this binary or environment provides a built-in TMDB key.
+func (p *Provider) HasBuiltinKey() bool {
+	return resolveBuiltinAPIKey() != ""
+}
+
+// KeySource reports where the active TMDB API key comes from ("custom", "builtin", or "none").
+func (p *Provider) KeySource() string {
 	p.mu.RLock()
-	defer p.mu.RUnlock()
-	return p.apiKey != ""
+	custom := strings.TrimSpace(p.apiKey)
+	p.mu.RUnlock()
+	if custom != "" {
+		return KeySourceCustom
+	}
+	if resolveBuiltinAPIKey() != "" {
+		return KeySourceBuiltin
+	}
+	return KeySourceNone
+}
+
+func (p *Provider) effectiveAPIKey() string {
+	p.mu.RLock()
+	custom := strings.TrimSpace(p.apiKey)
+	p.mu.RUnlock()
+	if custom != "" {
+		return custom
+	}
+	return resolveBuiltinAPIKey()
 }
 
 func (p *Provider) Test(ctx context.Context) error {
@@ -206,12 +277,17 @@ func (p *Provider) resolveLanguage(override string) string {
 }
 
 func (p *Provider) searchMovies(ctx context.Context, query scraper.SearchQuery, lang string) ([]scraper.Candidate, error) {
-	if tmdbID := query.ExternalIDs.Get(ProviderID); tmdbID != "" && strings.TrimSpace(query.Title) == "" {
-		meta, err := p.fetchMovie(ctx, tmdbID, lang)
-		if err != nil {
-			return nil, err
+	if strings.TrimSpace(query.Title) == "" {
+		if tmdbID := query.ExternalIDs.Get(ProviderID); tmdbID != "" {
+			meta, err := p.fetchMovie(ctx, tmdbID, lang)
+			if err != nil {
+				return nil, err
+			}
+			return []scraper.Candidate{videoMetaToCandidate(meta, tmdbID)}, nil
 		}
-		return []scraper.Candidate{videoMetaToCandidate(meta, tmdbID)}, nil
+		if imdbID := query.ExternalIDs.Get("imdb"); imdbID != "" {
+			return p.findByExternalID(ctx, imdbID, "imdb_id", scraper.KindMovie, lang)
+		}
 	}
 	title := strings.TrimSpace(query.Title)
 	if title == "" {
@@ -251,12 +327,20 @@ func (p *Provider) searchMovies(ctx context.Context, query scraper.SearchQuery, 
 }
 
 func (p *Provider) searchShows(ctx context.Context, query scraper.SearchQuery, lang string) ([]scraper.Candidate, error) {
-	if tmdbID := query.ExternalIDs.Get(ProviderID); tmdbID != "" && strings.TrimSpace(query.Title) == "" {
-		meta, err := p.fetchShow(ctx, tmdbID, lang)
-		if err != nil {
-			return nil, err
+	if strings.TrimSpace(query.Title) == "" {
+		if tmdbID := query.ExternalIDs.Get(ProviderID); tmdbID != "" {
+			meta, err := p.fetchShow(ctx, tmdbID, lang)
+			if err != nil {
+				return nil, err
+			}
+			return []scraper.Candidate{videoMetaToCandidate(meta, tmdbID)}, nil
 		}
-		return []scraper.Candidate{videoMetaToCandidate(meta, tmdbID)}, nil
+		if imdbID := query.ExternalIDs.Get("imdb"); imdbID != "" {
+			return p.findByExternalID(ctx, imdbID, "imdb_id", scraper.KindShow, lang)
+		}
+		if tvdbID := query.ExternalIDs.Get("tvdb"); tvdbID != "" {
+			return p.findByExternalID(ctx, tvdbID, "tvdb_id", scraper.KindShow, lang)
+		}
 	}
 	title := strings.TrimSpace(query.Title)
 	if title == "" {
@@ -291,6 +375,64 @@ func (p *Provider) searchShows(ctx context.Context, query scraper.SearchQuery, l
 			ExternalIDs:   scraper.ExternalIDs{ProviderID: idStr},
 			Score:         r.VoteAverage,
 		})
+	}
+	return out, nil
+}
+
+func (p *Provider) findByExternalID(ctx context.Context, externalID, source string, kind scraper.Kind, lang string) ([]scraper.Candidate, error) {
+	params := url.Values{}
+	params.Set("external_source", source)
+	params.Set("language", lang)
+	var resp struct {
+		MovieResults []tmdbMovieSearchResult `json:"movie_results"`
+		TVResults    []tmdbShowSearchResult  `json:"tv_results"`
+	}
+	if err := p.getJSON(ctx, "/find/"+url.PathEscape(externalID), params, &resp); err != nil {
+		return nil, err
+	}
+	var out []scraper.Candidate
+	switch kind {
+	case scraper.KindMovie:
+		for _, r := range resp.MovieResults {
+			if r.ID == 0 {
+				continue
+			}
+			idStr := strconv.Itoa(r.ID)
+			out = append(out, scraper.Candidate{
+				ProviderID:    ProviderID,
+				ID:            idStr,
+				Kind:          scraper.KindMovie,
+				Title:         firstNonEmpty(r.Title, r.OriginalTitle),
+				OriginalTitle: r.OriginalTitle,
+				Year:          extractYear(r.ReleaseDate),
+				Overview:      strings.TrimSpace(r.Overview),
+				PosterURL:     p.imageURL("w342", r.PosterPath),
+				ExternalIDs:   scraper.ExternalIDs{ProviderID: idStr},
+				Score:         r.VoteAverage,
+			})
+		}
+	case scraper.KindShow:
+		for _, r := range resp.TVResults {
+			if r.ID == 0 {
+				continue
+			}
+			idStr := strconv.Itoa(r.ID)
+			out = append(out, scraper.Candidate{
+				ProviderID:    ProviderID,
+				ID:            idStr,
+				Kind:          scraper.KindShow,
+				Title:         firstNonEmpty(r.Name, r.OriginalName),
+				OriginalTitle: r.OriginalName,
+				Year:          extractYear(r.FirstAirDate),
+				Overview:      strings.TrimSpace(r.Overview),
+				PosterURL:     p.imageURL("w342", r.PosterPath),
+				ExternalIDs:   scraper.ExternalIDs{ProviderID: idStr},
+				Score:         r.VoteAverage,
+			})
+		}
+	}
+	if len(out) == 0 {
+		return nil, scraper.ErrNotFound
 	}
 	return out, nil
 }
@@ -438,11 +580,15 @@ func (p *Provider) fetchEpisode(ctx context.Context, id string, season, episode 
 
 func (p *Provider) getJSON(ctx context.Context, endpoint string, params url.Values, dst any) error {
 	p.mu.RLock()
-	key := p.apiKey
+	customKey := strings.TrimSpace(p.apiKey)
 	baseURL := p.baseURL
 	ua := p.userAgent
 	p.mu.RUnlock()
 
+	key := customKey
+	if key == "" {
+		key = resolveBuiltinAPIKey()
+	}
 	if key == "" {
 		return scraper.ErrNotConfigured
 	}
@@ -621,28 +767,32 @@ func firstNonEmpty(vals ...string) string {
 	return ""
 }
 
+type tmdbMovieSearchResult struct {
+	ID            int     `json:"id"`
+	Title         string  `json:"title"`
+	OriginalTitle string  `json:"original_title"`
+	ReleaseDate   string  `json:"release_date"`
+	Overview      string  `json:"overview"`
+	PosterPath    string  `json:"poster_path"`
+	VoteAverage   float64 `json:"vote_average"`
+}
+
 type tmdbMovieSearchResponse struct {
-	Results []struct {
-		ID            int     `json:"id"`
-		Title         string  `json:"title"`
-		OriginalTitle string  `json:"original_title"`
-		ReleaseDate   string  `json:"release_date"`
-		Overview      string  `json:"overview"`
-		PosterPath    string  `json:"poster_path"`
-		VoteAverage   float64 `json:"vote_average"`
-	} `json:"results"`
+	Results []tmdbMovieSearchResult `json:"results"`
+}
+
+type tmdbShowSearchResult struct {
+	ID           int     `json:"id"`
+	Name         string  `json:"name"`
+	OriginalName string  `json:"original_name"`
+	FirstAirDate string  `json:"first_air_date"`
+	Overview     string  `json:"overview"`
+	PosterPath   string  `json:"poster_path"`
+	VoteAverage  float64 `json:"vote_average"`
 }
 
 type tmdbShowSearchResponse struct {
-	Results []struct {
-		ID           int     `json:"id"`
-		Name         string  `json:"name"`
-		OriginalName string  `json:"original_name"`
-		FirstAirDate string  `json:"first_air_date"`
-		Overview     string  `json:"overview"`
-		PosterPath   string  `json:"poster_path"`
-		VoteAverage  float64 `json:"vote_average"`
-	} `json:"results"`
+	Results []tmdbShowSearchResult `json:"results"`
 }
 
 type tmdbGenre struct {

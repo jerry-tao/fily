@@ -245,6 +245,35 @@
 .media-scrape-search input.media-scrape-year {
   flex: 0 0 84px;
 }
+.media-scrape-search input.media-scrape-ep-num {
+  flex: 0 0 54px;
+  text-align: center;
+}
+.media-scrape-hints {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--muted);
+  margin-top: -6px;
+}
+.media-scrape-hints-label {
+  flex: 0 0 auto;
+}
+.media-scrape-hint-btn {
+  border: 1px solid var(--line);
+  background: var(--surface-alt, #f6f8f7);
+  color: inherit;
+  border-radius: 999px;
+  padding: 2px 9px;
+  font-size: 12px;
+  cursor: pointer;
+}
+.media-scrape-hint-btn:hover:not(:disabled) {
+  border-color: var(--accent, #2563eb);
+  color: var(--accent, #2563eb);
+}
 .media-scrape-search select {
   border: 1px solid var(--line);
   border-radius: 7px;

@@ -56,6 +56,7 @@ type Item struct {
 	Episode        int    `json:"episode"`
 	EndEpisode     int    `json:"endEpisode,omitempty"`
 	NFO            string `json:"nfo,omitempty"`
+	Virtual        bool   `json:"virtual,omitempty"`
 	GeneratedTitle bool   `json:"generatedTitle,omitempty"`
 	Poster         string `json:"poster,omitempty"`
 	Backdrop       string `json:"backdrop,omitempty"`
@@ -83,6 +84,7 @@ type Detail struct {
 	Show     *Item             `json:"show,omitempty"`
 	Children []Item            `json:"children,omitempty"`
 	History  *PlaybackProgress `json:"history,omitempty"`
+	Parsed   *ParsedMedia      `json:"parsed,omitempty"`
 }
 
 func openCatalog(root string) (*sql.DB, error) {
@@ -105,7 +107,11 @@ func openCatalog(root string) (*sql.DB, error) {
  CREATE TABLE IF NOT EXISTS posters(item TEXT PRIMARY KEY REFERENCES items(id) ON DELETE CASCADE,path TEXT NOT NULL,modified INTEGER NOT NULL,size INTEGER NOT NULL,jpeg BLOB NOT NULL);
  CREATE TABLE IF NOT EXISTS playback_history(account_id INTEGER NOT NULL DEFAULT 0,item_id TEXT NOT NULL REFERENCES items(id) ON DELETE CASCADE,
  position REAL NOT NULL DEFAULT 0,duration REAL NOT NULL DEFAULT 0,played_at TEXT NOT NULL,PRIMARY KEY(account_id,item_id));
- CREATE INDEX IF NOT EXISTS media_history_recent ON playback_history(account_id,played_at DESC);`)
+ CREATE INDEX IF NOT EXISTS media_history_recent ON playback_history(account_id,played_at DESC);
+ CREATE TABLE IF NOT EXISTS scrape_state(item_id TEXT PRIMARY KEY REFERENCES items(id) ON DELETE CASCADE,
+ status TEXT NOT NULL,fingerprint TEXT NOT NULL,candidates TEXT NOT NULL DEFAULT '',error TEXT NOT NULL DEFAULT '',
+ attempts INTEGER NOT NULL DEFAULT 0,retry_after TEXT NOT NULL DEFAULT '',updated_at TEXT NOT NULL);
+ CREATE INDEX IF NOT EXISTS media_scrape_status ON scrape_state(status);`)
 	if err != nil {
 		d.Close()
 		return nil, err
@@ -280,6 +286,8 @@ func (s *Service) DetailForAccount(id string, accountID int) (Detail, error) {
 			return d, err
 		}
 	}
+	parsed := ParseItemForScrape(d.Item, d.Show, d.Source)
+	d.Parsed = &parsed
 	return d, nil
 }
 func sanitizeSeconds(v float64) float64 {

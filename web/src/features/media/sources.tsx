@@ -52,7 +52,12 @@ function ScanDetails({ source, legacy = false }: { source: Source; legacy?: bool
     <div className="media-scan">
       <div className="media-toolbar">
         <p role="status">
-          {tr.message(status[source.state] ?? source.state)} · {source.kind === "movie" ? tr("{0} 部电影", source.count) : tr("{0} 集", source.count)}
+          {tr.message(status[source.state] ?? source.state)} ·{" "}
+          {source.kind === "movie"
+            ? tr("{0} 部电影", source.count)
+            : source.kind === "show"
+              ? tr("{0} 集", source.count)
+              : tr("{0} 个条目", source.count)}
           {source.lastScan && tr(" · 上次完成 ") + new Date(source.lastScan).toLocaleString(tr.locale)}
         </p>
         <div className="actions">
@@ -176,6 +181,7 @@ export function MediaSources() {
               >
                 <option value="movie">{tr("电影")}</option>
                 <option value="show">{tr("剧集")}</option>
+                <option value="mixed">{tr("混合（电影与剧集）")}</option>
               </select>
             ),
             details: source && <ScanDetails key={source.id} source={source} />,
@@ -187,7 +193,14 @@ export function MediaSources() {
           <h2>{tr("已有目录来源")}</h2>
           {legacy.map((src) => (
             <article className="media-source" key={src.id}>
-              <strong>{src.name} · {src.kind === "movie" ? tr("电影") : tr("剧集")}</strong>
+              <strong>
+                {src.name} ·{" "}
+                {src.kind === "movie"
+                  ? tr("电影")
+                  : src.kind === "show"
+                    ? tr("剧集")
+                    : tr("混合（电影与剧集）")}
+              </strong>
               <p>{src.path}</p>
               <ScanDetails source={src} legacy />
             </article>

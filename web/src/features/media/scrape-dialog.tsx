@@ -41,7 +41,7 @@ function parseList(raw: string): string[] {
 export function MediaScrapeDialog({ data, close, onApplied }: Props) {
   const tr = useTranslation();
   const client = useQueryClient();
-  const { item, show } = data;
+  const { item, show, parsed } = data;
   const isShow = item.kind === "show";
   const isEpisode = item.kind === "episode";
   const searchKind = isEpisode ? "show" : item.kind;
@@ -53,13 +53,36 @@ export function MediaScrapeDialog({ data, close, onApplied }: Props) {
   const tmdbProvider = matchingProviders.find((p) => p.id === "tmdb");
   const tmdbMissingKey = tmdbProvider && !tmdbProvider.configured;
 
-  const [searchTitle, setSearchTitle] = useState(
-    isEpisode
-      ? show?.original || show?.title || ""
-      : item.original || item.title || "",
+  const defaultSearchTitle = isEpisode
+    ? show?.nfo
+      ? show.original || show.title || ""
+      : parsed?.title || show?.original || show?.title || ""
+    : item.nfo
+      ? item.original || item.title || ""
+      : parsed?.title || item.original || item.title || "";
+  const defaultSearchYear = isEpisode
+    ? show?.year || (parsed?.year ? String(parsed.year) : "")
+    : item.year || (parsed?.year ? String(parsed.year) : "");
+  const detectedExternalIds = {
+    ...(parsed?.externalIds ?? {}),
+    ...(isEpisode ? show?.externalIds : item.externalIds),
+  };
+
+  const [searchTitle, setSearchTitle] = useState(defaultSearchTitle);
+  const [searchYear, setSearchYear] = useState(defaultSearchYear);
+  const [epSeason, setEpSeason] = useState(
+    item.season >= 0
+      ? String(item.season)
+      : parsed && parsed.season >= 0
+        ? String(parsed.season)
+        : "",
   );
-  const [searchYear, setSearchYear] = useState(
-    isEpisode ? show?.year || "" : item.year || "",
+  const [epNumber, setEpNumber] = useState(
+    item.episode >= 0
+      ? String(item.episode)
+      : parsed && parsed.episode >= 0
+        ? String(parsed.episode)
+        : "",
   );
   const [language, setLanguage] = useState("zh-CN");
   const [providerId, setProviderId] = useState("");
@@ -99,8 +122,10 @@ export function MediaScrapeDialog({ data, close, onApplied }: Props) {
   });
 
   const applyMutation = useMutation({
-    mutationFn: () =>
-      applyMediaScrape(item.id, {
+    mutationFn: () => {
+      const parsedSeason = Number.parseInt(epSeason.trim(), 10);
+      const parsedEpisode = Number.parseInt(epNumber.trim(), 10);
+      return applyMediaScrape(item.id, {
         title: title.trim(),
         original: original.trim(),
         year: year.trim(),
@@ -114,11 +139,18 @@ export function MediaScrapeDialog({ data, close, onApplied }: Props) {
         posterUrl: posterUrl.trim() || undefined,
         backdropUrl: backdropUrl.trim() || undefined,
         downloadArtwork,
+        ...(isEpisode && Number.isFinite(parsedSeason) && parsedSeason >= 0
+          ? { season: parsedSeason }
+          : {}),
+        ...(isEpisode && Number.isFinite(parsedEpisode) && parsedEpisode >= 0
+          ? { episode: parsedEpisode }
+          : {}),
         scrapeEpisodes: isShow && scrapeEpisodes && !!selectedProvider && !!selectedItemId,
         providerId: selectedProvider || undefined,
         providerItemId: selectedItemId || undefined,
         language,
-      }),
+      });
+    },
     retry: false,
     onSuccess: async (res) => {
       await client.invalidateQueries({ queryKey: ["media"] });
@@ -132,15 +164,17 @@ export function MediaScrapeDialog({ data, close, onApplied }: Props) {
     fetchMutation.isPending ||
     applyMutation.isPending;
 
-  function runSearch() {
+  function runSearch(overrideTitle?: string, overrideYear?: string) {
     setFetchError("");
     setShowCandidates(true);
-    const parsedYear = Number.parseInt(searchYear.trim(), 10);
+    const qTitle = (overrideTitle ?? searchTitle).trim();
+    const qYearStr = (overrideYear ?? searchYear).trim();
+    const parsedYear = Number.parseInt(qYearStr, 10);
     searchMutation.mutate({
       itemId: item.id,
       kind: searchKind,
       providerIds: providerId ? [providerId] : undefined,
-      title: searchTitle.trim() || undefined,
+      title: qTitle || undefined,
       year: Number.isFinite(parsedYear) && parsedYear > 1800 ? parsedYear : undefined,
       language,
     });
@@ -149,13 +183,17 @@ export function MediaScrapeDialog({ data, close, onApplied }: Props) {
   async function selectCandidate(cand: ScrapeCandidate) {
     setFetchError("");
     try {
+      const parsedSeason = Number.parseInt(epSeason.trim(), 10);
+      const parsedEpisode = Number.parseInt(epNumber.trim(), 10);
+      const effectiveSeason = Number.isFinite(parsedSeason) && parsedSeason >= 0 ? parsedSeason : item.season;
+      const effectiveEpisode = Number.isFinite(parsedEpisode) && parsedEpisode >= 0 ? parsedEpisode : item.episode;
       const meta = await fetchMutation.mutateAsync({
         providerId: cand.providerId,
         id: cand.id,
         kind: isEpisode ? "episode" : item.kind,
         language,
         ...(isEpisode
-          ? { season: item.season, episode: item.episode }
+          ? { season: effectiveSeason, episode: effectiveEpisode }
           : {}),
         externalIds: cand.externalIds,
       });
@@ -217,7 +255,9 @@ export function MediaScrapeDialog({ data, close, onApplied }: Props) {
             type="text"
             aria-label={tr("片名或剧名")}
             placeholder={
-              isShow || isEpisode ? tr("输入剧集名称搜索") : tr("输入电影名称搜索")
+              isShow || isEpisode
+                ? tr("输入剧集名称，或 tmdb:ID / tt编号")
+                : tr("输入电影名称，或 tmdb:ID / tt编号")
             }
             value={searchTitle}
             disabled={busy}
@@ -244,6 +284,30 @@ export function MediaScrapeDialog({ data, close, onApplied }: Props) {
               }
             }}
           />
+          {isEpisode && (
+            <>
+              <input
+                type="text"
+                className="media-scrape-ep-num"
+                aria-label={tr("季")}
+                placeholder="S"
+                title={tr("季号")}
+                value={epSeason}
+                disabled={busy}
+                onChange={(e) => setEpSeason(e.target.value)}
+              />
+              <input
+                type="text"
+                className="media-scrape-ep-num"
+                aria-label={tr("集")}
+                placeholder="E"
+                title={tr("集号")}
+                value={epNumber}
+                disabled={busy}
+                onChange={(e) => setEpNumber(e.target.value)}
+              />
+            </>
+          )}
           <select
             aria-label={tr("刮削语言")}
             value={language}
@@ -276,12 +340,48 @@ export function MediaScrapeDialog({ data, close, onApplied }: Props) {
             type="button"
             className="btn primary"
             disabled={busy}
-            onClick={runSearch}
+            onClick={() => runSearch()}
           >
             <Search size={15} />
             {searchMutation.isPending ? tr("搜索中…") : tr("搜索匹配")}
           </button>
         </div>
+
+        {(parsed?.alternateTitle || Object.keys(detectedExternalIds).length > 0) && (
+          <div className="media-scrape-hints">
+            <span className="media-scrape-hints-label">{tr("自动识别：")}</span>
+            {parsed?.alternateTitle && (
+              <button
+                type="button"
+                className="media-scrape-hint-btn"
+                disabled={busy}
+                onClick={() => {
+                  setSearchTitle(parsed.alternateTitle ?? "");
+                  runSearch(parsed.alternateTitle ?? "", searchYear);
+                }}
+              >
+                {tr("别名：{0}", parsed.alternateTitle)}
+              </button>
+            )}
+            {Object.entries(detectedExternalIds).map(([k, v]) => {
+              const queryToken = k === "imdb" ? v : `${k}:${v}`;
+              return (
+                <button
+                  key={`${k}:${v}`}
+                  type="button"
+                  className="media-scrape-hint-btn"
+                  disabled={busy}
+                  onClick={() => {
+                    setSearchTitle(queryToken);
+                    runSearch(queryToken, "");
+                  }}
+                >
+                  {`${k.toUpperCase()}: ${v}`}
+                </button>
+              );
+            })}
+          </div>
+        )}
 
         {searchMutation.isError && (
           <p className="error-text" role="alert">
