@@ -1,6 +1,7 @@
 package http
 
 import (
+	"bufio"
 	"bytes"
 	"errors"
 	"fmt"
@@ -24,6 +25,10 @@ import (
 	"github.com/jerry-tao/fily/pkg/music"
 	"github.com/jerry-tao/fily/pkg/photos"
 	"github.com/jerry-tao/fily/pkg/video"
+	"golang.org/x/text/encoding"
+	"golang.org/x/text/encoding/japanese"
+	"golang.org/x/text/encoding/simplifiedchinese"
+	"golang.org/x/text/encoding/traditionalchinese"
 	textunicode "golang.org/x/text/encoding/unicode"
 	"golang.org/x/text/transform"
 )
@@ -111,23 +116,108 @@ func writeFileInfo(info *db.File, writer http.ResponseWriter) {
 
 const maxTextPreviewBytes = 256 << 10
 
-func readTextPreview(file io.Reader) ([]byte, bool, error) {
-	// Strip a UTF-8 BOM and decode UTF-16 only when the BOM identifies it.
-	reader := transform.NewReader(file, textunicode.BOMOverride(transform.Nop))
-	data, err := io.ReadAll(io.LimitReader(reader, maxTextPreviewBytes+1))
-	if err != nil || len(data) <= maxTextPreviewBytes {
-		return data, false, err
+var fallbackTextEncodings = []encoding.Encoding{
+	simplifiedchinese.GB18030,
+	japanese.ShiftJIS,
+	traditionalchinese.Big5,
+}
+
+func hasUTFBOM(data []byte) bool {
+	return bytes.HasPrefix(data, []byte{0xef, 0xbb, 0xbf}) ||
+		bytes.HasPrefix(data, []byte{0xff, 0xfe}) ||
+		bytes.HasPrefix(data, []byte{0xfe, 0xff})
+}
+
+func trimIncompleteUTF8(data []byte) []byte {
+	if len(data) == 0 {
+		return data
 	}
-	data = data[:maxTextPreviewBytes]
-	// Drop only an incomplete final character, never malformed UTF-8.
 	start := len(data) - 1
-	for start > len(data)-utf8.UTFMax && !utf8.RuneStart(data[start]) {
+	for start > 0 && start > len(data)-utf8.UTFMax && !utf8.RuneStart(data[start]) {
 		start--
 	}
 	if !utf8.FullRune(data[start:]) {
-		data = data[:start]
+		return data[:start]
 	}
-	return data, true, nil
+	return data
+}
+
+func decodeFallbackText(raw []byte, enc encoding.Encoding, truncated bool) ([]byte, bool) {
+	dec := enc.NewDecoder()
+	var dst []byte
+	buf := make([]byte, 4096)
+	src := raw
+	for len(src) > 0 {
+		nDst, nSrc, err := dec.Transform(buf, src, !truncated)
+		if nDst > 0 {
+			if bytes.ContainsRune(buf[:nDst], utf8.RuneError) {
+				return nil, false
+			}
+			dst = append(dst, buf[:nDst]...)
+		}
+		src = src[nSrc:]
+		if err == nil {
+			break
+		}
+		if err == transform.ErrShortDst {
+			continue
+		}
+		if err == transform.ErrShortSrc && truncated {
+			break
+		}
+		return nil, false
+	}
+	return dst, true
+}
+
+func readTextPreview(file io.Reader) ([]byte, bool, error) {
+	br := bufio.NewReader(file)
+	head, err := br.Peek(3)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return nil, false, err
+	}
+	if hasUTFBOM(head) {
+		// Strip a UTF-8 BOM and decode UTF-16 only when the BOM identifies it.
+		reader := transform.NewReader(br, textunicode.BOMOverride(transform.Nop))
+		data, err := io.ReadAll(io.LimitReader(reader, maxTextPreviewBytes+1))
+		if err != nil || len(data) <= maxTextPreviewBytes {
+			return data, false, err
+		}
+		return trimIncompleteUTF8(data[:maxTextPreviewBytes]), true, nil
+	}
+
+	raw, err := io.ReadAll(io.LimitReader(br, maxTextPreviewBytes+1))
+	if err != nil {
+		return nil, false, err
+	}
+	truncated := len(raw) > maxTextPreviewBytes
+	if truncated {
+		raw = raw[:maxTextPreviewBytes]
+	}
+
+	// Drop only an incomplete final character at the truncation boundary, never malformed UTF-8.
+	candidate := raw
+	if truncated {
+		candidate = trimIncompleteUTF8(raw)
+	}
+	if utf8.Valid(candidate) {
+		return candidate, truncated, nil
+	}
+	if !strings.HasPrefix(http.DetectContentType(raw), "text/") {
+		return candidate, truncated, nil
+	}
+	for _, enc := range fallbackTextEncodings {
+		decoded, ok := decodeFallbackText(raw, enc, truncated)
+		if !ok {
+			continue
+		}
+		if len(decoded) > maxTextPreviewBytes {
+			decoded = trimIncompleteUTF8(decoded[:maxTextPreviewBytes])
+			truncated = true
+		}
+		return decoded, truncated, nil
+	}
+	return candidate, truncated, nil
 }
 
 // Check the entire preview, since a binary file can start with a text header.

@@ -20,6 +20,8 @@ import (
 	"github.com/jerry-tao/fily/pkg/fs"
 	"github.com/jerry-tao/fily/pkg/media"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/text/encoding/japanese"
+	"golang.org/x/text/encoding/simplifiedchinese"
 )
 
 func previewFile(name, data string) *httptest.ResponseRecorder {
@@ -33,6 +35,13 @@ func previewFile(name, data string) *httptest.ResponseRecorder {
 }
 
 func TestTextPreviewByContent(t *testing.T) {
+	cueText := "PERFORMER \"周杰伦\"\r\nTITLE \"叶惠美\"\r\nFILE \"叶惠美.flac\" WAVE\r\n  TRACK 01 AUDIO\r\n    TITLE \"以父之名\"\r\n    INDEX 01 00:00:00\r\n"
+	gbkCue, err := simplifiedchinese.GB18030.NewEncoder().String(cueText)
+	require.NoError(t, err)
+	sjisText := "TITLE \"ﾃｽﾄ\"\r\n"
+	sjisCue, err := japanese.ShiftJIS.NewEncoder().String(sjisText)
+	require.NoError(t, err)
+
 	for _, tt := range []struct{ name, data, want string }{
 		{"aaa", "中文\n\ttext", "中文\n\ttext"},
 		{"bbb.conf", "[server]\r\nport=8000", "[server]\r\nport=8000"},
@@ -43,6 +52,8 @@ func TestTextPreviewByContent(t *testing.T) {
 		{"file.bin", "\ufeffhello", "hello"},
 		{"le.txt", "\xff\xfe\x2d\x4e\x87\x65", "中文"},
 		{"be.txt", "\xfe\xff\x4e\x2d\x65\x87", "中文"},
+		{"album.cue", gbkCue, cueText},
+		{"jp.cue", sjisCue, sjisText},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			res := previewFile(tt.name, tt.data)
@@ -59,7 +70,8 @@ func TestTextPreviewByContent(t *testing.T) {
 
 func TestTextPreviewRejectsBinary(t *testing.T) {
 	for _, data := range []string{
-		"PK\x03\x04", "%PDF-1.4\n", "bad\xff", "incomplete\xe4\xb8",
+		"PK\x03\x04", "%PDF-1.4\n", "bad\xff", "incomplete\xe4",
+		"\xef\xbb\xbfincomplete\xe4\xb8",
 		strings.Repeat("text", 512) + "\x00", strings.Repeat("x", 1024) + "\x01",
 		"\xff\xfea\x00\x00\x00",
 	} {
@@ -83,6 +95,15 @@ func TestTextPreviewLimit(t *testing.T) {
 		require.Equal(t, "1", res.Header().Get("X-Preview-Truncated"))
 		require.Equal(t, prefix, res.Body.String())
 	}
+
+	// GB18030 file with non-ASCII content split mid-character at maxTextPreviewBytes boundary.
+	gbkChar, err := simplifiedchinese.GB18030.NewEncoder().String("中")
+	require.NoError(t, err)
+	pad := strings.Repeat("a", maxTextPreviewBytes-len(gbkChar)-1)
+	gbkRes := previewFile("large.cue", gbkChar+pad+gbkChar+"more")
+	require.Equal(t, http.StatusOK, gbkRes.Code)
+	require.Equal(t, "1", gbkRes.Header().Get("X-Preview-Truncated"))
+	require.Equal(t, "中"+pad, gbkRes.Body.String())
 }
 
 func TestVideoPreviewFormatsAndHead(t *testing.T) {
