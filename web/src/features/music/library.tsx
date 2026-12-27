@@ -20,15 +20,18 @@ import {
   Play,
   Search,
   Shuffle,
+  Sparkles,
 } from "lucide-react";
 import { Dialog, Loading, QueryError } from "@/components/workspace";
 import { usePlayer } from "./player";
 import { MetadataEditor } from "./metadata-editor";
 import { LyricsDialog } from "./lyrics-dialog";
+import { MusicScrapeReviewDialog } from "./scrape-review-dialog";
 import {
   playlistId,
   trackTitle,
   libraryQuery,
+  musicScrapeQueueQuery,
   useCollection,
   coverUrl,
   time,
@@ -133,6 +136,12 @@ function MusicLibraryView({
 }) {
   const tr = useTranslation();
   const library = useQuery(libraryQuery);
+  const scrapeQueue = useQuery(musicScrapeQueueQuery);
+  const [reviewOpen, setReviewOpen] = useState(false);
+  const pendingReviewCount =
+    (scrapeQueue.data?.summary.ambiguous ?? 0) +
+    (scrapeQueue.data?.summary.unmatched ?? 0) +
+    (scrapeQueue.data?.summary.failed ?? 0);
   const coll = useCollection();
   const p = usePlayer();
   const [tab, setTab] = useState<Tab>(initialTab);
@@ -370,6 +379,18 @@ function MusicLibraryView({
         </div>
         <div className="inline-actions">
           <button
+            type="button"
+            className="btn"
+            onClick={() => setReviewOpen(true)}
+          >
+            <Sparkles size={16} />
+            {scrapeQueue.data?.summary.running
+              ? tr("自动刮削中…")
+              : pendingReviewCount > 0
+                ? tr("待确认 ({0})", pendingReviewCount)
+                : tr("自动刮削")}
+          </button>
+          <button
             className="btn"
             disabled={library.isFetching}
             onClick={() => library.refetch()}
@@ -382,6 +403,12 @@ function MusicLibraryView({
           </Link>
         </div>
       </header>
+      {reviewOpen && (
+        <MusicScrapeReviewDialog
+          close={() => setReviewOpen(false)}
+          onEditTrack={(track) => setEditing({ items: [track], album: false })}
+        />
+      )}
       <div className="music-toolbar">
         <nav aria-label={tr("音乐库视图")}>
           {tabs.map((i) => (

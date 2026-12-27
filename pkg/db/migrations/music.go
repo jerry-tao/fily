@@ -29,3 +29,19 @@ func init() {
 		return err
 	})
 }
+
+func init() {
+	AddMigrations(2026122601, func(db *sql.DB) error {
+		_, err := db.Exec(`CREATE TABLE IF NOT EXISTS music_scrape_state (
+ track_id TEXT PRIMARY KEY,
+ status TEXT NOT NULL,
+ fingerprint TEXT NOT NULL,
+ candidates TEXT NOT NULL DEFAULT '',
+ error TEXT NOT NULL DEFAULT '',
+ attempts INTEGER NOT NULL DEFAULT 0,
+ retry_after TEXT NOT NULL DEFAULT '',
+ updated_at TEXT NOT NULL);
+ CREATE INDEX IF NOT EXISTS idx_music_scrape_status ON music_scrape_state(status);`)
+		return err
+	})
+}

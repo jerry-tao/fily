@@ -179,6 +179,34 @@ func NewMusicAPI(s *music.Service, store *db.MusicStore) http.Handler {
 	router.HandleFunc("/scrape/providers", func(w http.ResponseWriter, r *http.Request) {
 		musicResponse(w, s.ScraperProviders(), nil)
 	}).Methods("GET")
+	router.HandleFunc("/scrape/queue", func(w http.ResponseWriter, r *http.Request) {
+		out, err := s.ScrapeQueue(r.Context())
+		musicResponse(w, out, err)
+	}).Methods("GET")
+	router.HandleFunc("/scrape/run", func(w http.ResponseWriter, r *http.Request) {
+		var input music.TriggerAutoScrapeRequest
+		if r.ContentLength != 0 {
+			if !musicBody(w, r, &input) {
+				return
+			}
+		}
+		musicResponse(w, map[string]bool{"ok": true}, s.TriggerAutoScrape(r.Context(), input.Mode))
+	}).Methods("POST")
+	router.HandleFunc("/scrape/queue/{id}/confirm", func(w http.ResponseWriter, r *http.Request) {
+		account, ok := r.Context().Value(accountContextKey{}).(int)
+		if !ok {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		var input music.ConfirmScrapeCandidateRequest
+		if !musicBody(w, r, &input) {
+			return
+		}
+		musicResponse(w, map[string]bool{"ok": true}, s.ConfirmScrapeCandidate(r.Context(), account, mux.Vars(r)["id"], input))
+	}).Methods("POST")
+	router.HandleFunc("/scrape/queue/{id}/dismiss", func(w http.ResponseWriter, r *http.Request) {
+		musicResponse(w, map[string]bool{"ok": true}, s.DismissScrapeReview(r.Context(), mux.Vars(r)["id"]))
+	}).Methods("POST")
 	router.HandleFunc("/scrape/test", func(w http.ResponseWriter, r *http.Request) {
 		var input music.ScraperTestRequest
 		if r.ContentLength != 0 {

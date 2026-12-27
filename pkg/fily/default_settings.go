@@ -128,7 +128,7 @@ var defaultSettings = map[string]*settings.Setting{
 		},
 	},
 	"Scraper": {
-		Version:     2,
+		Version:     3,
 		Group:       "Scraper",
 		Description: "刮削与网络代理",
 		Items: []*settings.SettingItem{
@@ -144,7 +144,7 @@ var defaultSettings = map[string]*settings.Setting{
 				Key:         "tmdb_api_key",
 				Type:        settings.SettingTypeString,
 				Value:       "",
-				Description: "可选，用于电影与剧集手动刮削的 TMDB v3 API Key 或 v4 Read Access Token（可在 themoviedb.org 免费申请）",
+				Description: "可选，用于电影与剧集手动刮削的 TMDB v3 API Key 或 v4 Read Access Token；留空时将自动使用内置默认 Key（如有），填写后优先使用自定义配置",
 			},
 			{
 				Name:        "影视刮削语言",
@@ -152,6 +152,20 @@ var defaultSettings = map[string]*settings.Setting{
 				Type:        settings.SettingTypeString,
 				Value:       "zh-CN",
 				Description: "刮削电影与剧集元数据时的首选语言（如 zh-CN、zh-TW、en-US、ja-JP）",
+			},
+			{
+				Name:        "影视自动刮削",
+				Key:         "auto_scrape_media",
+				Type:        settings.SettingTypeBool,
+				Value:       true,
+				Description: "新增且无本地 NFO 的电影与剧集在扫描后自动增量刮削，多候选条目保留待确认",
+			},
+			{
+				Name:        "音乐自动刮削",
+				Key:         "auto_scrape_music",
+				Type:        settings.SettingTypeBool,
+				Value:       true,
+				Description: "新增且缺少标签或封面的音乐在扫描后自动增量刮削，多候选条目保留待确认",
 			},
 		},
 	},

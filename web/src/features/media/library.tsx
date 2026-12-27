@@ -3,7 +3,7 @@
 import { useTranslation } from "@/i18n/provider";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Film, FolderCog } from "lucide-react";
+import { Film, FolderCog, Sparkles } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
 import { Loading, PageHeading, QueryError } from "@/components/workspace";
@@ -13,12 +13,14 @@ import {
   base,
   detailUrl,
   isScanning,
+  mediaScrapeQueueQuery,
   numberLabel,
   playUrl,
   sourcesQuery,
   type MediaHome,
   type MediaItem,
 } from "./api";
+import { MediaScrapeReviewDialog } from "./scrape-review-dialog";
 
 type MediaTab = "home" | "movie" | "show";
 
@@ -73,11 +75,19 @@ export function MediaLibrary() {
   const [tab, setTab] = useState<MediaTab>("home");
   const [search, setSearch] = useState("");
   const [offset, setOffset] = useState(0);
+  const [reviewOpen, setReviewOpen] = useState(false);
   const sources = useQuery(sourcesQuery);
+  const scrapeQueue = useQuery(mediaScrapeQueueQuery);
+  const pendingReviewCount =
+    (scrapeQueue.data?.summary.ambiguous ?? 0) +
+    (scrapeQueue.data?.summary.unmatched ?? 0) +
+    (scrapeQueue.data?.summary.failed ?? 0);
   const selected =
     tab === "home"
       ? sources.data
-      : sources.data?.filter((source) => source.kind === tab);
+      : sources.data?.filter(
+          (source) => source.kind === tab || source.kind === "mixed",
+        );
   const scanning = selected?.some(isScanning);
   const revision = selected?.map(({ id, lastScan }) => [id, lastScan]);
   const home = useQuery({
@@ -103,12 +113,29 @@ export function MediaLibrary() {
         title={tr("媒体")}
         description={tr("浏览电影与剧集。")}
         action={
-          <Link className="btn" href="/settings/media">
-            <FolderCog size={16} />
-            {tr("管理来源")}
-          </Link>
+          <div className="inline-actions">
+            <button
+              type="button"
+              className="btn"
+              onClick={() => setReviewOpen(true)}
+            >
+              <Sparkles size={16} />
+              {scrapeQueue.data?.summary.running
+                ? tr("自动刮削中…")
+                : pendingReviewCount > 0
+                  ? tr("待确认 ({0})", pendingReviewCount)
+                  : tr("自动刮削")}
+            </button>
+            <Link className="btn" href="/settings/media">
+              <FolderCog size={16} />
+              {tr("管理来源")}
+            </Link>
+          </div>
         }
       />
+      {reviewOpen && (
+        <MediaScrapeReviewDialog close={() => setReviewOpen(false)} />
+      )}
       <div className="media-toolbar">
         <div className="actions">
           {(

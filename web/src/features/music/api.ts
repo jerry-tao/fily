@@ -307,3 +307,56 @@ export function saveAlbumCover(body: {
     jsonBody("POST", body),
   );
 }
+
+export type MusicScrapeQueueSummary = {
+  ambiguous: number;
+  unmatched: number;
+  failed: number;
+  running: boolean;
+  enabled: boolean;
+};
+
+export type MusicScrapeReviewItem = {
+  track: Track;
+  status: "ambiguous" | "unmatched" | "failed";
+  error?: string;
+  candidates?: ScrapeCandidate[];
+  updatedAt?: string;
+};
+
+export type MusicScrapeQueue = {
+  summary: MusicScrapeQueueSummary;
+  items: MusicScrapeReviewItem[];
+};
+
+export const musicScrapeQueueQuery = queryOptions({
+  queryKey: ["music", "scrape-queue"],
+  queryFn: ({ signal }) =>
+    request<MusicScrapeQueue>("/api/music/scrape/queue", { signal }),
+  staleTime: 0,
+  refetchInterval: (query) => (query.state.data?.summary.running ? 2000 : 15000),
+});
+
+export function triggerMusicAutoScrape(mode: "missing" | "retry" = "missing") {
+  return request<{ ok: boolean }>(
+    "/api/music/scrape/run",
+    jsonBody("POST", { mode }),
+  );
+}
+
+export function confirmMusicScrapeCandidate(
+  trackId: string,
+  body: { providerId: string; id: string },
+) {
+  return request<{ ok: boolean }>(
+    "/api/music/scrape/queue/" + encodeURIComponent(trackId) + "/confirm",
+    jsonBody("POST", body),
+  );
+}
+
+export function dismissMusicScrapeReview(trackId: string) {
+  return request<{ ok: boolean }>(
+    "/api/music/scrape/queue/" + encodeURIComponent(trackId) + "/dismiss",
+    { method: "POST" },
+  );
+}

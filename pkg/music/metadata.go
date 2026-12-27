@@ -448,6 +448,8 @@ func (s *Service) ApplyMetadata(ctx context.Context, account int, items []EditIt
 			s.editMu.Unlock()
 			if err != nil {
 				r.Error = editError(err)
+			} else if account > 0 {
+				_ = s.saveMusicScrapeState(ctx, item.TrackID, ScrapeStatusLocked, "", nil, "", 0, "")
 			}
 		}
 		results = append(results, r)

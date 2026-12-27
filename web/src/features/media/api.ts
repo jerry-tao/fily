@@ -58,12 +58,22 @@ export type MediaHome = {
   history: HistoryEntry[];
   recent: MediaItem[];
 };
+export type ParsedMedia = {
+  title?: string;
+  alternateTitle?: string;
+  year?: number;
+  season: number;
+  episode: number;
+  endEpisode?: number;
+  externalIds?: Record<string, string>;
+};
 export type Detail = {
   item: MediaItem;
   source: Source;
   show?: MediaItem;
   children?: MediaItem[];
   history?: PlaybackProgress;
+  parsed?: ParsedMedia;
 };
 export type ScraperProvider = {
   id: string;
@@ -73,6 +83,8 @@ export type ScraperProvider = {
   capabilities: string[];
   authRequired?: boolean;
   configured: boolean;
+  hasBuiltinKey?: boolean;
+  keySource?: "custom" | "builtin" | "none";
 };
 export type ScrapeCandidate = {
   providerId: string;
@@ -151,6 +163,8 @@ export type ApplyScrapeRequest = {
   posterUrl?: string;
   backdropUrl?: string;
   downloadArtwork?: boolean;
+  season?: number;
+  episode?: number;
   scrapeEpisodes?: boolean;
   providerId?: string;
   providerItemId?: string;
@@ -164,6 +178,25 @@ export type ApplyScrapeResult = {
   updatedSeasons?: number;
   updatedEpisodes?: number;
   warnings?: string[];
+};
+export type MediaScrapeQueueSummary = {
+  ambiguous: number;
+  unmatched: number;
+  failed: number;
+  running: boolean;
+  enabled: boolean;
+};
+export type MediaScrapeReviewItem = {
+  item: MediaItem;
+  show?: MediaItem;
+  status: "ambiguous" | "unmatched" | "failed";
+  error?: string;
+  candidates?: ScrapeCandidate[];
+  updatedAt?: string;
+};
+export type MediaScrapeQueue = {
+  summary: MediaScrapeQueueSummary;
+  items: MediaScrapeReviewItem[];
 };
 
 export const base = "/api/media";
@@ -203,6 +236,37 @@ export function applyMediaScrape(itemId: string, req: ApplyScrapeRequest) {
   return request<ApplyScrapeResult>(
     base + "/items/" + encodeURIComponent(itemId) + "/scrape",
     jsonBody("POST", req),
+  );
+}
+
+export const mediaScrapeQueueQuery = queryOptions({
+  queryKey: ["media", "scrape-queue"],
+  queryFn: ({ signal }) => request<MediaScrapeQueue>(base + "/scrape/queue", { signal }),
+  staleTime: 0,
+  refetchInterval: (query) => (query.state.data?.summary.running ? 2000 : 15000),
+});
+
+export function triggerMediaAutoScrape(mode: "missing" | "retry" = "missing") {
+  return request<{ ok: boolean }>(
+    base + "/scrape/run",
+    jsonBody("POST", { mode }),
+  );
+}
+
+export function confirmMediaScrapeCandidate(
+  itemId: string,
+  body: { providerId: string; id: string; language?: string },
+) {
+  return request<ApplyScrapeResult>(
+    base + "/scrape/queue/" + encodeURIComponent(itemId) + "/confirm",
+    jsonBody("POST", body),
+  );
+}
+
+export function dismissMediaScrapeReview(itemId: string) {
+  return request<{ ok: boolean }>(
+    base + "/scrape/queue/" + encodeURIComponent(itemId) + "/dismiss",
+    { method: "POST" },
   );
 }
 

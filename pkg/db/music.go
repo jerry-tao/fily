@@ -245,3 +245,42 @@ func (s *MusicStore) Edited(nfoFile, sourceFile, audio *File, stamp string, data
 	}
 	return tx.Commit()
 }
+
+// MusicScrapeState persists per-track incremental auto-scrape status and cached candidates.
+type MusicScrapeState struct {
+	TrackID     string `db:"track_id"`
+	Status      string `db:"status"`
+	Fingerprint string `db:"fingerprint"`
+	Candidates  string `db:"candidates"`
+	Error       string `db:"error"`
+	Attempts    int    `db:"attempts"`
+	RetryAfter  string `db:"retry_after"`
+	UpdatedAt   string `db:"updated_at"`
+}
+
+func (s *MusicStore) LoadScrapeStates(ctx context.Context) (map[string]MusicScrapeState, error) {
+	var rows []MusicScrapeState
+	err := s.db.SelectContext(ctx, &rows, `SELECT track_id,status,fingerprint,candidates,error,attempts,retry_after,updated_at FROM music_scrape_state`)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]MusicScrapeState, len(rows))
+	for _, r := range rows {
+		out[r.TrackID] = r
+	}
+	return out, nil
+}
+
+func (s *MusicStore) UpsertScrapeState(ctx context.Context, st MusicScrapeState) error {
+	_, err := s.db.ExecContext(ctx, `INSERT INTO music_scrape_state(track_id,status,fingerprint,candidates,error,attempts,retry_after,updated_at)
+ VALUES(?,?,?,?,?,?,?,?)
+ ON CONFLICT(track_id) DO UPDATE SET status=excluded.status,fingerprint=excluded.fingerprint,
+ candidates=excluded.candidates,error=excluded.error,attempts=excluded.attempts,retry_after=excluded.retry_after,updated_at=excluded.updated_at`,
+		st.TrackID, st.Status, st.Fingerprint, st.Candidates, st.Error, st.Attempts, st.RetryAfter, st.UpdatedAt)
+	return err
+}
+
+func (s *MusicStore) ClearRetryableScrapeStates(ctx context.Context) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM music_scrape_state WHERE status IN ('failed','unmatched','ambiguous')`)
+	return err
+}

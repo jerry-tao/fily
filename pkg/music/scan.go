@@ -61,6 +61,7 @@ func (s *Service) Start() error {
 	ctx, stop := context.WithCancel(context.Background())
 	s.scans.stop = stop
 	go s.runScans(ctx)
+	go s.autoScrapeLoop(ctx)
 	return nil
 }
 
@@ -68,6 +69,7 @@ func (s *Service) Close() {
 	cron.RemoveTask(ScanTask)
 	s.scans.stop()
 	<-s.scans.done
+	<-s.autoDone
 }
 
 func (s *Service) QueueScan() error { return s.syncSources(0) }
@@ -255,5 +257,8 @@ func (s *Service) runScans(ctx context.Context) {
 			title = "音乐索引完成"
 		}
 		s.database.FinishTask(run, title, result.warnings...)
+		if completed && err == nil && !result.offline {
+			s.wakeAutoScrape()
+		}
 	}
 }

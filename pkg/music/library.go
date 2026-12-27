@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 	"unicode/utf8"
 
 	"github.com/jerry-tao/fily/pkg/db"
@@ -38,8 +39,15 @@ type Service struct {
 	probes   chan struct{}
 	editMu   sync.Mutex
 	bases    map[string]editBase
-	indexMu  sync.Mutex
-	scrapers *scraper.Registry
+	indexMu     sync.Mutex
+	scrapers    *scraper.Registry
+	autoMu      sync.Mutex
+	autoScrape  bool
+	autoForced  bool
+	autoRunning bool
+	autoPace    time.Duration
+	autoWake    chan struct{}
+	autoDone    chan struct{}
 }
 
 func New(root string, database db.Database) *Service {
@@ -51,7 +59,11 @@ func New(root string, database db.Database) *Service {
 		database: database, store: database.Music(),
 		cache: newCache(filepath.Join(root, "cache", "music")),
 		scans: newScanQueue(), probes: make(chan struct{}, 3),
-		scrapers: reg,
+		scrapers:   reg,
+		autoScrape: true,
+		autoPace:   350 * time.Millisecond,
+		autoWake:   make(chan struct{}, 1),
+		autoDone:   make(chan struct{}),
 	}
 }
 
