@@ -2,6 +2,7 @@ package http
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"mime"
@@ -64,16 +65,52 @@ const (
 type Auth struct {
 	accounts     *db.AccountStore
 	desktop      *DesktopListener
+	setupMu      sync.Mutex
+	setupToken   string
 	tokenTouches sync.Map // tokenID (int) -> last touched unix seconds (int64)
 }
 
 func NewAuth(accounts *db.AccountStore) *Auth { return &Auth{accounts: accounts} }
 
+// SetSetupToken configures a one-time bootstrap secret required by POST /api/auth/setup.
+func (a *Auth) SetSetupToken(token string) {
+	a.setupMu.Lock()
+	a.setupToken = strings.TrimSpace(token)
+	a.setupMu.Unlock()
+}
+
+func (a *Auth) requiresSetupToken() bool {
+	a.setupMu.Lock()
+	defer a.setupMu.Unlock()
+	return a.setupToken != ""
+}
+
+func (a *Auth) verifySetupToken(candidate string) bool {
+	a.setupMu.Lock()
+	expected := a.setupToken
+	a.setupMu.Unlock()
+	if expected == "" {
+		return true
+	}
+	provided := strings.TrimSpace(candidate)
+	if len(provided) != len(expected) {
+		return false
+	}
+	return subtle.ConstantTimeCompare([]byte(provided), []byte(expected)) == 1
+}
+
+func (a *Auth) clearSetupToken() {
+	a.setupMu.Lock()
+	a.setupToken = ""
+	a.setupMu.Unlock()
+}
+
 type authStatus struct {
-	NeedsSetup bool           `json:"needsSetup"`
-	Account    *db.Account    `json:"account"`
-	Listen     *listenAddress `json:"listen,omitempty"`
-	Restart    *restartTarget `json:"restart,omitempty"`
+	NeedsSetup         bool           `json:"needsSetup"`
+	SetupTokenRequired bool           `json:"setupTokenRequired,omitempty"`
+	Account            *db.Account    `json:"account"`
+	Listen             *listenAddress `json:"listen,omitempty"`
+	Restart            *restartTarget `json:"restart,omitempty"`
 }
 
 func (a *Auth) Routes() http.Handler {
@@ -122,6 +159,9 @@ func (a *Auth) status(w http.ResponseWriter, r *http.Request) {
 	state := authStatus{Account: user}
 	if err == nil && user == nil {
 		state.NeedsSetup, err = a.accounts.NeedsSetup()
+		if state.NeedsSetup {
+			state.SetupTokenRequired = a.requiresSetupToken()
+		}
 		if state.NeedsSetup && a.desktop != nil {
 			state.Listen = newListenAddress(a.desktop.Addr().(*net.TCPAddr).AddrPort())
 		}
@@ -137,6 +177,7 @@ func (a *Auth) signIn(setup bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var input struct {
 			Username, Password string
+			SetupToken         string `json:"setupToken"`
 			Listen             *listenAddress
 		}
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&input); err != nil {
@@ -149,7 +190,14 @@ func (a *Auth) signIn(setup bool) http.HandlerFunc {
 		if setup && a.desktop != nil {
 			user, restart, err = a.setupDesktop(r, input.Username, input.Password, input.Listen)
 		} else if setup {
+			if !a.verifySetupToken(input.SetupToken) {
+				jsonResponse(http.StatusForbidden, Error{Code: http.StatusForbidden, Err: "初始化密钥无效，请从服务端日志或 FILY_SETUP_TOKEN 获取"}, w)
+				return
+			}
 			user, err = a.accounts.CreateFirstAdmin(input.Username, input.Password)
+			if err == nil {
+				a.clearSetupToken()
+			}
 		} else {
 			user, err = a.accounts.Authenticate(input.Username, input.Password)
 		}

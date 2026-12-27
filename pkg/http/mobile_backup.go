@@ -28,6 +28,8 @@ const (
 	defaultUploadChunkSize = 4 << 20  // 4 MiB
 	maxUploadChunkSize     = 32 << 20 // 32 MiB
 	minUploadChunkSize     = 64 << 10 // 64 KiB
+	maxUploadTotalSize     = 64 << 30 // 64 GiB
+	maxUploadTotalChunks   = 16384
 	uploadSessionTTL       = 24 * time.Hour
 	maxBackupCheckBatch    = 500
 )
@@ -193,7 +195,7 @@ func (s *MobileBackupService) handleCheck(w http.ResponseWriter, r *http.Request
 		info     db.FileChecksum
 	}
 
-	byChecksumSize := make(map[string]string, len(checksums))
+	byChecksumSize := make(map[string][]string, len(checksums))
 	byPath := make(map[string]db.FileChecksum, len(checksums))
 	occupied := make(map[string]struct{}, len(checksums))
 	unhashedBySize := make(map[int64][]unhashedCandidate)
@@ -204,15 +206,57 @@ func (s *MobileBackupService) handleCheck(w http.ResponseWriter, r *http.Request
 		occupied[norm] = struct{}{}
 		if len(info.Checksum) == 16 {
 			key := strings.ToLower(info.Checksum) + ":" + strconv.FormatInt(info.Size, 10)
-			if _, exists := byChecksumSize[key]; !exists {
-				byChecksumSize[key] = norm
-			}
+			byChecksumSize[key] = append(byChecksumSize[key], norm)
 		} else {
 			unhashedBySize[info.Size] = append(unhashedBySize[info.Size], unhashedCandidate{
 				normPath: norm,
 				info:     info,
 			})
 		}
+	}
+
+	// Verify a candidate indexed path still exists on disk, is online, has matching size,
+	// and whose actual on-disk file version corresponds to the expected checksum.
+	verifyIndexedMatch := func(normPath, expectedChecksum string, expectedSize int64) bool {
+		info, ok := byPath[normPath]
+		if !ok {
+			return false
+		}
+		diskPath := filepath.Join(bucket.Location, filepath.FromSlash(strings.TrimPrefix(normPath, "/")))
+		stat, statErr := os.Stat(diskPath)
+		if statErr != nil || !stat.Mode().IsRegular() || stat.Size() != expectedSize {
+			return false
+		}
+		if !info.ModTime.IsZero() && stat.ModTime().Unix() == info.ModTime.Unix() && strings.EqualFold(info.Checksum, expectedChecksum) {
+			return true
+		}
+		sumBytes, hashErr := fs.HashFileVersion(diskPath, stat)
+		if hashErr != nil || len(sumBytes) != 8 {
+			return false
+		}
+		sumHex := hex.EncodeToString(sumBytes)
+		info.Checksum = sumHex
+		info.Size = stat.Size()
+		info.ModTime = stat.ModTime()
+		byPath[normPath] = info
+		_ = s.store.SaveFileChecksum(&db.File{
+			ID:       info.ID,
+			BucketID: req.BucketID,
+			Path:     normPath,
+			Size:     stat.Size(),
+			ModTime:  stat.ModTime(),
+		}, sumBytes)
+		return strings.EqualFold(sumHex, expectedChecksum)
+	}
+
+	findVerifiedMatch := func(normChecksum string, size int64) (string, bool) {
+		key := normChecksum + ":" + strconv.FormatInt(size, 10)
+		for _, candidatePath := range byChecksumSize[key] {
+			if verifyIndexedMatch(candidatePath, normChecksum, size) {
+				return candidatePath, true
+			}
+		}
+		return "", false
 	}
 
 	// On-demand hash any unhashed files in the bucket that share the exact size of an incoming item,
@@ -235,17 +279,16 @@ func (s *MobileBackupService) handleCheck(w http.ResponseWriter, r *http.Request
 			}
 			sumHex := hex.EncodeToString(sumBytes)
 			cand.info.Checksum = sumHex
+			cand.info.ModTime = stat.ModTime()
 			byPath[cand.normPath] = cand.info
 			key := sumHex + ":" + strconv.FormatInt(cand.info.Size, 10)
-			if _, exists := byChecksumSize[key]; !exists {
-				byChecksumSize[key] = cand.normPath
-			}
+			byChecksumSize[key] = append(byChecksumSize[key], cand.normPath)
 			_ = s.store.SaveFileChecksum(&db.File{
 				ID:       cand.info.ID,
 				BucketID: req.BucketID,
 				Path:     cand.normPath,
 				Size:     cand.info.Size,
-				ModTime:  cand.info.ModTime,
+				ModTime:  stat.ModTime(),
 			}, sumBytes)
 		}
 	}
@@ -256,8 +299,7 @@ func (s *MobileBackupService) handleCheck(w http.ResponseWriter, r *http.Request
 		normChecksum := strings.ToLower(strings.TrimSpace(item.Checksum))
 
 		if normChecksum != "" {
-			key := normChecksum + ":" + strconv.FormatInt(item.Size, 10)
-			if existingPath, ok := byChecksumSize[key]; ok {
+			if existingPath, ok := findVerifiedMatch(normChecksum, item.Size); ok {
 				results = append(results, backupCheckResult{
 					ClientKey:    item.ClientKey,
 					Status:       "exists",
@@ -267,7 +309,7 @@ func (s *MobileBackupService) handleCheck(w http.ResponseWriter, r *http.Request
 				continue
 			}
 			ensureSizeHashed(item.Size)
-			if existingPath, ok := byChecksumSize[key]; ok {
+			if existingPath, ok := findVerifiedMatch(normChecksum, item.Size); ok {
 				results = append(results, backupCheckResult{
 					ClientKey:    item.ClientKey,
 					Status:       "exists",
@@ -345,7 +387,7 @@ func (s *MobileBackupService) handleUploadInit(w http.ResponseWriter, r *http.Re
 		ErrorResponse(ErrInvalidParam, w)
 		return
 	}
-	if req.BucketID <= 0 || req.TotalSize < 0 || strings.TrimSpace(req.TargetPath) == "" {
+	if req.BucketID <= 0 || req.TotalSize < 0 || req.TotalSize > maxUploadTotalSize || strings.TrimSpace(req.TargetPath) == "" {
 		ErrorResponse(ErrInvalidParam, w)
 		return
 	}
@@ -380,6 +422,10 @@ func (s *MobileBackupService) handleUploadInit(w http.ResponseWriter, r *http.Re
 	totalChunks := int((req.TotalSize + chunkSize - 1) / chunkSize)
 	if req.TotalSize == 0 {
 		totalChunks = 1
+	}
+	if totalChunks <= 0 || totalChunks > maxUploadTotalChunks {
+		ErrorResponse(ErrInvalidParam, w)
+		return
 	}
 
 	s.mu.Lock()
@@ -627,20 +673,25 @@ func (s *MobileBackupService) handleUploadComplete(w http.ResponseWriter, r *htt
 		return
 	}
 
+	committed := false
+	defer func() {
+		if !committed {
+			_ = fs.DiscardFile(targetFile)
+		}
+	}()
+
 	hasher := xxh3.New()
 	var totalWritten int64
 	for i := 0; i < meta.TotalChunks; i++ {
 		partPath := filepath.Join(dir, fmt.Sprintf("%d.part", i))
 		partFile, err := os.Open(partPath)
 		if err != nil {
-			_ = targetFile.Close()
 			ErrorResponse(err, w)
 			return
 		}
 		n, copyErr := targetFile.ReadFrom(io.TeeReader(partFile, hasher))
 		_ = partFile.Close()
 		if copyErr != nil {
-			_ = targetFile.Close()
 			ErrorResponse(copyErr, w)
 			return
 		}
@@ -648,7 +699,6 @@ func (s *MobileBackupService) handleUploadComplete(w http.ResponseWriter, r *htt
 	}
 
 	if totalWritten != meta.TotalSize {
-		_ = targetFile.Close()
 		jsonResponse(http.StatusBadRequest, Error{Code: http.StatusBadRequest, Err: "合并后文件大小与预期不符"}, w)
 		return
 	}
@@ -656,13 +706,13 @@ func (s *MobileBackupService) handleUploadComplete(w http.ResponseWriter, r *htt
 	sum := hasher.Sum(nil)
 	sumHex := hex.EncodeToString(sum)
 	if meta.Checksum != "" && !strings.EqualFold(meta.Checksum, sumHex) {
-		_ = targetFile.Close()
 		jsonResponse(http.StatusBadRequest, Error{Code: http.StatusBadRequest, Err: "文件完整性校验失败"}, w)
 		return
 	}
 
 	targetFile.SetChecksum(sum)
 	targetFile.SetSize(totalWritten)
+	committed = true
 	if err := targetFile.Close(); err != nil {
 		if errors.Is(err, os.ErrExist) {
 			jsonResponse(http.StatusConflict, Error{Code: http.StatusConflict, Err: "目标文件已存在"}, w)
@@ -768,7 +818,7 @@ func listUploadedChunks(dir string, totalChunks int) ([]int, int64) {
 	if err != nil {
 		return []int{}, 0
 	}
-	chunks := make([]int, 0, totalChunks)
+	chunks := make([]int, 0, len(entries))
 	var totalBytes int64
 	for _, entry := range entries {
 		name := entry.Name()

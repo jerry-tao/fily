@@ -47,6 +47,9 @@ func NewAPIService(impl APIImpl) *APIService {
 	api := &APIService{
 		impl: impl,
 	}
+	if provider, ok := impl.(interface{ AccessPolicy() *fs.AccessPolicy }); ok {
+		api.policy = provider.AccessPolicy()
+	}
 	router := mux.NewRouter()
 	// Register whitelisted File API routes directly from the shared spec so
 	// route definitions, API-key authorization, and docs never drift apart.
@@ -73,7 +76,7 @@ func NewAPIService(impl APIImpl) *APIService {
 	router.HandleFunc("/system/schedules", api.schedules).Methods("GET", "PUT")
 	router.HandleFunc("/system/disks", api.diskInfo).Methods("GET")
 	router.HandleFunc("/system/dirs", api.dirInfo).Methods("GET")
-	router.HandleFunc("/system/dirs", createDirectory).Methods("POST")
+	router.HandleFunc("/system/dirs", api.createDirectory).Methods("POST")
 	router.Use(func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if isAPIKeyRequest(r) {
@@ -114,6 +117,7 @@ type APIService struct {
 	ActiveEncryptedSyncs func() int64
 	router               *mux.Router
 	impl                 APIImpl
+	policy               *fs.AccessPolicy
 }
 
 // TODO not sure does it work
@@ -421,8 +425,12 @@ func (s *APIService) dirInfo(writer http.ResponseWriter, request *http.Request) 
 		return
 	}
 	res["files"] = dirs
+	if s.policy != nil && s.policy.Restricted() {
+		res["restricted"] = true
+		res["parent"] = s.policy.ParentDir(root)
+	}
 	if request.URL.Query().Get("include") == "bin" {
-		objects, err := encryptedFiles(root)
+		objects, err := encryptedFiles(root, s.policy)
 		if err != nil {
 			ErrorResponse(err, writer)
 			return
@@ -528,6 +536,8 @@ func ErrorResponse(err error, writer http.ResponseWriter) {
 	var he *Error
 	if errors.Is(err, sql.ErrNoRows) {
 		jsonResponse(http.StatusNotFound, ErrNotFound, writer)
+	} else if errors.Is(err, fs.ErrPathNotAllowed) || errors.Is(err, fs.ErrSystemPathDenied) {
+		jsonResponse(http.StatusForbidden, pathNotAllowedError(), writer)
 	} else if errors.Is(err, fs.ErrBucketOffline) || errors.Is(err, fs.ErrFileChanging) {
 		jsonResponse(http.StatusConflict, NewHTTPError(409, 409, err.Error()), writer)
 	} else if errors.As(err, &he) {

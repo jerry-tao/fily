@@ -15,6 +15,7 @@ const bundledWorkspace =
 
 type AuthStatus = {
   needsSetup: boolean;
+  setupTokenRequired?: boolean;
   listen?: ListenAddress;
   restart?: RestartTarget;
   account: { id: number; username: string; isAdmin: boolean } | null;
@@ -72,8 +73,9 @@ function SignIn({ status, refresh }: { status: AuthStatus; refresh: () => void }
     setError("");
     try {
       const listen = address && readAddress(data);
+      const setupToken = setup && status.setupTokenRequired ? String(data.get("setupToken") ?? "").trim() : undefined;
       const result = await request<AuthStatus>(setup ? "/api/auth/setup" : "/api/auth/login",
-        jsonBody("POST", { username: String(data.get("username")).trim(), password, listen }));
+        jsonBody("POST", { username: String(data.get("username")).trim(), password, listen, setupToken }));
       if (bundledWorkspace && result.restart) {
         reconnect(result.restart);
       } else {
@@ -96,6 +98,9 @@ function SignIn({ status, refresh }: { status: AuthStatus; refresh: () => void }
             <label>{tr("账户名")}<input name="username" autoComplete="username" required maxLength={128} /></label>
             <label>{tr("密码")}<input name="password" type="password" autoComplete={setup ? "new-password" : "current-password"} required /></label>
             {setup && <label>{tr("确认密码")}<input name="confirmation" type="password" autoComplete="new-password" required /></label>}
+            {setup && status.setupTokenRequired && (
+              <label>{tr("初始化密钥")}<input name="setupToken" type="password" autoComplete="off" required placeholder={tr("请从服务端日志或 FILY_SETUP_TOKEN 获取")} /></label>
+            )}
             {address && <ListenFields address={address} />}
             {error && <p className="error-text" role="alert">{tr.message(error)}</p>}
             <button className="btn primary" type="submit">{busy ? tr("正在提交…") : setup ? tr("创建并登录") : tr("登录")}</button>

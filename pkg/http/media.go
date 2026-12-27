@@ -97,6 +97,34 @@ func NewMediaAPIWithTickets(s *media.Service, indexing func(int) bool, tickets *
 	m.HandleFunc("GET /scrape/providers", func(w http.ResponseWriter, r *http.Request) {
 		mediaResult(w, s.ScraperProviders(), nil)
 	})
+	m.HandleFunc("GET /scrape/queue", func(w http.ResponseWriter, r *http.Request) {
+		out, err := s.ScrapeQueue(r.Context())
+		mediaResult(w, out, err)
+	})
+	m.HandleFunc("POST /scrape/run", func(w http.ResponseWriter, r *http.Request) {
+		var input media.TriggerAutoScrapeRequest
+		if r.ContentLength != 0 {
+			typ, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
+			if typ != "application/json" || json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&input) != nil {
+				ErrorResponse(ErrInvalidParam, w)
+				return
+			}
+		}
+		mediaResult(w, map[string]bool{"ok": true}, s.TriggerAutoScrape(r.Context(), input.Mode))
+	})
+	m.HandleFunc("POST /scrape/queue/{id}/confirm", func(w http.ResponseWriter, r *http.Request) {
+		var input media.ConfirmScrapeCandidateRequest
+		typ, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
+		if typ != "application/json" || json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&input) != nil {
+			ErrorResponse(ErrInvalidParam, w)
+			return
+		}
+		out, err := s.ConfirmScrapeCandidate(r.Context(), mediaAccountID(r), r.PathValue("id"), input)
+		mediaResult(w, out, err)
+	})
+	m.HandleFunc("POST /scrape/queue/{id}/dismiss", func(w http.ResponseWriter, r *http.Request) {
+		mediaResult(w, map[string]bool{"ok": true}, s.DismissScrapeReview(r.Context(), r.PathValue("id")))
+	})
 	m.HandleFunc("POST /scrape/search", func(w http.ResponseWriter, r *http.Request) {
 		var input media.ScrapeSearchRequest
 		typ, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
@@ -342,6 +370,11 @@ func serveRemuxSegment(s *media.Service, itemID, filename string, audioIdx int, 
 	st, err := f.Stat()
 	if err != nil {
 		mediaResult(w, nil, err)
+		return
+	}
+	if st.Size() == 0 {
+		w.Header().Set("Cache-Control", "no-store")
+		jsonResponse(http.StatusServiceUnavailable, Error{Code: http.StatusServiceUnavailable, Err: "媒体片段尚未就绪"}, w)
 		return
 	}
 	w.Header().Set("Content-Type", contentType)

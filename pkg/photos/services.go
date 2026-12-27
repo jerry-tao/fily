@@ -573,7 +573,7 @@ func (s *Service) Preview(id int, strategy string) (*TmpImage, error) {
 			file *os.File
 			stat os.FileInfo
 		)
-		file, err = os.Open(filepath.Join(photo.BucketLocation, photo.FilePath))
+		file, err = fs.OpenInBucket(photo.BucketLocation, photo.FilePath)
 		if err != nil {
 			return nil, err
 		}
@@ -606,16 +606,20 @@ func thumbnailLocation() string {
 func (s *Service) videoPreview(photo *db.Photo, strategy string) (*TmpImage, error) {
 	origPath := filepath.Join(photo.BucketLocation, filepath.FromSlash(photo.FilePath))
 	src := resolveVideoThumbnailSource(photo.BucketLocation, photo.FilePath)
-	srcStat, err := os.Stat(src)
+	verifiedSrc, err := fs.VerifyPathInBucket(photo.BucketLocation, src)
 	if err != nil {
 		if src == origPath {
 			return nil, err
 		}
-		src = origPath
-		srcStat, err = os.Stat(src)
+		verifiedSrc, err = fs.VerifyPathInBucket(photo.BucketLocation, origPath)
 		if err != nil {
 			return nil, err
 		}
+	}
+	src = verifiedSrc
+	srcStat, err := os.Stat(src)
+	if err != nil {
+		return nil, err
 	}
 	name := filepath.Base(photo.FilePath)
 	loc := thumbnailLocation()
@@ -721,7 +725,11 @@ func (s *Service) M3U8(id int) ([]byte, error) {
 	if s.vs == nil {
 		return nil, video.ErrFFMpegNotFound
 	}
-	ctx, err := s.vs.CreateContext(filepath.Join(photo.BucketLocation, photo.FilePath), &video.ContextConfig{
+	videoPath, err := fs.VerifyPathInBucket(photo.BucketLocation, filepath.Join(photo.BucketLocation, photo.FilePath))
+	if err != nil {
+		return nil, err
+	}
+	ctx, err := s.vs.CreateContext(videoPath, &video.ContextConfig{
 		StreamSpec:        []video.StreamSpec{video.Origin},
 		Format:            video.FormatHLS,
 		SupportVideoCodec: []string{"h264", "hevc"},
@@ -769,7 +777,7 @@ func (s *Service) LiveView(id int, live bool) (*TmpImage, error) {
 		var file *os.File
 
 		var stat os.FileInfo
-		file, err = os.Open(filepath.Join(photo.BucketLocation, photo.FilePath))
+		file, err = fs.OpenInBucket(photo.BucketLocation, photo.FilePath)
 		if err != nil {
 			return nil, err
 		}

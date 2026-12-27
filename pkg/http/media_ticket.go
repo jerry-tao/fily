@@ -14,7 +14,11 @@ import (
 	"github.com/jerry-tao/fily/pkg/media"
 )
 
-const defaultMediaTicketTTL = 6 * time.Hour
+const (
+	// defaultMediaTicketTTL bounds cast playback tickets to a single viewing session.
+	defaultMediaTicketTTL = 2 * time.Hour
+	maxMediaTicketTTL     = 6 * time.Hour
+)
 
 type mediaPlayTicket struct {
 	ItemID    string
@@ -38,6 +42,9 @@ func NewMediaTicketStore() *MediaTicketStore {
 func (ts *MediaTicketStore) Issue(itemID string, ttl time.Duration) (string, time.Time, error) {
 	if ttl <= 0 {
 		ttl = defaultMediaTicketTTL
+	}
+	if ttl > maxMediaTicketTTL {
+		ttl = maxMediaTicketTTL
 	}
 	var raw [24]byte
 	if _, err := rand.Read(raw[:]); err != nil {
