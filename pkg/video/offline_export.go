@@ -71,7 +71,11 @@ func BuildOfflineRemuxMP4Args(inputPath string, info *ProbeInfo, audioIdx int) [
 // BuildOfflineTranscodeMP4Args constructs FFmpeg arguments that transcode the source video
 // to a lower-bitrate H.264/AAC fragmented MP4 streamed to stdout (pipe:1).
 func BuildOfflineTranscodeMP4Args(inputPath string, info *ProbeInfo, spec StreamSpec, hw HWAccel) []string {
-	hwAccel, ok := allHWInfos[hw]
+	videoCodec := ""
+	if info != nil {
+		videoCodec = info.VideoCodec
+	}
+	hwAccel, ok := allHWInfos[effectiveHWAccel(hw, videoCodec)]
 	if !ok {
 		hwAccel = allHWInfos[HWAccelNone]
 	}

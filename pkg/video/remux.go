@@ -39,13 +39,25 @@ type RemuxManager struct {
 	stopped  bool
 }
 
+const (
+	remuxSegmentDuration = 4
+	remuxLookaheadWindow = 8
+)
+
 type remuxSession struct {
 	key        string
 	dir        string
+	inputPath  string
+	audioIdx   int
+	ffmpegPath string
 	info       *ProbeInfo
-	cmd        *exec.Cmd
-	cancel     context.CancelFunc
-	done       chan struct{}
+
+	procMu   sync.Mutex
+	cmd      *exec.Cmd
+	cancel   context.CancelFunc
+	done     chan struct{}
+	startIdx int
+
 	errMu      sync.Mutex
 	err        error
 	lastAccess atomic.Int64
@@ -167,42 +179,19 @@ func (m *RemuxManager) getOrStart(path string, audioIdx int) (*remuxSession, err
 		return nil, err
 	}
 
-	args := buildFMP4RemuxArgs(absPath, info, audioIdx)
-	ctx, cancel := context.WithCancel(context.Background())
-	cmd := executable.HideWindow(exec.CommandContext(ctx, m.vs.config.FFMpegPath, args...))
-	cmd.Dir = dir
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	log.Infof("fmp4 remux command (dir=%s): %s", dir, cmd.String())
-
-	if err := cmd.Start(); err != nil {
-		cancel()
+	sess := &remuxSession{
+		key:        key,
+		dir:        dir,
+		inputPath:  absPath,
+		audioIdx:   audioIdx,
+		ffmpegPath: m.vs.config.FFMpegPath,
+		info:       info,
+	}
+	sess.touch()
+	if err := sess.startAt(0); err != nil {
 		_ = os.RemoveAll(dir)
 		return nil, err
 	}
-
-	sess := &remuxSession{
-		key:    key,
-		dir:    dir,
-		info:   info,
-		cmd:    cmd,
-		cancel: cancel,
-		done:   make(chan struct{}),
-	}
-	sess.touch()
-
-	go func() {
-		waitErr := cmd.Wait()
-		if waitErr != nil && ctx.Err() == nil {
-			msg := strings.TrimSpace(stderr.String())
-			if msg != "" {
-				waitErr = fmt.Errorf("ffmpeg remux failed: %w: %s", waitErr, msg)
-			}
-			sess.setErr(waitErr)
-			log.Error(waitErr)
-		}
-		close(sess.done)
-	}()
 
 	m.mu.Lock()
 	if m.stopped {
@@ -275,6 +264,13 @@ func (m *RemuxManager) PlaylistWithAudio(ctx context.Context, path string, audio
 	}
 	sess.touch()
 
+	// Pre-estimate the full VOD playlist from ProbeInfo.Duration (same approach as stream.go's
+	// contentHLS) so Apple AVPlayer immediately enters VOD mode with a full scrub bar instead
+	// of showing a LIVE badge, while segments are produced on demand (with seek restart).
+	if sess.info != nil && sess.info.Duration > 0 {
+		return buildVODRemuxPlaylist(sess.info.Duration), nil
+	}
+
 	playlistPath := filepath.Join(sess.dir, "index.m3u8")
 	initPath := filepath.Join(sess.dir, "init.mp4")
 
@@ -287,16 +283,17 @@ func (m *RemuxManager) PlaylistWithAudio(ctx context.Context, path string, audio
 	for {
 		if data, ready := readReadyPlaylist(playlistPath, initPath); ready {
 			sess.touch()
-			return data, nil
+			return finalizeRemuxPlaylist(data), nil
 		}
 		if runErr := sess.failed(); runErr != nil {
 			return nil, runErr
 		}
+		doneCh := sess.currentDone()
 		select {
-		case <-sess.done:
+		case <-doneCh:
 			if data, err := os.ReadFile(playlistPath); err == nil && len(data) > 0 {
 				sess.touch()
-				return data, nil
+				return finalizeRemuxPlaylist(data), nil
 			}
 			if runErr := sess.failed(); runErr != nil {
 				return nil, runErr
@@ -326,6 +323,18 @@ func (m *RemuxManager) SegmentWithAudio(ctx context.Context, path, filename stri
 	sess.touch()
 
 	target := filepath.Join(sess.dir, filename)
+	if isRemuxFileReady(sess.dir, filename, false) {
+		if f, err := os.Open(target); err == nil {
+			return f, contentType, nil
+		}
+	}
+
+	if segIdx, isSeg := parseRemuxSegmentIndex(filename); isSeg {
+		if err := sess.ensureSegmentReachable(segIdx); err != nil {
+			return nil, "", err
+		}
+	}
+
 	waitCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 
@@ -333,18 +342,23 @@ func (m *RemuxManager) SegmentWithAudio(ctx context.Context, path, filename stri
 	defer ticker.Stop()
 
 	for {
-		if f, err := os.Open(target); err == nil {
-			sess.touch()
-			return f, contentType, nil
+		if isRemuxFileReady(sess.dir, filename, false) {
+			if f, err := os.Open(target); err == nil {
+				sess.touch()
+				return f, contentType, nil
+			}
 		}
 		if runErr := sess.failed(); runErr != nil {
 			return nil, "", runErr
 		}
+		doneCh := sess.currentDone()
 		select {
-		case <-sess.done:
-			if f, err := os.Open(target); err == nil {
-				sess.touch()
-				return f, contentType, nil
+		case <-doneCh:
+			if isRemuxFileReady(sess.dir, filename, true) {
+				if f, err := os.Open(target); err == nil {
+					sess.touch()
+					return f, contentType, nil
+				}
 			}
 			return nil, "", os.ErrNotExist
 		case <-waitCtx.Done():
@@ -352,6 +366,70 @@ func (m *RemuxManager) SegmentWithAudio(ctx context.Context, path, filename stri
 		case <-ticker.C:
 		}
 	}
+}
+
+// isRemuxFileReady ensures init.mp4 and fMP4 segments are non-empty and completely flushed
+// before serving. FFmpeg writes init.mp4 in-place before finalizing the first segment, so
+// init.mp4 is only considered ready once it is non-empty AND either FFmpeg has exited,
+// seg_00000.m4s is published, or index.m3u8 references a segment/endlist.
+func isRemuxFileReady(sessDir, filename string, exited bool) bool {
+	target := filepath.Join(sessDir, filename)
+	st, err := os.Stat(target)
+	if err != nil || !st.Mode().IsRegular() || st.Size() == 0 {
+		return false
+	}
+	if filename != "init.mp4" {
+		return true
+	}
+	if exited {
+		return true
+	}
+	if segSt, err := os.Stat(filepath.Join(sessDir, "seg_00000.m4s")); err == nil && segSt.Size() > 0 {
+		return true
+	}
+	if data, err := os.ReadFile(filepath.Join(sessDir, "index.m3u8")); err == nil &&
+		(bytes.Contains(data, []byte(".m4s")) || bytes.Contains(data, []byte("#EXT-X-ENDLIST"))) {
+		return true
+	}
+	return false
+}
+
+func buildVODRemuxPlaylist(duration float64) []byte {
+	var buf bytes.Buffer
+	buf.WriteString("#EXTM3U\n")
+	buf.WriteString("#EXT-X-VERSION:7\n")
+	fmt.Fprintf(&buf, "#EXT-X-TARGETDURATION:%d\n", remuxSegmentDuration)
+	buf.WriteString("#EXT-X-MEDIA-SEQUENCE:0\n")
+	buf.WriteString("#EXT-X-PLAYLIST-TYPE:VOD\n")
+	buf.WriteString("#EXT-X-INDEPENDENT-SEGMENTS\n")
+	buf.WriteString("#EXT-X-MAP:URI=\"init.mp4\"\n")
+
+	rem := duration
+	idx := 0
+	for rem > 0 {
+		seg := float64(remuxSegmentDuration)
+		if rem < seg {
+			seg = rem
+		}
+		fmt.Fprintf(&buf, "#EXTINF:%.3f,\n", seg)
+		fmt.Fprintf(&buf, "seg_%05d.m4s\n", idx)
+		idx++
+		rem -= seg
+	}
+	buf.WriteString("#EXT-X-ENDLIST\n")
+	return buf.Bytes()
+}
+
+func parseRemuxSegmentIndex(filename string) (int, bool) {
+	if !remuxSegmentPattern.MatchString(filename) {
+		return 0, false
+	}
+	raw := strings.TrimSuffix(strings.TrimPrefix(filename, "seg_"), ".m4s")
+	idx, err := strconv.Atoi(raw)
+	if err != nil || idx < 0 {
+		return 0, false
+	}
+	return idx, true
 }
 
 func readReadyPlaylist(playlistPath, initPath string) ([]byte, bool) {
@@ -368,6 +446,17 @@ func readReadyPlaylist(playlistPath, initPath string) ([]byte, bool) {
 	return nil, false
 }
 
+func finalizeRemuxPlaylist(data []byte) []byte {
+	if !bytes.Contains(data, []byte("#EXT-X-ENDLIST")) {
+		return data
+	}
+	return bytes.ReplaceAll(
+		data,
+		[]byte("#EXT-X-PLAYLIST-TYPE:EVENT"),
+		[]byte("#EXT-X-PLAYLIST-TYPE:VOD"),
+	)
+}
+
 func remuxContentType(filename string) (string, bool) {
 	if filename == "init.mp4" {
 		return "video/mp4", true
@@ -381,18 +470,30 @@ func remuxContentType(filename string) (string, bool) {
 // buildFMP4RemuxArgs constructs FFmpeg arguments for lossless video copy + Apple-compatible audio
 // into an fMP4 HLS stream. Expects cmd.Dir to be set to the session output directory so init.mp4,
 // segments, and index.m3u8 are always written inside that directory on Windows and Unix alike.
-func buildFMP4RemuxArgs(inputPath string, info *ProbeInfo, audioIdx int) []string {
+func buildFMP4RemuxArgs(inputPath string, info *ProbeInfo, audioIdx, startIdx int) []string {
 	if audioIdx < 0 {
 		audioIdx = 0
+	}
+	if startIdx < 0 {
+		startIdx = 0
 	}
 	args := []string{
 		"-nostdin",
 		"-loglevel", "error",
+	}
+	if startIdx > 0 {
+		ss := float64(startIdx * remuxSegmentDuration)
+		args = append(args, "-noaccurate_seek", "-ss", fmt.Sprintf("%.6f", ss))
+	}
+	args = append(args,
 		"-i", inputPath,
 		"-map", "0:v:0",
 		"-map", fmt.Sprintf("0:a:%d?", audioIdx),
 		"-sn",
 		"-c:v", "copy",
+	)
+	if startIdx > 0 {
+		args = append(args, "-copyts")
 	}
 
 	switch strings.ToLower(strings.TrimSpace(info.VideoCodec)) {
@@ -435,17 +536,29 @@ func buildFMP4RemuxArgs(inputPath string, info *ProbeInfo, audioIdx int) []strin
 		}
 	}
 
+	initFilename := "init.mp4"
+	playlistFilename := "index.m3u8"
+	if startIdx > 0 {
+		// Use distinct init/playlist filenames on seek restarts to avoid Windows file-lock
+		// conflicts while another request is reading init.mp4.
+		initFilename = fmt.Sprintf("init_%05d.mp4", startIdx)
+		playlistFilename = fmt.Sprintf("index_%05d.m3u8", startIdx)
+	}
+
 	args = append(args,
 		"-f", "hls",
-		"-hls_time", "4",
+		"-hls_time", strconv.Itoa(remuxSegmentDuration),
 		"-hls_list_size", "0",
 		"-hls_playlist_type", "event",
 		"-hls_segment_type", "fmp4",
-		"-hls_fmp4_init_filename", "init.mp4",
+		"-hls_fmp4_init_filename", initFilename,
 		"-hls_flags", "independent_segments+temp_file",
 		"-hls_segment_filename", "seg_%05d.m4s",
-		"index.m3u8",
 	)
+	if startIdx > 0 {
+		args = append(args, "-start_number", strconv.Itoa(startIdx))
+	}
+	args = append(args, playlistFilename)
 
 	return args
 }
@@ -475,13 +588,144 @@ func (s *remuxSession) failed() error {
 	return s.err
 }
 
+func (s *remuxSession) currentDone() <-chan struct{} {
+	s.procMu.Lock()
+	defer s.procMu.Unlock()
+	if s.done == nil {
+		ch := make(chan struct{})
+		close(ch)
+		return ch
+	}
+	return s.done
+}
+
+func (s *remuxSession) startAt(startIdx int) error {
+	s.procMu.Lock()
+	defer s.procMu.Unlock()
+	return s.startAtLocked(startIdx)
+}
+
+func (s *remuxSession) startAtLocked(startIdx int) error {
+	if s.cancel != nil {
+		oldCancel := s.cancel
+		oldCmd := s.cmd
+		oldDone := s.done
+		oldCancel()
+		if oldDone != nil {
+			select {
+			case <-oldDone:
+			case <-time.After(2 * time.Second):
+				if oldCmd != nil && oldCmd.Process != nil {
+					_ = oldCmd.Process.Kill()
+				}
+			}
+		}
+	}
+
+	args := buildFMP4RemuxArgs(s.inputPath, s.info, s.audioIdx, startIdx)
+	ctx, cancel := context.WithCancel(context.Background())
+	cmd := executable.HideWindow(exec.CommandContext(ctx, s.ffmpegPath, args...))
+	cmd.Dir = s.dir
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	log.Infof("fmp4 remux command (dir=%s, start=%d): %s", s.dir, startIdx, cmd.String())
+
+	if err := cmd.Start(); err != nil {
+		cancel()
+		return err
+	}
+
+	done := make(chan struct{})
+	s.cmd = cmd
+	s.cancel = cancel
+	s.done = done
+	s.startIdx = startIdx
+	s.setErr(nil)
+
+	go func() {
+		waitErr := cmd.Wait()
+		if waitErr != nil && ctx.Err() == nil {
+			msg := strings.TrimSpace(stderr.String())
+			if msg != "" {
+				waitErr = fmt.Errorf("ffmpeg remux failed: %w: %s", waitErr, msg)
+			}
+			s.setErr(waitErr)
+			log.Error(waitErr)
+		}
+		close(done)
+	}()
+	return nil
+}
+
+// ensureSegmentReachable checks whether the currently running FFmpeg remux process will
+// produce segIdx soon; if the user seeked backward or far ahead, it restarts FFmpeg at segIdx.
+func (s *remuxSession) ensureSegmentReachable(segIdx int) error {
+	s.procMu.Lock()
+	defer s.procMu.Unlock()
+
+	if _, err := os.Stat(filepath.Join(s.dir, fmt.Sprintf("seg_%05d.m4s", segIdx))); err == nil {
+		return nil
+	}
+
+	running := false
+	if s.done != nil {
+		select {
+		case <-s.done:
+		default:
+			running = true
+		}
+	}
+
+	if running && segIdx >= s.startIdx {
+		highest := s.highestProducedFrom(s.startIdx)
+		if segIdx <= highest+remuxLookaheadWindow {
+			return nil
+		}
+	}
+
+	// If the previous run already started at <= segIdx and finished cleanly, the file simply
+	// ended before segIdx (keyframe alignment at EOF); don't respawn in a loop.
+	if !running && s.done != nil && s.startIdx <= segIdx && s.startIdx == 0 {
+		return nil
+	}
+
+	return s.startAtLocked(segIdx)
+}
+
+func (s *remuxSession) highestProducedFrom(startIdx int) int {
+	highest := startIdx - 1
+	entries, err := os.ReadDir(s.dir)
+	if err != nil {
+		return highest
+	}
+	for _, e := range entries {
+		if idx, ok := parseRemuxSegmentIndex(e.Name()); ok && idx >= startIdx && idx > highest {
+			highest = idx
+		}
+	}
+	return highest
+}
+
 func (s *remuxSession) stop() {
-	s.cancel()
-	select {
-	case <-s.done:
-	case <-time.After(3 * time.Second):
-		if s.cmd != nil && s.cmd.Process != nil {
-			_ = s.cmd.Process.Kill()
+	s.procMu.Lock()
+	cancel := s.cancel
+	cmd := s.cmd
+	done := s.done
+	s.cancel = nil
+	s.cmd = nil
+	s.done = nil
+	s.procMu.Unlock()
+
+	if cancel != nil {
+		cancel()
+	}
+	if done != nil {
+		select {
+		case <-done:
+		case <-time.After(3 * time.Second):
+			if cmd != nil && cmd.Process != nil {
+				_ = cmd.Process.Kill()
+			}
 		}
 	}
 	_ = os.RemoveAll(s.dir)
