@@ -380,6 +380,60 @@ func NewMusicAPI(s *music.Service, store *db.MusicStore) http.Handler {
 			musicResponse(w, nil, err)
 		}
 	}).Methods("GET")
+	router.HandleFunc("/artist-photo", func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		name, mbid := strings.TrimSpace(q.Get("name")), strings.TrimSpace(q.Get("mbid"))
+		if name == "" || len(name) > 512 || len(mbid) > 36 {
+			ErrorResponse(ErrInvalidParam, w)
+			return
+		}
+		if r.Method != http.MethodGet {
+			if _, ok := r.Context().Value(accountContextKey{}).(int); !ok {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+		}
+		switch r.Method {
+		case http.MethodPut:
+			data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, music.MaxArtistPhotoSize))
+			if err != nil {
+				var sizeErr *http.MaxBytesError
+				if errors.As(err, &sizeErr) {
+					jsonResponse(http.StatusRequestEntityTooLarge, Error{Code: http.StatusRequestEntityTooLarge, Err: "图片为空或超过 10 MB"}, w)
+					return
+				}
+				ErrorResponse(ErrInvalidParam, w)
+				return
+			}
+			photo, err := s.SaveManualArtistPhoto(r.Context(), name, data)
+			musicResponse(w, photo, err)
+			return
+		case http.MethodDelete:
+			musicResponse(w, map[string]bool{"ok": true}, s.DeleteManualArtistPhoto(r.Context(), name))
+			return
+		}
+		if q.Get("manual") == "1" {
+			photo, err := s.ManualArtistPhoto(r.Context(), name)
+			musicResponse(w, photo, err)
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
+		defer cancel()
+		photo, err := s.ArtistPhoto(ctx, name, mbid)
+		musicResponse(w, photo, err)
+	}).Methods("GET", "PUT", "DELETE")
+	router.HandleFunc("/artist-photo/image", func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		id, err := strconv.Atoi(q.Get("id"))
+		version := q.Get("v")
+		if err != nil || id <= 0 || len(version) != 64 {
+			ErrorResponse(ErrInvalidParam, w)
+			return
+		}
+		if err := s.ServeArtistPhoto(w, r, id, version); err != nil {
+			musicResponse(w, nil, err)
+		}
+	}).Methods("GET", "HEAD")
 	router.HandleFunc("/collection", func(w http.ResponseWriter, r *http.Request) {
 		account, ok := r.Context().Value(accountContextKey{}).(int)
 		if !ok {

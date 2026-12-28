@@ -3,7 +3,7 @@ import { useTranslation } from "@/i18n/provider";
 import Image from "next/image";
 import Link from "next/link";
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ComponentProps, type ReactNode, type Ref } from "react";
 import { useRouter } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -16,6 +16,7 @@ import {
   Folder,
   FolderOpen,
   Heart,
+  ImagePlus,
   ListPlus,
   Merge,
   MoreHorizontal,
@@ -40,7 +41,9 @@ import { LyricsDialog } from "./lyrics-dialog";
 import { MusicScrapeReviewDialog } from "./scrape-review-dialog";
 import { ArtistMergeDialog } from "./artist-merge-dialog";
 import { ArtistRenameDialog } from "./artist-rename-dialog";
+import { ArtistPhotoDialog } from "./artist-photo-dialog";
 import {
+  artistPhotoQuery,
   buildArtistResolver,
   isVariousArtists,
   playlistId,
@@ -66,7 +69,7 @@ import {
   type MusicTab,
 } from "./urls";
 
-function Artwork({ t }: { t: Track }) {
+function Artwork({ t, children }: { t: Track; children?: ReactNode }) {
   const url = coverUrl(t);
   return (
     <div className="album-art">
@@ -82,6 +85,7 @@ function Artwork({ t }: { t: Track }) {
       ) : (
         <Disc3 size={52} />
       )}
+      {children}
     </div>
   );
 }
@@ -172,27 +176,94 @@ function AlbumCard({
   meta,
   onOpen,
   menu,
+  cardRef,
+  artwork,
+  credit,
 }: {
   cover: Track;
   title: string;
   meta: string;
   onOpen: () => void;
   menu?: MenuAction[];
+  cardRef?: Ref<HTMLDivElement>;
+  artwork?: ReactNode;
+  credit?: ReactNode;
 }) {
   const tr = useTranslation();
   return (
-    <div className="album-card">
+    <div className="album-card" ref={cardRef}>
       <button type="button" className="album-card-main" onClick={onOpen}>
-        <Artwork t={cover} />
+        <Artwork t={cover}>{artwork}</Artwork>
         <strong>{title}</strong>
         <small>{meta}</small>
       </button>
+      {credit}
       {menu && menu.length > 0 && (
         <ActionMenu label={tr("操作 ") + title} actions={menu} />
       )}
     </div>
   );
 }
+
+function ArtistCard({ mbid, ...card }: ComponentProps<typeof AlbumCard> & { mbid?: string }) {
+  const tr = useTranslation();
+  const ref = useRef<HTMLDivElement>(null);
+  const [visible, setVisible] = useState(false);
+  const [loadedPhoto, setLoadedPhoto] = useState<string>();
+  const [failedPhoto, setFailedPhoto] = useState<string>();
+  const { data: photo } = useQuery({
+    ...artistPhotoQuery(card.title, mbid || undefined, mbid === ""),
+    enabled: visible,
+  });
+
+  useEffect(() => {
+    const element = ref.current;
+    if (!element) return;
+    const observer = new IntersectionObserver(([entry]) => {
+      if (!entry.isIntersecting) return;
+      setVisible(true);
+      observer.disconnect();
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+
+  const photoVisible = !!photo && photo.url === loadedPhoto && photo.url !== failedPhoto;
+  return (
+    <AlbumCard
+      {...card}
+      cardRef={ref}
+      artwork={photo && photo.url !== failedPhoto && (
+        <Image
+          key={photo.url}
+          className="artist-card-photo"
+          style={{ opacity: photoVisible ? 1 : 0 }}
+          src={photo.url}
+          width={480}
+          height={480}
+          alt=""
+          unoptimized
+          referrerPolicy="no-referrer"
+          onLoad={() => setLoadedPhoto(photo.url)}
+          onError={() => setFailedPhoto(photo.url)}
+        />
+      )}
+      credit={photoVisible && photo.sourceUrl && (
+        <div className="artist-card-credit">
+          <a href={photo.sourceUrl} target="_blank" rel="noreferrer" title={photo.credit}>
+            {photo.credit || "Wikimedia Commons"}
+          </a>
+          {photo.licenseUrl && (
+            <a className="artist-card-license" href={photo.licenseUrl} target="_blank" rel="noreferrer">
+              {tr("许可")}
+            </a>
+          )}
+        </div>
+      )}
+    />
+  );
+}
+
 const tabs = ["专辑", "艺术家", "歌曲", "文件夹", "歌单", "待整理"] as const;
 type Tab = MusicTab;
 type AlbumSort =
@@ -523,6 +594,7 @@ function MusicLibraryView({ route }: { route: MusicLocation }) {
     artist: string;
     tracks: Track[];
   } | null>(null);
+  const [editingArtistPhoto, setEditingArtistPhoto] = useState<string | null>(null);
   const [expandedFolders, setExpandedFolders] = useState<
     Record<string, boolean>
   >({});
@@ -620,6 +692,14 @@ function MusicLibraryView({ route }: { route: MusicLocation }) {
     );
   };
   const artistResolver = buildArtistResolver(original ? undefined : data);
+  const artistMBIDs = new Map<string, string>();
+  if (tab === "艺术家" && !original) {
+    for (const { canonicalName, mbid } of data.artistAliases ?? []) {
+      if (!mbid) continue;
+      const existing = artistMBIDs.get(canonicalName);
+      artistMBIDs.set(canonicalName, existing === undefined || existing === mbid ? mbid : "");
+    }
+  }
   const albumCredits = new Map<string, Set<string>>();
   const compilationArtists = new Map<string, Set<string>>();
   for (const t of songs) {
@@ -1011,6 +1091,11 @@ function MusicLibraryView({ route }: { route: MusicLocation }) {
   function artistMenu(name: string, fallback: Track[]): MenuAction[] {
     return [
       {
+        label: tr("更换艺术家照片"),
+        icon: <ImagePlus size={15} />,
+        onSelect: () => setEditingArtistPhoto(name),
+      },
+      {
         label: tr("重命名"),
         icon: <Pencil size={15} />,
         onSelect: () => renameArtist(name, fallback),
@@ -1365,48 +1450,54 @@ function MusicLibraryView({ route }: { route: MusicLocation }) {
         </div>
       ) : showingGroups && sortedGroups.length > 0 ? (
         <div className="album-grid">
-          {sortedGroups.map(([k, items]) => (
-            <AlbumCard
-              key={k}
-              cover={items.find((t) => t.coverId || t.cover) || items[0]}
-              title={tab === "艺术家" ? artistTitle(k) : groupTitle(items[0])}
-              meta={[
-                tab === "专辑"
-                  ? [albumArtistLabel(items[0]), groupYear(items)]
-                      .filter(Boolean)
-                      .join(" · ")
-                  : tab === "待整理"
-                    ? [
-                        items.some((t) => !t.album) &&
-                        (items[0].album || albumFolderName(items[0]))
-                          ? tr("未归档专辑")
-                          : "",
-                        items.some((t) => !(t.artist || t.albumArtist))
-                          ? tr("未知艺术家")
-                          : albumArtistLabel(items[0]),
-                      ]
+          {sortedGroups.map(([k, items]) => {
+            const isArtist = tab === "艺术家" && k !== "\0" && !isVariousArtists(k);
+            const mbid = artistMBIDs.get(k);
+            const Card = isArtist ? ArtistCard : AlbumCard;
+            return (
+              <Card
+                key={k}
+                mbid={mbid}
+                cover={items.find((t) => t.coverId || t.cover) || items[0]}
+                title={tab === "艺术家" ? artistTitle(k) : groupTitle(items[0])}
+                meta={[
+                  tab === "专辑"
+                    ? [albumArtistLabel(items[0]), groupYear(items)]
                         .filter(Boolean)
                         .join(" · ")
+                    : tab === "待整理"
+                      ? [
+                          items.some((t) => !t.album) &&
+                          (items[0].album || albumFolderName(items[0]))
+                            ? tr("未归档专辑")
+                            : "",
+                          items.some((t) => !(t.artist || t.albumArtist))
+                            ? tr("未知艺术家")
+                            : albumArtistLabel(items[0]),
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")
+                      : "",
+                  tab === "艺术家"
+                    ? tr("{0} 张专辑", new Set(items.map((t) => t.group)).size)
                     : "",
-                tab === "艺术家"
-                  ? tr("{0} 张专辑", new Set(items.map((t) => t.group)).size)
-                  : "",
-                tr("{0} 首", items.length),
-              ]
-                .filter(Boolean)
-                .join(" · ")}
-              onOpen={() => {
-                openGroup(k);
-              }}
-              menu={
-                tab === "专辑" || tab === "待整理"
-                  ? albumMenu(k, items)
-                  : tab === "艺术家" && k !== "\0" && !isVariousArtists(k)
-                    ? artistMenu(k, items)
-                    : undefined
-              }
-            />
-          ))}
+                  tr("{0} 首", items.length),
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
+                onOpen={() => {
+                  openGroup(k);
+                }}
+                menu={
+                  tab === "专辑" || tab === "待整理"
+                    ? albumMenu(k, items)
+                    : tab === "艺术家" && k !== "\0" && !isVariousArtists(k)
+                      ? artistMenu(k, items)
+                      : undefined
+                }
+              />
+            );
+          })}
         </div>
       ) : rows.length > 0 ? (
         <>
@@ -1715,6 +1806,15 @@ function MusicLibraryView({ route }: { route: MusicLocation }) {
                 router.replace(artistPath(nextArtist));
               }
             }
+          }}
+        />
+      )}
+      {editingArtistPhoto && (
+        <ArtistPhotoDialog
+          artist={editingArtistPhoto}
+          close={(message) => {
+            setEditingArtistPhoto(null);
+            if (message) setSaved(message);
           }}
         />
       )}

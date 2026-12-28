@@ -1,9 +1,13 @@
 package http
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"image"
+	"image/png"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -109,6 +113,112 @@ func mockScraperClient(handler http.HandlerFunc) *http.Client {
 			return w.Result(), nil
 		}),
 	}
+}
+
+func TestMusicArtistPhotoCachesMissingPhoto(t *testing.T) {
+	database, err := db.Initialize(":memory:")
+	require.NoError(t, err)
+	t.Cleanup(func() { database.Close() })
+	s := music.New(t.TempDir(), database)
+	queries := 0
+	client := mockScraperClient(func(w http.ResponseWriter, r *http.Request) {
+		queries++
+		require.Equal(t, "/artist", r.URL.Path)
+		w.Write([]byte(`{"artists":[]}`))
+	})
+	reg := scraper.NewRegistry()
+	require.NoError(t, reg.Register(musicbrainz.New(musicbrainz.Options{BaseURL: "https://mock.mb", HTTPClient: client})))
+	s.SetScrapers(reg)
+	api := NewMusicAPI(s, database.Music())
+	for _, name := range []string{"Artist", "Artist", "Various+Artists"} {
+		w := httptest.NewRecorder()
+		api.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/artist-photo?name="+name, nil))
+		require.Equal(t, http.StatusOK, w.Code)
+		require.JSONEq(t, "null", w.Body.String())
+	}
+	require.Equal(t, 1, queries)
+}
+
+func TestMusicArtistPhotoStoresUploadsAndDownloadsLocally(t *testing.T) {
+	database, err := db.Initialize(t.TempDir())
+	require.NoError(t, err)
+	t.Cleanup(func() { database.Close() })
+	const mbid = "907cf35c-7630-4c08-8176-2d52a0ddb3f1"
+	var remote, manual bytes.Buffer
+	require.NoError(t, png.Encode(&remote, image.NewRGBA(image.Rect(0, 0, 1, 1))))
+	require.NoError(t, png.Encode(&manual, image.NewRGBA(image.Rect(0, 0, 2, 2))))
+	downloads := 0
+	client := mockScraperClient(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Host {
+		case "mock.mb":
+			require.Equal(t, "/artist/"+mbid, r.URL.Path)
+			io.WriteString(w, `{"relations":[{"type":"wikidata","url":{"resource":"https://www.wikidata.org/wiki/Q42"}}]}`)
+		case "www.wikidata.org":
+			io.WriteString(w, `{"claims":{"P18":[{"rank":"normal","mainsnak":{"datavalue":{"value":"Example.png"}}}]}}`)
+		case "commons.wikimedia.org":
+			io.WriteString(w, `{"query":{"pages":[{"imageinfo":[{
+				"thumburl":"https://upload.wikimedia.org/thumb.png",
+				"descriptionurl":"https://commons.wikimedia.org/wiki/File:Example.png",
+				"extmetadata":{"Artist":{"value":"Example Author"},"License":{"value":"cc-by-sa-4.0"},"LicenseShortName":{"value":"CC BY-SA 4.0"}}
+			}]}]}}`)
+		case "upload.wikimedia.org":
+			downloads++
+			w.Write(remote.Bytes())
+		default:
+			t.Fatalf("unexpected network request: %s", r.URL)
+		}
+	})
+	root := t.TempDir()
+	s := music.New(root, database)
+	reg := scraper.NewRegistry()
+	require.NoError(t, reg.Register(musicbrainz.New(musicbrainz.Options{BaseURL: "https://mock.mb", HTTPClient: client})))
+	s.SetScrapers(reg)
+	api := NewMusicAPI(s, database.Music())
+	request := func(method, path string, body []byte, status int) *httptest.ResponseRecorder {
+		t.Helper()
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest(method, path, bytes.NewReader(body))
+		api.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), accountContextKey{}, 1)))
+		require.Equal(t, status, w.Code, w.Body.String())
+		return w
+	}
+	readPhoto := func(w *httptest.ResponseRecorder) music.ArtistPhotoView {
+		t.Helper()
+		var photo music.ArtistPhotoView
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &photo))
+		return photo
+	}
+	imagePath := func(photo music.ArtistPhotoView) string {
+		t.Helper()
+		require.True(t, strings.HasPrefix(photo.URL, "/api/music/artist-photo/image?"), photo.URL)
+		return strings.TrimPrefix(photo.URL, "/api/music")
+	}
+	const path = "/artist-photo?name=Artist"
+	online := readPhoto(request("GET", path+"&mbid="+mbid, nil, 200))
+	require.False(t, online.Manual)
+	require.Equal(t, "https://creativecommons.org/licenses/by-sa/4.0/", online.LicenseURL)
+	require.Equal(t, "Example Author · CC BY-SA 4.0", online.Credit)
+	w := request("GET", imagePath(online), nil, 200)
+	require.Equal(t, "image/png", w.Header().Get("Content-Type"))
+	require.Equal(t, remote.Bytes(), w.Body.Bytes())
+	custom := readPhoto(request("PUT", path, manual.Bytes(), 200))
+	require.True(t, custom.Manual)
+	request("PUT", path, []byte("invalid image"), 422)
+
+	// A new service can read both stored images without a configured network provider.
+	s = music.New(root, database)
+	s.SetScrapers(nil)
+	api = NewMusicAPI(s, database.Music())
+	require.Equal(t, custom, readPhoto(request("GET", path+"&mbid="+mbid, nil, 200)))
+	require.Equal(t, manual.Bytes(), request("GET", imagePath(custom), nil, 200).Body.Bytes())
+	_, err = s.MergeArtists(t.Context(), 1, music.MergeArtistsRequest{CanonicalName: "Renamed", Aliases: []string{"Artist"}})
+	require.NoError(t, err)
+	require.Equal(t, custom, readPhoto(request("GET", "/artist-photo?name=Renamed&manual=1", nil, 200)))
+	request("DELETE", "/artist-photo?name=Renamed", nil, 200)
+	require.Equal(t, online, readPhoto(request("GET", path+"&mbid="+mbid, nil, 200)))
+	require.Equal(t, remote.Bytes(), request("GET", imagePath(online), nil, 200).Body.Bytes())
+	request("GET", imagePath(custom), nil, 404)
+	require.Equal(t, 1, downloads)
 }
 
 func TestMusicScrapeEndpoints(t *testing.T) {

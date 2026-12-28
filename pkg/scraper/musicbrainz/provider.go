@@ -449,22 +449,13 @@ func (p *Provider) SearchArtist(ctx context.Context, name string) (*scraper.Arti
 	if name == "" {
 		return nil, scraper.ErrNotFound
 	}
-	params := url.Values{}
-	params.Set("query", fmt.Sprintf(`artist:"%s"`, escapeLucene(name)))
-	params.Set("limit", "5")
-	params.Set("fmt", "json")
-	var resp struct {
-		Artists []mbArtistDetail `json:"artists"`
-	}
-	if err := p.getJSON(ctx, "/artist", params, &resp); err != nil {
+	artists, err := p.searchArtists(ctx, fmt.Sprintf(`artist:"%s"`, escapeLucene(name)), "5")
+	if err != nil {
 		return nil, err
-	}
-	if len(resp.Artists) == 0 {
-		return nil, scraper.ErrNotFound
 	}
 	best := -1
 	bestScore := -1
-	for i, a := range resp.Artists {
+	for i, a := range artists {
 		if a.Score < 90 {
 			continue
 		}
@@ -480,7 +471,16 @@ func (p *Provider) SearchArtist(ctx context.Context, name string) (*scraper.Arti
 	if best < 0 {
 		return nil, scraper.ErrNotFound
 	}
-	return p.LookupArtist(ctx, resp.Artists[best].ID)
+	return p.LookupArtist(ctx, artists[best].ID)
+}
+
+func (p *Provider) searchArtists(ctx context.Context, query, limit string) ([]mbArtistDetail, error) {
+	params := url.Values{"query": {query}, "limit": {limit}, "fmt": {"json"}}
+	var resp struct {
+		Artists []mbArtistDetail `json:"artists"`
+	}
+	err := p.getJSON(ctx, "/artist", params, &resp)
+	return resp.Artists, err
 }
 
 func (p *Provider) waitTurn(ctx context.Context) error {
@@ -516,12 +516,18 @@ func (p *Provider) getJSON(ctx context.Context, endpoint string, params url.Valu
 		return err
 	}
 	p.mu.Lock()
-	ua := p.userAgent
 	base := p.baseURL
+	p.mu.Unlock()
+	return p.getJSONAt(ctx, base+endpoint, params, dst)
+}
+
+func (p *Provider) getJSONAt(ctx context.Context, endpoint string, params url.Values, dst any) error {
+	p.mu.Lock()
+	ua := p.userAgent
 	client := p.client
 	p.mu.Unlock()
 
-	reqURL := base + endpoint
+	reqURL := endpoint
 	if len(params) > 0 {
 		reqURL += "?" + params.Encode()
 	}

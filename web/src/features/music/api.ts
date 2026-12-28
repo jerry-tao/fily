@@ -215,6 +215,28 @@ export function coverUrl(track: Track, refresh = false) {
   return "/api/music/cover?id=" + id + (refresh ? "&refresh=1" : "");
 }
 
+type ArtistPhoto = { url: string; manual: boolean; sourceUrl?: string; credit?: string; licenseUrl?: string };
+
+export function artistPhotoQuery(name: string, mbid?: string, manualOnly = false) {
+  const params = new URLSearchParams({ name });
+  if (mbid) params.set("mbid", mbid);
+  if (manualOnly) params.set("manual", "1");
+  return queryOptions({
+    queryKey: ["music", "artist-photo", name, mbid, manualOnly],
+    queryFn: ({ signal }) => request<ArtistPhoto | null>("/api/music/artist-photo?" + params, { signal }),
+    staleTime: manualOnly ? 0 : 5 * 60_000,
+    gcTime: 30 * 60_000,
+    retry: false,
+  });
+}
+
+export async function setArtistPhoto(name: string, file: File | null): Promise<ArtistPhoto | null> {
+  const url = "/api/music/artist-photo?" + new URLSearchParams({ name });
+  if (file) return request<ArtistPhoto>(url, { method: "PUT", body: file });
+  await request(url, { method: "DELETE" });
+  return null;
+}
+
 export function playlistId() {
   return Array.from(crypto.getRandomValues(new Uint32Array(4)), (n) =>
     n.toString(16).padStart(8, "0"),

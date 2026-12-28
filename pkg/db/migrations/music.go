@@ -96,3 +96,20 @@ func init() {
 		return err
 	})
 }
+
+func init() {
+	AddMigrations(2026122802, func(db *sql.DB) error {
+		_, err := db.Exec(`CREATE TABLE IF NOT EXISTS music_artist_photos (
+ id INTEGER PRIMARY KEY AUTOINCREMENT,
+ kind TEXT NOT NULL CHECK(kind IN ('manual','commons')),
+ artist_key TEXT NOT NULL COLLATE NOCASE,
+ version TEXT NOT NULL,
+ mime TEXT NOT NULL,
+ image BLOB NOT NULL,
+ source_url TEXT NOT NULL,
+ credit TEXT NOT NULL,
+ license_url TEXT NOT NULL,
+ UNIQUE(kind,artist_key));`)
+		return err
+	})
+}

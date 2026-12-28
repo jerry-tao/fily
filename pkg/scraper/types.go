@@ -302,3 +302,16 @@ type ArtistLookupProvider interface {
 	LookupArtist(ctx context.Context, id string) (*ArtistInfo, error)
 	SearchArtist(ctx context.Context, name string) (*ArtistInfo, error)
 }
+
+// ArtistPhoto identifies the thumbnail and its original source and credit.
+type ArtistPhoto struct {
+	URL        string
+	SourceURL  string
+	Credit     string
+	LicenseURL string
+}
+
+type ArtistPhotoProvider interface {
+	LookupArtistPhoto(ctx context.Context, name, id string) (*ArtistPhoto, error)
+	DownloadArtistPhoto(ctx context.Context, photo *ArtistPhoto) ([]byte, error)
+}
