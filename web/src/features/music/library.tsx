@@ -68,6 +68,41 @@ function Artwork({ t }: { t: Track }) {
     </div>
   );
 }
+function AlbumCard({
+  cover,
+  title,
+  meta,
+  onOpen,
+  onEdit,
+}: {
+  cover: Track;
+  title: string;
+  meta: string;
+  onOpen: () => void;
+  onEdit?: () => void;
+}) {
+  const tr = useTranslation();
+  return (
+    <div className="album-card">
+      <button type="button" className="album-card-main" onClick={onOpen}>
+        <Artwork t={cover} />
+        <strong>{title}</strong>
+        <small>{meta}</small>
+      </button>
+      {onEdit && (
+        <button
+          type="button"
+          className="icon-btn album-card-edit"
+          aria-label={`${tr("编辑专辑信息")} · ${title}`}
+          title={tr("编辑专辑信息")}
+          onClick={onEdit}
+        >
+          <MoreHorizontal size={18} />
+        </button>
+      )}
+    </div>
+  );
+}
 const tabs = ["专辑", "艺术家", "歌曲", "文件夹", "歌单", "待整理"] as const;
 type Tab = (typeof tabs)[number];
 type AlbumSort =
@@ -730,7 +765,7 @@ function MusicLibraryView({
       rows.length > 0) ||
     (inArtistAlbum &&
       selectedArtistAlbum.tracks.length ===
-        songs.filter((t) => t.group === selectedArtistAlbum.key).length);
+        filtered.filter((t) => t.group === selectedArtistAlbum.key).length);
   function favorite(id: string) {
     coll.save((c) => {
       const f = c.favorites || [];
@@ -752,6 +787,10 @@ function MusicLibraryView({
     setEditing({ items, album });
     setMenu(null);
     setSaved("");
+  }
+  function editAlbum(key: string, fallback: Track[]) {
+    const albumTracks = songs.filter((t) => t.group === key);
+    edit(albumTracks.length > 0 ? albumTracks : fallback, true);
   }
   function playRow(i: number) {
     const playable = rows.slice(0, i).filter((t) => t && !t.offline).length;
@@ -1086,46 +1125,45 @@ function MusicLibraryView({
       ) : showingGroups && sortedGroups.length > 0 ? (
         <div className="album-grid">
           {sortedGroups.map(([k, items]) => (
-            <button
-              className="album-card"
+            <AlbumCard
               key={k}
-              onClick={() => {
+              cover={items.find((t) => t.coverId || t.cover) || items[0]}
+              title={groupTitle(items[0])}
+              meta={[
+                tab === "专辑"
+                  ? [items[0].albumArtist, groupYear(items)]
+                      .filter(Boolean)
+                      .join(" · ")
+                  : tab === "待整理"
+                    ? [
+                        items.some((t) => !t.album) &&
+                        (items[0].album || albumFolderName(items[0]))
+                          ? tr("未归档专辑")
+                          : "",
+                        items.some((t) => !(t.artist || t.albumArtist))
+                          ? tr("未知艺术家")
+                          : items[0].albumArtist,
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")
+                    : "",
+                tab === "艺术家"
+                  ? tr("{0} 张专辑", new Set(items.map((t) => t.group)).size)
+                  : "",
+                tr("{0} 首", items.length),
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+              onOpen={() => {
                 setGroup(k);
                 setArtistAlbum(null);
               }}
-            >
-              <Artwork
-                t={items.find((t) => t.coverId || t.cover) || items[0]}
-              />
-              <strong>{groupTitle(items[0])}</strong>
-              <small>
-                {[
-                  tab === "专辑"
-                    ? [items[0].albumArtist, groupYear(items)]
-                        .filter(Boolean)
-                        .join(" · ")
-                    : tab === "待整理"
-                      ? [
-                          items.some((t) => !t.album) &&
-                          (items[0].album || albumFolderName(items[0]))
-                            ? tr("未归档专辑")
-                            : "",
-                          items.some((t) => !(t.artist || t.albumArtist))
-                            ? tr("未知艺术家")
-                            : items[0].albumArtist,
-                        ]
-                          .filter(Boolean)
-                          .join(" · ")
-                      : "",
-                  tab === "艺术家"
-                    ? tr("{0} 张专辑", new Set(items.map((t) => t.group)).size)
-                    : "",
-                  tr("{0} 首", items.length),
-                ]
-                  .filter(Boolean)
-                  .join(" · ")}
-              </small>
-            </button>
+              onEdit={
+                tab === "专辑" || tab === "待整理"
+                  ? () => editAlbum(k, items)
+                  : undefined
+              }
+            />
           ))}
         </div>
       ) : rows.length > 0 ? (
@@ -1135,15 +1173,14 @@ function MusicLibraryView({
               <h3 className="music-section-title">{tr("专辑")}</h3>
               <div className="album-grid">
                 {artistAlbums.map((a) => (
-                  <button
-                    className="album-card"
+                  <AlbumCard
                     key={a.key}
-                    onClick={() => setArtistAlbum(a.key)}
-                  >
-                    <Artwork t={a.cover} />
-                    <strong>{a.title}</strong>
-                    <small>{tr("{0} 首", a.tracks.length)}</small>
-                  </button>
+                    cover={a.cover}
+                    title={a.title}
+                    meta={tr("{0} 首", a.tracks.length)}
+                    onOpen={() => setArtistAlbum(a.key)}
+                    onEdit={() => editAlbum(a.key, a.tracks)}
+                  />
                 ))}
               </div>
               <h3 className="music-section-title">{tr("歌曲")}</h3>
@@ -1159,6 +1196,19 @@ function MusicLibraryView({
                       onClick={() => setArtistAlbum(t.group)}
                     >
                       {t.album || tr("未归档专辑")}
+                    </button>
+                    <button
+                      type="button"
+                      className="icon-btn album-group-edit"
+                      aria-label={
+                        tr("编辑专辑信息") +
+                        " · " +
+                        (t.album || tr("未归档专辑"))
+                      }
+                      title={tr("编辑专辑信息")}
+                      onClick={() => editAlbum(t.group, [t])}
+                    >
+                      <MoreHorizontal size={16} />
                     </button>
                   </h4>
                 ) : null}

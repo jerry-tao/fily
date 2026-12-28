@@ -82,10 +82,13 @@
   margin-top: 6px;
 }
 .album-group-header {
+  display: flex;
+  align-items: center;
+  gap: 4px;
   margin: 18px 0 4px;
   font-size: 14px;
 }
-.album-group-header button {
+.album-group-header > button {
   border: 0;
   background: transparent;
   padding: 0;
@@ -94,8 +97,17 @@
   text-align: left;
   overflow-wrap: anywhere;
 }
-.album-group-header button:hover {
+.album-group-header > button:hover {
   text-decoration: underline;
+}
+.album-group-header .album-group-edit {
+  width: 26px;
+  height: 26px;
+  color: var(--muted);
+}
+.album-group-header .album-group-edit:hover {
+  color: var(--green);
+  background: var(--pale);
 }
 .album-grid {
   display: grid;
@@ -103,6 +115,7 @@
   gap: 24px 16px;
 }
 .album-card,
+.album-card-main,
 .track-link,
 .queue-name {
   text-align: left;
@@ -112,7 +125,28 @@
   color: inherit;
 }
 .album-card {
+  position: relative;
   min-width: 0;
+}
+.album-card-main {
+  display: block;
+  width: 100%;
+}
+.icon-btn.album-card-edit {
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: rgba(252, 253, 251, 0.9);
+  color: var(--ink);
+  box-shadow: 0 1px 5px rgba(25, 45, 37, 0.2);
+  backdrop-filter: blur(6px);
+}
+.icon-btn.album-card-edit:hover {
+  background: #fff;
+  color: var(--green);
 }
 .album-card strong,
 .album-card small {
