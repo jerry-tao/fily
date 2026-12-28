@@ -80,11 +80,13 @@ var (
 
 func (p *Provider) Info() scraper.ProviderInfo {
 	return scraper.ProviderInfo{
+		Website:      "https://www.apple.com/itunes/",
+		ArtworkHosts: []string{"mzstatic.com"},
 		ID:           ProviderID,
 		Name:         "iTunes",
 		Description:  "Apple iTunes 音乐搜索（免 Key，欧美与华语曲库覆盖全面，含高清封面）",
 		Kinds:        []scraper.Kind{scraper.KindTrack, scraper.KindAlbum},
-		Capabilities: []scraper.Capability{scraper.CapMetadata},
+		Capabilities: []scraper.Capability{scraper.CapMetadata, scraper.CapArtwork},
 		AuthRequired: false,
 		ConfigFields: []scraper.ConfigField{
 			{

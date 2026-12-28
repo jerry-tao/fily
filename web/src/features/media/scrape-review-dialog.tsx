@@ -18,6 +18,7 @@ import {
 import { Dialog, Loading, QueryError } from "@/components/workspace";
 import "@/components/scrape-review.css";
 import { useTranslation } from "@/i18n/provider";
+import { scrapeArtworkPreview } from "@/lib/scrape-artwork";
 import {
   asset,
   confirmMediaScrapeCandidate,
@@ -37,11 +38,12 @@ const PAGE_SIZE = 50;
 
 function SafeMediaThumb({ src }: { src?: string }) {
   const [broken, setBroken] = useState(false);
+  const preview = scrapeArtworkPreview(src);
   return (
     <div className="scrape-review-thumb is-poster">
-      {src && !broken ? (
+      {preview && !broken ? (
         // eslint-disable-next-line @next/next/no-img-element
-        <img src={src} alt="" loading="lazy" onError={() => setBroken(true)} />
+        <img src={preview} alt="" loading="lazy" onError={() => setBroken(true)} />
       ) : (
         <Film size={18} />
       )}

@@ -377,6 +377,12 @@ func (s *Service) autoScrapeLoop(ctx context.Context) {
 	}
 }
 
+func (s *Service) hasMusicSearcher() bool {
+	reg := s.scraperRegistry()
+	return len(reg.Searchers(scraper.KindAlbum, nil)) != 0 ||
+		len(reg.Searchers(scraper.KindTrack, nil)) != 0
+}
+
 func (s *Service) runAutoScrapePass(ctx context.Context) {
 	s.autoMu.Lock()
 	enabled := s.autoScrape
@@ -396,8 +402,7 @@ func (s *Service) runAutoScrapePass(ctx context.Context) {
 		s.autoMu.Unlock()
 	}()
 
-	if len(s.scraperRegistry().Searchers(scraper.KindAlbum, nil)) == 0 &&
-		len(s.scraperRegistry().Searchers(scraper.KindTrack, nil)) == 0 {
+	if !s.hasMusicSearcher() {
 		return
 	}
 
@@ -534,15 +539,6 @@ func (s *Service) autoScrapeAlbum(ctx context.Context, unit albumScrapeUnit, fp 
 		s.recordMusicScrapeFailure(ctx, unit.rep.ID, fp, prevAttempts, err.Error())
 		return ScrapeStatusFailed
 	}
-	if len(searchRes.Candidates) == 0 && len(searchRes.Errors) > 0 {
-		var firstErr string
-		for _, msg := range searchRes.Errors {
-			firstErr = msg
-			break
-		}
-		s.recordMusicScrapeFailure(ctx, unit.rep.ID, fp, prevAttempts, firstErr)
-		return ScrapeStatusFailed
-	}
 
 	outcome := scraper.ScoreMusicCandidates(albumTitle, unit.artist, "", searchRes.Candidates)
 	switch outcome.Decision {
@@ -580,15 +576,6 @@ func (s *Service) autoScrapeTrack(ctx context.Context, tr Track, fp string, prev
 	})
 	if err != nil {
 		s.recordMusicScrapeFailure(ctx, tr.ID, fp, prevAttempts, err.Error())
-		return ScrapeStatusFailed
-	}
-	if len(searchRes.Candidates) == 0 && len(searchRes.Errors) > 0 {
-		var firstErr string
-		for _, msg := range searchRes.Errors {
-			firstErr = msg
-			break
-		}
-		s.recordMusicScrapeFailure(ctx, tr.ID, fp, prevAttempts, firstErr)
 		return ScrapeStatusFailed
 	}
 
@@ -1121,6 +1108,9 @@ func (s *Service) ScrapeQueueDetail(ctx context.Context, trackID string) (Scrape
 
 // TriggerAutoScrape kicks off an incremental ("missing"), "failed", or full "retry" pass.
 func (s *Service) TriggerAutoScrape(ctx context.Context, mode string) error {
+	if !s.hasMusicSearcher() {
+		return scraper.ErrNoAvailableProvider
+	}
 	switch strings.ToLower(strings.TrimSpace(mode)) {
 	case "retry":
 		if err := s.store.ClearRetryableScrapeStates(ctx); err != nil {

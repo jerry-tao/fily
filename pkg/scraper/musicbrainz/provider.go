@@ -76,11 +76,13 @@ var (
 
 func (p *Provider) Info() scraper.ProviderInfo {
 	return scraper.ProviderInfo{
+		Website:      "https://musicbrainz.org/",
+		ArtworkHosts: []string{"coverartarchive.org", "archive.org"},
 		ID:           ProviderID,
 		Name:         "MusicBrainz",
 		Description:  "开源音乐元数据库（曲目、专辑、发行信息与 Cover Art Archive 封面）",
 		Kinds:        []scraper.Kind{scraper.KindTrack, scraper.KindAlbum},
-		Capabilities: []scraper.Capability{scraper.CapMetadata},
+		Capabilities: []scraper.Capability{scraper.CapMetadata, scraper.CapArtwork},
 		AuthRequired: false,
 		ConfigFields: []scraper.ConfigField{
 			{

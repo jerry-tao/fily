@@ -68,6 +68,7 @@ var (
 
 func (p *Provider) Info() scraper.ProviderInfo {
 	return scraper.ProviderInfo{
+		Website:      "https://lrclib.net/",
 		ID:           ProviderID,
 		Name:         "LRCLIB",
 		Description:  "开源免费歌词库，支持时间轴同步歌词（.lrc）与纯文本歌词",

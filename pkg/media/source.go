@@ -49,6 +49,7 @@ type Service struct {
 	wake      chan struct{}
 	cancel    context.CancelFunc
 	done      chan struct{}
+
 	autoScrape   bool
 	autoLanguage string
 	autoForced   bool
@@ -58,18 +59,24 @@ type Service struct {
 	autoDone     chan struct{}
 }
 
-func New(root string, buckets db.Database, requestBucketIndex func(int) error) (*Service, error) {
+func New(root string, buckets db.Database, requestBucketIndex func(int) error, registries ...*scraper.Registry) (*Service, error) {
 	catalog, err := openCatalog(root)
 	if err != nil {
 		return nil, err
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	reg := scraper.NewRegistry()
-	_ = reg.Register(tmdb.New())
-	_ = reg.Register(tvmaze.New())
+	var reg *scraper.Registry
+	if len(registries) != 0 {
+		reg = registries[0]
+	}
+	if reg == nil {
+		reg = scraper.NewRegistry()
+		_ = reg.Register(tmdb.New())
+		_ = reg.Register(tvmaze.New())
+	}
 	s := &Service{
 		dataRoot: root, db: catalog, buckets: buckets, requestBucketIndex: requestBucketIndex,
-		scrapers: reg,
+		scrapers:  reg,
 		snapshots: make(map[int]directorySnapshot), pending: make(map[int]map[string]bool),
 		posterSlots: make(chan struct{}, 2), wake: make(chan struct{}, 1), cancel: cancel, done: make(chan struct{}),
 		autoScrape: true, autoLanguage: "zh-CN", autoPace: 300 * time.Millisecond,

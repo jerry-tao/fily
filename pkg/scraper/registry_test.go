@@ -3,6 +3,7 @@ package scraper
 import (
 	"context"
 	"errors"
+	"net/url"
 	"testing"
 	"time"
 )
@@ -119,6 +120,51 @@ func TestRegistryRegisterAndResolve(t *testing.T) {
 	}
 }
 
+func TestDisabledProvider(t *testing.T) {
+	reg := NewRegistry()
+	provider := &stubVideoProvider{info: ProviderInfo{
+		ID: "tmdb", Kinds: []Kind{KindMovie}, Capabilities: []Capability{CapMetadata},
+		ArtworkHosts: []string{"image.tmdb.org"},
+	}}
+	if err := reg.Register(provider); err != nil {
+		t.Fatal(err)
+	}
+	imageURL, err := url.Parse("https://image.tmdb.org/t/p/poster.jpg")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	reg.SetDisabled([]string{"tmdb"})
+	if all := reg.List(); len(all) != 1 || !all[0].Disabled {
+		t.Fatalf("expected the disabled provider to remain visible: %+v", all)
+	}
+	if _, err := reg.Get("tmdb"); !errors.Is(err, ErrProviderDisabled) {
+		t.Fatalf("direct lookup of disabled provider: %v", err)
+	}
+	if got := reg.Searchers(KindMovie, []string{"tmdb"}); len(got) != 0 {
+		t.Fatalf("explicit search selected a disabled provider: %+v", got)
+	}
+	if err := reg.Configure("tmdb", Config{"apiKey": "test-key"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, preview := range []bool{true, false} {
+		if err := reg.CheckArtworkURL(imageURL, preview); !errors.Is(err, ErrProviderDisabled) {
+			t.Fatalf("disabled provider artwork, preview=%t: %v", preview, err)
+		}
+	}
+	reg.SetDisabled(nil)
+	if got := reg.Searchers(KindMovie, nil); len(got) != 1 {
+		t.Fatalf("expected the re-enabled provider to be available: %+v", got)
+	}
+	if err := reg.CheckArtworkURL(imageURL, true); err != nil {
+		t.Fatal(err)
+	}
+	imageURL.Host = "image.tmdb.org.example.test"
+	if err := reg.CheckArtworkURL(imageURL, true); err == nil {
+		t.Fatal("preview accepted an unregistered artwork host")
+	}
+}
+
 func TestHelpersAndErrors(t *testing.T) {
 	ids := ExternalIDs{"TMDB": " 12345 "}
 	if got := ids.Get("tmdb"); got != "12345" {
@@ -134,5 +180,50 @@ func TestHelpersAndErrors(t *testing.T) {
 	rlErr := &RateLimitError{ProviderID: "musicbrainz", RetryAfter: 2 * time.Second}
 	if !errors.Is(rlErr, ErrRateLimited) {
 		t.Fatalf("RateLimitError should match ErrRateLimited")
+	}
+}
+
+func TestSearchFirstTriesProvidersInOrder(t *testing.T) {
+	reg := NewRegistry()
+	for _, id := range []string{"a", "b", "c"} {
+		if err := reg.Register(&stubVideoProvider{info: ProviderInfo{
+			ID: id, Kinds: []Kind{KindMovie}, Capabilities: []Capability{CapMetadata},
+		}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	ctx := context.Background()
+	var calls []string
+	candidates, err := reg.SearchFirst(ctx, KindMovie, nil, func(p Searcher) ([]Candidate, error) {
+		id := p.Info().ID
+		calls = append(calls, id)
+		if id == "a" {
+			return nil, ErrNotConfigured
+		}
+		return []Candidate{{ProviderID: id}}, nil
+	})
+	if err != nil || len(candidates) != 1 || candidates[0].ProviderID != "b" {
+		t.Fatalf("expected results from b: %+v, %v", candidates, err)
+	}
+	if len(calls) != 2 || calls[0] != "a" || calls[1] != "b" {
+		t.Fatalf("unexpected provider order: %v", calls)
+	}
+
+	_, err = reg.SearchFirst(ctx, KindMovie, nil, func(Searcher) ([]Candidate, error) {
+		return nil, ErrRateLimited
+	})
+	if !errors.Is(err, ErrNoAvailableProvider) {
+		t.Fatalf("expected unavailable when every provider fails, got %v", err)
+	}
+
+	candidates, err = reg.SearchFirst(ctx, KindMovie, nil, func(p Searcher) ([]Candidate, error) {
+		if p.Info().ID == "a" {
+			return nil, ErrNotFound
+		}
+		return nil, ErrRateLimited
+	})
+	if err != nil || len(candidates) != 0 {
+		t.Fatalf("expected no matches when an available provider answers: %+v, %v", candidates, err)
 	}
 }

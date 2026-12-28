@@ -115,6 +115,17 @@ func NewMediaAPIWithTickets(s *media.Service, indexing func(int) bool, tickets *
 	m.HandleFunc("GET /scrape/providers", func(w http.ResponseWriter, r *http.Request) {
 		mediaResult(w, s.ScraperProviders(), nil)
 	})
+	m.HandleFunc("GET /scrape/artwork", func(w http.ResponseWriter, r *http.Request) {
+		raw, err := s.PreviewScrapeArtwork(r.Context(), r.URL.Query().Get("url"))
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", http.DetectContentType(raw))
+		w.Header().Set("Cache-Control", "private, no-store")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		_, _ = w.Write(raw)
+	})
 	m.HandleFunc("GET /scrape/queue", func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
 		limit, _ := strconv.Atoi(q.Get("limit"))
@@ -515,7 +526,7 @@ func mediaResult(w http.ResponseWriter, value any, err error) {
 		code = 404
 	case errors.Is(err, os.ErrPermission):
 		code = 403
-	case errors.Is(err, media.ErrOffline), errors.Is(err, media.ErrTranscodeUnavailable):
+	case errors.Is(err, media.ErrOffline), errors.Is(err, media.ErrTranscodeUnavailable), errors.Is(err, scraper.ErrNoAvailableProvider):
 		code = 503
 	}
 	jsonResponse(code, Error{Code: code, Err: err.Error()}, w)

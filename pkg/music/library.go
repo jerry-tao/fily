@@ -53,11 +53,7 @@ type Service struct {
 
 func New(root string, database db.Database) *Service {
 	reg := scraper.NewRegistry()
-	mb := musicbrainz.New()
-	_ = reg.Register(itunes.New())
-	_ = reg.Register(mb)
-	_ = reg.Register(wikimedia.New(mb.ResolveArtistWikidata))
-	_ = reg.Register(lrclib.New())
+	RegisterScrapers(reg)
 	return &Service{
 		database: database, store: database.Music(),
 		cache: newCache(filepath.Join(root, "cache", "music")),
@@ -68,6 +64,20 @@ func New(root string, database db.Database) *Service {
 		autoWake:   make(chan struct{}, 1),
 		autoDone:   make(chan struct{}),
 	}
+}
+
+// RegisterScrapers adds the built-in music sources to a registry.
+func RegisterScrapers(reg *scraper.Registry) {
+	mb := musicbrainz.New()
+	_ = reg.Register(itunes.New())
+	_ = reg.Register(mb)
+	_ = reg.Register(wikimedia.New(func(ctx context.Context, name, mbid string) (string, error) {
+		if _, err := reg.Get(musicbrainz.ProviderID); err != nil {
+			return "", err
+		}
+		return mb.ResolveArtistWikidata(ctx, name, mbid)
+	}))
+	_ = reg.Register(lrclib.New())
 }
 
 // SetScrapers replaces the scraper registry (useful for custom configuration or tests).

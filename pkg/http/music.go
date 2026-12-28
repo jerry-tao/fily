@@ -36,6 +36,8 @@ func musicResponse(w http.ResponseWriter, v any, err error) {
 		code = 415
 	case errors.Is(err, sql.ErrNoRows), errors.Is(err, os.ErrNotExist), errors.Is(err, scraper.ErrNotFound):
 		code = 404
+	case errors.Is(err, scraper.ErrNoAvailableProvider):
+		code = 503
 	case errors.Is(err, scraper.ErrRateLimited):
 		code = 429
 	case errors.Is(err, fs.ErrBucketOffline):

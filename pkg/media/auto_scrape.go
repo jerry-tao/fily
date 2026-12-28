@@ -376,16 +376,6 @@ func (s *Service) autoScrapeMovieOrShow(
 		s.recordAutoScrapeFailure(ctx, it.ID, fp, prevAttempts, err.Error())
 		return ScrapeStatusFailed, nil
 	}
-	if len(searchRes.Candidates) == 0 && len(searchRes.Errors) > 0 {
-		// Transient provider error (e.g. network / rate limit).
-		var firstErr string
-		for _, msg := range searchRes.Errors {
-			firstErr = msg
-			break
-		}
-		s.recordAutoScrapeFailure(ctx, it.ID, fp, prevAttempts, firstErr)
-		return ScrapeStatusFailed, nil
-	}
 
 	outcome := scraper.ScoreVideoCandidates(parsed.Title, parsed.AlternateTitle, parsed.Year, scraper.ExternalIDs(parsed.ExternalIDs), searchRes.Candidates)
 	switch outcome.Decision {
@@ -741,6 +731,9 @@ func (s *Service) ScrapeQueuePage(ctx context.Context, q ScrapeQueueQuery) (Scra
 
 // TriggerAutoScrape kicks off an incremental ("missing"), "failed", or full "retry" auto-scrape pass.
 func (s *Service) TriggerAutoScrape(ctx context.Context, mode string) error {
+	if !s.hasVideoSearcher() {
+		return scraper.ErrNoAvailableProvider
+	}
 	switch strings.ToLower(strings.TrimSpace(mode)) {
 	case "retry":
 		if _, err := s.db.ExecContext(ctx, `DELETE FROM scrape_state WHERE status IN ('failed','unmatched','ambiguous')`); err != nil {

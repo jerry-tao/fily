@@ -1,425 +1,386 @@
 "use client";
 
 import { useState } from "react";
+import Image from "next/image";
 import { queryOptions, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ExternalLink, Eye, EyeOff, Film, RotateCcw, Save } from "lucide-react";
+import { Activity, ExternalLink, Eye, EyeOff, Film, Globe, Music2, Save } from "lucide-react";
 import { Loading, PageHeading, QueryError } from "@/components/workspace";
-import { mediaScrapeProvidersQuery } from "@/features/media/api";
+import { mediaScrapeProvidersQuery, type ScraperProvider } from "@/features/media/api";
 import { useTranslation } from "@/i18n/provider";
+import type { Message } from "@/i18n/translate";
 import { jsonBody, request } from "@/lib/api-client";
 import { systemSettingsEndpoint, type SettingGroup } from "./s3-api";
+import "./scraper-settings.css";
 
-const TMDB_API_SETTINGS_URL = "https://www.themoviedb.org/settings/api";
-const TMDB_HOME_URL = "https://www.themoviedb.org/";
+const musicProvidersQuery = queryOptions({
+  queryKey: ["music", "scrape-providers"],
+  queryFn: ({ signal }) => request<ScraperProvider[]>("/api/music/scrape/providers", { signal }),
+});
 
-function TmdbLogo() {
-  return (
-    <svg
-      xmlns="http://www.w3.org/2000/svg"
-      viewBox="0 0 273.42 35.52"
-      height={16}
-      role="img"
-      aria-label="TMDB"
-      style={{ display: "block", width: "auto", flexShrink: 0 }}
-    >
-      <defs>
-        <linearGradient
-          id="tmdb-logo-gradient"
-          y1="17.76"
-          x2="273.42"
-          y2="17.76"
-          gradientUnits="userSpaceOnUse"
-        >
-          <stop offset="0" stopColor="#90cea1" />
-          <stop offset="0.56" stopColor="#3cbec9" />
-          <stop offset="1" stopColor="#00b3e5" />
-        </linearGradient>
-      </defs>
-      <path
-        fill="url(#tmdb-logo-gradient)"
-        d="M191.85,35.37h63.9A17.67,17.67,0,0,0,273.42,17.7h0A17.67,17.67,0,0,0,255.75,0h-63.9A17.67,17.67,0,0,0,174.18,17.7h0A17.67,17.67,0,0,0,191.85,35.37ZM10.1,35.42h7.8V6.92H28V0H0v6.9H10.1Zm28.1,0H46V8.25h.1L55.05,35.4h6L70.3,8.25h.1V35.4h7.8V0H66.45l-8.2,23.1h-.1L50,0H38.2ZM89.14.12h11.7a33.56,33.56,0,0,1,8.08,1,18.52,18.52,0,0,1,6.67,3.08,15.09,15.09,0,0,1,4.53,5.52,18.5,18.5,0,0,1,1.67,8.25,16.91,16.91,0,0,1-1.62,7.58,16.3,16.3,0,0,1-4.38,5.5,19.24,19.24,0,0,1-6.35,3.37,24.53,24.53,0,0,1-7.55,1.15H89.14Zm7.8,28.2h4a21.66,21.66,0,0,0,5-.55A10.58,10.58,0,0,0,110,26a8.73,8.73,0,0,0,2.68-3.35,11.9,11.9,0,0,0,1-5.08,9.87,9.87,0,0,0-1-4.52,9.17,9.17,0,0,0-2.63-3.18A11.61,11.61,0,0,0,106.22,8a17.06,17.06,0,0,0-4.68-.63h-4.6ZM133.09.12h13.2a32.87,32.87,0,0,1,4.63.33,12.66,12.66,0,0,1,4.17,1.3,7.94,7.94,0,0,1,3,2.72,8.34,8.34,0,0,1,1.15,4.65,7.48,7.48,0,0,1-1.67,5,9.13,9.13,0,0,1-4.43,2.82V17a10.28,10.28,0,0,1,3.18,1,8.51,8.51,0,0,1,2.45,1.85,7.79,7.79,0,0,1,1.57,2.62,9.16,9.16,0,0,1,.55,3.2,8.52,8.52,0,0,1-1.2,4.68,9.32,9.32,0,0,1-3.1,3A13.38,13.38,0,0,1,152.32,35a22.5,22.5,0,0,1-4.73.5h-14.5Zm7.8,14.15h5.65a7.65,7.65,0,0,0,1.78-.2,4.78,4.78,0,0,0,1.57-.65,3.43,3.43,0,0,0,1.13-1.2,3.63,3.63,0,0,0,.42-1.8A3.3,3.3,0,0,0,151,8.6a3.42,3.42,0,0,0-1.23-1.13A6.07,6.07,0,0,0,148,6.9a9.9,9.9,0,0,0-1.85-.18h-5.3Zm0,14.65h7a8.27,8.27,0,0,0,1.83-.2,4.67,4.67,0,0,0,1.67-.7,3.93,3.93,0,0,0,1.23-1.3,3.8,3.8,0,0,0,.47-1.95,3.16,3.16,0,0,0-.62-2,4,4,0,0,0-1.58-1.18,8.23,8.23,0,0,0-2-.55,15.12,15.12,0,0,0-2.05-.15h-5.9Z"
-      />
-    </svg>
-  );
-}
+const scraperSettingQuery = queryOptions({
+  queryKey: ["system-settings", "Scraper"],
+  queryFn: async ({ signal }) => {
+    const groups = await request<SettingGroup[]>(systemSettingsEndpoint, { signal });
+    const group = groups.find((entry) => entry.group === "Scraper");
+    if (!group) throw new Error("后端未注册刮削来源设置项，请确认服务端已更新。");
+    return group;
+  },
+});
 
-const TMDB_LANGUAGES = [
+const languages = [
   { value: "zh-CN", label: "简体中文 (zh-CN)" },
   { value: "zh-TW", label: "繁體中文 (zh-TW)" },
   { value: "en-US", label: "English (en-US)" },
   { value: "ja-JP", label: "日本語 (ja-JP)" },
 ];
 
-const scraperSettingQuery = queryOptions({
-  queryKey: ["system-settings", "Scraper"],
-  queryFn: async ({ signal }) => {
-    const groups = await request<SettingGroup[]>(systemSettingsEndpoint, { signal });
-    const group = groups.find((g) => g.group === "Scraper");
-    if (!group) {
-      throw new Error("后端未注册影视刮削设置项，请确认服务端已更新。");
-    }
-    const get = (key: string, fallback = "") =>
-      String(group.items.find((item) => item.key === key)?.value ?? fallback);
-    const getBool = (key: string, fallback = true) => {
-      const found = group.items.find((item) => item.key === key);
-      return found === undefined ? fallback : Boolean(found.value);
-    };
-    return {
-      tmdbApiKey: get("tmdb_api_key"),
-      tmdbLanguage: get("tmdb_language", "zh-CN") || "zh-CN",
-      autoScrapeMedia: getBool("auto_scrape_media", true),
-      autoScrapeMusic: getBool("auto_scrape_music", true),
-      raw: group,
-    };
-  },
-  staleTime: 0,
-});
+const musicGroups = [
+  { label: "专辑与曲目信息", capability: "metadata" },
+  { label: "歌词", capability: "lyrics" },
+  { label: "专辑封面", capability: "artwork", kind: "album" },
+  { label: "艺术家照片", capability: "artwork", kind: "artist" },
+] satisfies ProviderGroup[];
+
+const mediaGroups = [
+  { label: "电影与剧集信息", capability: "metadata" },
+  { label: "海报与剧照", capability: "artwork" },
+] satisfies ProviderGroup[];
+
+const icons: Record<string, string> = {
+  itunes: "itunes.ico",
+  musicbrainz: "musicbrainz.svg",
+  lrclib: "lrclib.ico",
+  wikimedia: "wikimedia.svg",
+  wikidata: "wikidata.svg",
+  coverartarchive: "coverartarchive.svg",
+  tmdb: "tmdb.svg",
+  tvmaze: "tvmaze.ico",
+};
+
+type ProviderGroup = { label: Message; capability: string; kind?: string };
+type SettingsValues = Record<string, string | boolean>;
+type ConnectivityResult = {
+  results: { id: string; name: string; ok: boolean; latencyMs: number; error?: string }[];
+};
+
+function Website({ id, url, name }: { id: string; url: string; name: string }) {
+  const icon = icons[id];
+  return (
+    <div className="provider-website">
+      <span className="provider-icon" aria-hidden>
+        {icon ? <Image src={`/providers/${icon}`} width={24} height={24} alt="" unoptimized /> : <Globe size={18} />}
+      </span>
+      <div className="provider-website-text">
+        <strong>{name}</strong>
+        {url && (
+          <a href={url} target="_blank" rel="noopener noreferrer">
+            {url.replace(/\/$/, "")} <ExternalLink size={12} aria-hidden />
+          </a>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function ProviderGroups({
+  groups,
+  providers,
+  disabledProviders,
+  onToggle,
+  busy,
+}: {
+  groups: ProviderGroup[];
+  providers: ScraperProvider[];
+  disabledProviders: Set<string>;
+  onToggle: (id: string) => void;
+  busy: boolean;
+}) {
+  const tr = useTranslation();
+  return groups.map((group) => {
+    const matches = providers.filter((provider) =>
+      provider.capabilities.includes(group.capability) && (!group.kind || provider.kinds.includes(group.kind)),
+    );
+    if (matches.length === 0) return null;
+    return (
+      <section className="provider-group" key={group.label}>
+        <h3>{tr(group.label)}</h3>
+        <ul>
+          {matches.map((provider) => {
+            const enabled = !disabledProviders.has(provider.id);
+            const coverArchive = group.kind === "album" && provider.id === "musicbrainz";
+            return (
+              <li className="provider-row" key={provider.id}>
+                <div className="provider-sites">
+                  {coverArchive ? (
+                    <>
+                      <Website id="coverartarchive" name="Cover Art Archive" url="https://coverartarchive.org/" />
+                      <small>{tr("由 {0} 的开关控制", provider.name)}</small>
+                    </>
+                  ) : (
+                    <Website id={provider.id} name={provider.name} url={provider.website ?? ""} />
+                  )}
+                  {provider.id === "wikimedia" && (
+                    <>
+                      <Website id="wikidata" name="Wikidata" url="https://www.wikidata.org/" />
+                      <small>{tr("查找艺术家照片需要启用 MusicBrainz。")}</small>
+                    </>
+                  )}
+                </div>
+                <label className="provider-toggle">
+                  <span>{enabled ? tr("已启用") : tr("已停用")}</span>
+                  <input
+                    type="checkbox"
+                    role="switch"
+                    aria-label={`${provider.name} · ${tr(group.label)}`}
+                    checked={enabled}
+                    onChange={() => onToggle(provider.id)}
+                    disabled={busy}
+                  />
+                </label>
+              </li>
+            );
+          })}
+        </ul>
+      </section>
+    );
+  });
+}
 
 function ScraperForm({
-  tmdbApiKey,
-  tmdbLanguage,
-  autoScrapeMedia: initialAutoMedia,
-  autoScrapeMusic: initialAutoMusic,
-  hasBuiltinKey,
-  keySource,
   raw,
+  music,
+  media,
 }: {
-  tmdbApiKey: string;
-  tmdbLanguage: string;
-  autoScrapeMedia: boolean;
-  autoScrapeMusic: boolean;
-  hasBuiltinKey: boolean;
-  keySource: "custom" | "builtin" | "none";
   raw: SettingGroup;
+  music: ScraperProvider[];
+  media: ScraperProvider[];
 }) {
   const tr = useTranslation();
   const client = useQueryClient();
-  const hasSavedCustomKey = tmdbApiKey.trim().length > 0;
-  const [useCustomKey, setUseCustomKey] = useState(
-    hasSavedCustomKey || !hasBuiltinKey,
-  );
-  const [apiKey, setApiKey] = useState(tmdbApiKey);
-  const [language, setLanguage] = useState(tmdbLanguage);
-  const [autoMedia, setAutoMedia] = useState(initialAutoMedia);
-  const [autoMusic, setAutoMusic] = useState(initialAutoMusic);
+  const initial = Object.fromEntries(raw.items.map(({ key, value }) => [key, value])) as SettingsValues;
+  const [edits, setEdits] = useState<SettingsValues>({});
+  const values = { ...initial, ...edits };
+  const [customKeyOverride, setCustomKeyOverride] = useState<boolean>();
+  const useCustomKey = customKeyOverride ?? Boolean(String(initial.tmdb_api_key ?? "").trim());
   const [showKey, setShowKey] = useState(false);
-  const [saved, setSaved] = useState(false);
   const [error, setError] = useState("");
+  const [saved, setSaved] = useState(false);
+  const tmdb = media.find((provider) => provider.id === "tmdb");
+  const hasBuiltinKey = Boolean(tmdb?.hasBuiltinKey);
+  const tmdbKey = String(values.tmdb_api_key ?? "");
+  const proxyUrl = String(values.proxy_url ?? "");
+  const disabledProviders = new Set(String(values.disabled_providers ?? "").split(/[\s,]+/).filter(Boolean));
+  const disabledValue = [...disabledProviders].sort().join(",");
+  const changedProviders = disabledValue !== String(initial.disabled_providers ?? "");
+  const changes: SettingsValues = {
+    ...values,
+    disabled_providers: disabledValue,
+    proxy_url: proxyUrl.trim(),
+    tmdb_api_key: hasBuiltinKey && !useCustomKey ? "" : tmdbKey.trim(),
+  };
+  const dirty = raw.items.some(({ key }) => changes[key] !== initial[key]);
 
-  const mutation = useMutation({
-    mutationFn: async (next: {
-      tmdbApiKey: string;
-      tmdbLanguage: string;
-      autoScrapeMedia: boolean;
-      autoScrapeMusic: boolean;
-    }) => {
-      const payload: SettingGroup = {
-        ...raw,
-        items: raw.items.map((item) => {
-          if (item.key === "tmdb_api_key") return { ...item, value: next.tmdbApiKey };
-          if (item.key === "tmdb_language") return { ...item, value: next.tmdbLanguage };
-          if (item.key === "auto_scrape_media") return { ...item, value: next.autoScrapeMedia };
-          if (item.key === "auto_scrape_music") return { ...item, value: next.autoScrapeMusic };
-          return item;
-        }),
-      };
-      return request<SettingGroup>(
-        systemSettingsEndpoint,
-        jsonBody("POST", payload),
-      );
-    },
+  const save = useMutation({
+    mutationFn: () => request<SettingGroup>(systemSettingsEndpoint, jsonBody("POST", {
+      ...raw,
+      items: raw.items.filter(({ key }) => changes[key] !== initial[key])
+        .map((item) => ({ ...item, value: changes[item.key] })),
+    })),
     onSuccess: async () => {
-      setError("");
-      setSaved(true);
       await Promise.all([
         client.invalidateQueries({ queryKey: scraperSettingQuery.queryKey }),
-        client.invalidateQueries({ queryKey: ["media", "scrape-providers"] }),
-        client.invalidateQueries({ queryKey: ["media", "scrape-queue"] }),
-        client.invalidateQueries({ queryKey: ["music", "scrape-queue"] }),
+        client.invalidateQueries({ queryKey: mediaScrapeProvidersQuery.queryKey }),
+        client.invalidateQueries({ queryKey: musicProvidersQuery.queryKey }),
       ]);
+      setEdits({});
+      setCustomKeyOverride(undefined);
+      setSaved(true);
     },
-    onError: (err) => {
-      setSaved(false);
-      setError(err instanceof Error ? err.message : "保存影视刮削配置失败");
-    },
+    onError: (err) => setError(err instanceof Error ? err.message : tr("保存刮削来源配置失败")),
   });
 
-  const busy = mutation.isPending;
-  const effectiveApiKey = hasBuiltinKey && !useCustomKey ? "" : apiKey.trim();
-  const dirty =
-    effectiveApiKey !== tmdbApiKey.trim() ||
-    language !== tmdbLanguage ||
-    autoMedia !== initialAutoMedia ||
-    autoMusic !== initialAutoMusic;
+  const test = useMutation({
+    mutationFn: () => request<ConnectivityResult>(
+      "/api/music/scrape/test",
+      jsonBody("POST", { proxyUrl: proxyUrl.trim() }),
+    ),
+    onError: (err) => setError(err instanceof Error ? err.message : tr("测试连通性失败")),
+  });
 
-  const statusActive = hasSavedCustomKey || hasBuiltinKey || keySource === "builtin";
-  const statusLabel = hasSavedCustomKey
-    ? tr("已使用自定义 Key")
-    : hasBuiltinKey || keySource === "builtin"
-      ? tr("已使用内置 Key")
-      : tr("未配置");
+  const busy = save.isPending || test.isPending;
+  const validProxy = !proxyUrl.trim() || /^(https?|socks5h?):\/\/[^/\s]+/i.test(proxyUrl.trim());
+
+  function change(key: string, value: string | boolean) {
+    setEdits((current) => ({ ...current, [key]: value }));
+    setSaved(false);
+    setError("");
+    if (key === "proxy_url" || key === "disabled_providers") test.reset();
+  }
+
+  function toggleProvider(id: string) {
+    if (disabledProviders.has(id)) disabledProviders.delete(id);
+    else disabledProviders.add(id);
+    change("disabled_providers", [...disabledProviders].sort().join(","));
+  }
+
+  function checkProxy() {
+    if (validProxy) return true;
+    setError("无效的代理地址，请使用例如 http://127.0.0.1:7897 或 socks5://127.0.0.1:7897");
+    return false;
+  }
+
+  const providerProps = { disabledProviders, onToggle: toggleProvider, busy };
 
   return (
-    <section className="panel">
-      <div className="panel-bar">
-        <h2>
-          <Film size={18} />
-          {tr("影视刮削（TMDB）")}
-        </h2>
-        <span className={statusActive ? "task-state active" : "task-state"}>
-          {statusLabel}
-        </span>
-      </div>
-      <form
-        className="settings-body form"
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (hasBuiltinKey && useCustomKey && apiKey.trim() === "") {
-            setSaved(false);
-            setError("请输入自定义 TMDB API Key，或关闭覆盖以使用内置 Key。");
-            return;
-          }
-          mutation.mutate({
-            tmdbApiKey: effectiveApiKey,
-            tmdbLanguage: language,
-            autoScrapeMedia: autoMedia,
-            autoScrapeMusic: autoMusic,
-          });
-        }}
-      >
-        {hasBuiltinKey && (
+    <form className="provider-settings" onSubmit={(event) => {
+      event.preventDefault();
+      if (!checkProxy()) return;
+      if (hasBuiltinKey && useCustomKey && !tmdbKey.trim()) {
+        setError("请输入自定义 TMDB API Key，或关闭覆盖以使用内置 Key。");
+        return;
+      }
+      setError("");
+      save.mutate();
+    }}>
+      <p className="provider-order">{tr("同一用途有多个来源时，按列表顺序尝试。")}</p>
+      <section className="panel">
+        <div className="panel-bar"><h2><Music2 size={18} />{tr("音乐")}</h2></div>
+        <div className="settings-body form">
+          <ProviderGroups groups={musicGroups} providers={music} {...providerProps} />
           <label className="token-perm-option">
-            <input
-              type="checkbox"
-              checked={useCustomKey}
-              disabled={busy}
-              onChange={(e) => {
-                setUseCustomKey(e.target.checked);
-                setSaved(false);
-                setError("");
-              }}
-            />
+            <input type="checkbox" checked={Boolean(values.auto_scrape_music)} disabled={busy}
+              onChange={(event) => change("auto_scrape_music", event.target.checked)} />
             <span>
-              <strong>{tr("使用自定义 TMDB API Key 覆盖内置配置")}</strong>
-              <small>
-                {tr("当前版本已内置默认 TMDB Key，无需配置即可直接刮削电影与剧集；开启后将优先使用你自己的 Key。")}
-              </small>
+              <strong>{tr("新增音乐自动增量刮削")}</strong>
+              <small>{tr("扫描到缺少标签或封面的新曲目时自动匹配元数据并保存封面；存在多个候选时保留到待确认队列。")}</small>
             </span>
           </label>
-        )}
+        </div>
+      </section>
 
-        {(!hasBuiltinKey || useCustomKey) && (
-          <label>
-            <span
-              style={{
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "space-between",
-                gap: 12,
-                flexWrap: "wrap",
-              }}
-            >
-              <span>{tr("TMDB API Key / Read Access Token")}</span>
-              <a
-                href={TMDB_API_SETTINGS_URL}
-                target="_blank"
-                rel="noopener noreferrer"
-                style={{
-                  display: "inline-flex",
-                  alignItems: "center",
-                  gap: 4,
-                  fontSize: 13,
-                  fontWeight: 500,
-                }}
-              >
-                {tr("前往 TMDB 申请 API Key")}
-                <ExternalLink size={13} />
-              </a>
-            </span>
-            <div style={{ display: "flex", gap: 8 }}>
-              <input
-                type={showKey ? "text" : "password"}
-                value={apiKey}
-                disabled={busy}
-                placeholder={tr("输入 TMDB v3 API Key 或 v4 Read Access Token")}
-                onChange={(e) => {
-                  setApiKey(e.target.value);
-                  setSaved(false);
-                  setError("");
-                }}
-              />
-              <button
-                type="button"
-                className="btn"
-                aria-label={showKey ? tr("隐藏密钥") : tr("显示密钥")}
-                onClick={() => setShowKey((v) => !v)}
-              >
-                {showKey ? <EyeOff size={15} /> : <Eye size={15} />}
-              </button>
-            </div>
-            <small>
-              {hasBuiltinKey
-                ? tr("保存后将覆盖内置 Key；清空或关闭覆盖即可恢复使用内置 Key。")
-                : tr("用于电影与剧集手动刮削（片名、简介、演职员、海报与背景图）。剧集也可免 Key 使用 TVMaze。")}
-            </small>
-          </label>
-        )}
-
-        <label>
-          {tr("默认影视刮削语言")}
-          <select
-            value={language}
-            disabled={busy}
-            onChange={(e) => {
-              setLanguage(e.target.value);
-              setSaved(false);
-              setError("");
-            }}
-          >
-            {TMDB_LANGUAGES.map((l) => (
-              <option key={l.value} value={l.value}>
-                {l.label}
-              </option>
-            ))}
-          </select>
-        </label>
-
-        <label className="token-perm-option">
-          <input
-            type="checkbox"
-            checked={autoMedia}
-            disabled={busy}
-            onChange={(e) => {
-              setAutoMedia(e.target.checked);
-              setSaved(false);
-              setError("");
-            }}
-          />
-          <span>
-            <strong>{tr("新增影视自动增量刮削")}</strong>
-            <small>
-              {tr("扫描到新增且无本地 NFO 的电影或剧集时自动刮削并下载海报；存在多个相近候选时保留到待确认队列。")}
-            </small>
-          </span>
-        </label>
-
-        <label className="token-perm-option">
-          <input
-            type="checkbox"
-            checked={autoMusic}
-            disabled={busy}
-            onChange={(e) => {
-              setAutoMusic(e.target.checked);
-              setSaved(false);
-              setError("");
-            }}
-          />
-          <span>
-            <strong>{tr("新增音乐自动增量刮削")}</strong>
-            <small>
-              {tr("扫描到缺少标签或封面的新曲目时自动匹配元数据并保存封面；存在多个候选时保留到待确认队列。")}
-            </small>
-          </span>
-        </label>
-
-        {error && (
-          <p role="alert" className="error-text">
-            {tr.message(error)}
-          </p>
-        )}
-        {saved && <p role="status">{tr("已保存影视刮削配置。")}</p>}
-        <div className="inline-actions">
-          <button
-            type="submit"
-            className="btn primary"
-            disabled={busy || !dirty}
-          >
-            <Save size={15} />
-            {mutation.isPending ? tr("正在保存…") : tr("保存配置")}
-          </button>
-          {hasBuiltinKey && hasSavedCustomKey && (
-            <button
-              type="button"
-              className="btn"
-              disabled={busy}
-              onClick={() => {
-                setUseCustomKey(false);
-                setApiKey("");
-                setError("");
-                mutation.mutate({
-                  tmdbApiKey: "",
-                  tmdbLanguage: language,
-                  autoScrapeMedia: autoMedia,
-                  autoScrapeMusic: autoMusic,
-                });
-              }}
-            >
-              <RotateCcw size={15} />
-              {tr("恢复使用内置 Key")}
-            </button>
+      <section className="panel">
+        <div className="panel-bar"><h2><Film size={18} />{tr("媒体")}</h2></div>
+        <div className="settings-body form">
+          <ProviderGroups groups={mediaGroups} providers={media} {...providerProps} />
+          {tmdb && (
+            <details className="provider-key">
+              <summary>
+                <strong>{tr("TMDB API Key / Read Access Token")}</strong>
+                <span className={tmdb.configured ? "task-state active" : "task-state"}>
+                  {tmdb.keySource === "custom" ? tr("已使用自定义 Key") :
+                    hasBuiltinKey ? tr("已使用内置 Key") : tr("未配置")}
+                </span>
+              </summary>
+              <div className="form provider-key-fields">
+                {hasBuiltinKey && (
+                  <label className="token-perm-option">
+                    <input type="checkbox" checked={useCustomKey} disabled={busy} onChange={(event) => {
+                      setCustomKeyOverride(event.target.checked);
+                      setSaved(false);
+                      setError("");
+                    }} />
+                    <span><strong>{tr("使用自定义 TMDB API Key 覆盖内置配置")}</strong></span>
+                  </label>
+                )}
+                {(!hasBuiltinKey || useCustomKey) && (
+                  <div className="provider-key-fields">
+                    <label htmlFor="tmdb-api-key">{tr("TMDB API Key / Read Access Token")}</label>
+                    <div className="provider-key-input">
+                      <input id="tmdb-api-key" type={showKey ? "text" : "password"} value={tmdbKey} disabled={busy}
+                        placeholder={tr("输入 TMDB v3 API Key 或 v4 Read Access Token")}
+                        onChange={(event) => change("tmdb_api_key", event.target.value)} />
+                      <button type="button" className="btn" aria-label={showKey ? tr("隐藏密钥") : tr("显示密钥")}
+                        onClick={() => setShowKey((visible) => !visible)}>
+                        {showKey ? <EyeOff size={15} /> : <Eye size={15} />}
+                      </button>
+                    </div>
+                    <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener noreferrer">
+                      {tr("前往 TMDB 申请 API Key")} <ExternalLink size={12} aria-hidden />
+                    </a>
+                  </div>
+                )}
+                <small>{tr("本产品使用 TMDB API，但未获得 TMDB 的认可或认证。")}</small>
+              </div>
+            </details>
           )}
+          <label>
+            {tr("默认影视刮削语言")}
+            <select value={String(values.tmdb_language || "zh-CN")} disabled={busy}
+              onChange={(event) => change("tmdb_language", event.target.value)}>
+              {languages.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
+            </select>
+          </label>
+          <label className="token-perm-option">
+            <input type="checkbox" checked={Boolean(values.auto_scrape_media)} disabled={busy}
+              onChange={(event) => change("auto_scrape_media", event.target.checked)} />
+            <span>
+              <strong>{tr("新增影视自动增量刮削")}</strong>
+              <small>{tr("扫描到新增且无本地 NFO 的电影或剧集时自动刮削并下载海报；存在多个相近候选时保留到待确认队列。")}</small>
+            </span>
+          </label>
         </div>
+      </section>
 
-        <div
-          style={{
-            borderTop: "1px solid var(--line)",
-            paddingTop: 14,
-            display: "flex",
-            alignItems: "center",
-            gap: 12,
-            flexWrap: "wrap",
-          }}
-        >
-          <a
-            href={TMDB_HOME_URL}
-            target="_blank"
-            rel="noopener noreferrer"
-            aria-label="The Movie Database (TMDB)"
-            style={{ display: "inline-flex", alignItems: "center" }}
-          >
-            <TmdbLogo />
-          </a>
-          <small>
-            {tr("本产品使用 TMDB API，但未获得 TMDB 的认可或认证。")}
-          </small>
+      <section className="panel" id="proxy">
+        <div className="panel-bar"><h2><Globe size={18} />{tr("全局网络代理")}</h2></div>
+        <div className="settings-body form">
+          <label>
+            {tr("代理地址")}
+            <input value={proxyUrl} disabled={busy} placeholder="http://127.0.0.1:7897"
+              onChange={(event) => change("proxy_url", event.target.value)} />
+            <small>{tr("用于服务端对外请求（元数据刮削、歌词、封面下载等），支持 HTTP / HTTPS / SOCKS5，保存后立即生效。留空则直连或使用环境变量。")}</small>
+          </label>
+          <div className="inline-actions">
+            <button type="button" className="btn" disabled={busy || changedProviders ||
+              [...music, ...media].every((provider) => disabledProviders.has(provider.id))}
+              onClick={() => {
+                if (!checkProxy()) return;
+                setError("");
+                test.mutate();
+              }}>
+              <Activity size={15} />
+              {test.isPending ? tr("正在测试…") : tr("测试已启用的来源")}
+            </button>
+            {changedProviders && <small>{tr("保存来源开关后可测试连通性。")}</small>}
+          </div>
+          {test.data?.results.map((result) => (
+            <div className="provider-test" key={result.id}>
+              <strong>{result.name}</strong>
+              <span className={result.ok ? "task-state active" : "task-state"}>
+                {result.ok ? tr("可访问") : tr("不可访问")}
+              </span>
+              <small>{result.latencyMs} ms</small>
+              {result.error && <small className="error-text">{tr.message(result.error)}</small>}
+            </div>
+          ))}
         </div>
-      </form>
-    </section>
+      </section>
+
+      <div className="provider-actions inline-actions">
+        <button type="submit" className="btn primary" disabled={busy || !dirty}>
+          <Save size={15} />{save.isPending ? tr("正在保存…") : tr("保存配置")}
+        </button>
+        {error && <span role="alert" className="error-text">{tr.message(error)}</span>}
+        {saved && !error && <span role="status">{tr("已保存刮削来源配置。")}</span>}
+      </div>
+    </form>
   );
 }
 
 export function ScraperSettings() {
   const tr = useTranslation();
   const setting = useQuery(scraperSettingQuery);
-  const providers = useQuery(mediaScrapeProvidersQuery);
-  const tmdbProvider = providers.data?.find((p) => p.id === "tmdb");
-  const hasBuiltinKey = Boolean(tmdbProvider?.hasBuiltinKey);
-  const keySource =
-    tmdbProvider?.keySource ??
-    (setting.data?.tmdbApiKey?.trim() ? "custom" : "none");
+  const music = useQuery(musicProvidersQuery);
+  const media = useQuery(mediaScrapeProvidersQuery);
+  const failed = [setting, music, media].find((query) => query.isError);
 
   return (
     <>
-      <PageHeading
-        title={tr("影视刮削")}
-        description={tr("配置 TMDB API Key 与默认影视刮削语言。")}
-      />
-      {setting.isPending ? (
-        <Loading />
-      ) : setting.isError ? (
-        <QueryError error={setting.error} retry={setting.refetch} />
-      ) : (
-        <ScraperForm
-          key={`${setting.data.tmdbApiKey}|${setting.data.tmdbLanguage}|${setting.data.autoScrapeMedia}|${setting.data.autoScrapeMusic}|${hasBuiltinKey}`}
-          tmdbApiKey={setting.data.tmdbApiKey}
-          tmdbLanguage={setting.data.tmdbLanguage}
-          autoScrapeMedia={setting.data.autoScrapeMedia}
-          autoScrapeMusic={setting.data.autoScrapeMusic}
-          hasBuiltinKey={hasBuiltinKey}
-          keySource={keySource}
-          raw={setting.data.raw}
-        />
-      )}
+      <PageHeading title={tr("刮削来源")} description={tr("管理音乐与影视会访问的外部来源，以及刮削使用的网络代理。")} />
+      {failed ? <QueryError error={failed.error} retry={failed.refetch} /> :
+        setting.data && music.data && media.data ? (
+          <ScraperForm raw={setting.data} music={music.data} media={media.data} />
+        ) : <Loading />}
     </>
   );
 }

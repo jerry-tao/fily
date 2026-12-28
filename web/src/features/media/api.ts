@@ -79,6 +79,8 @@ export type ScraperProvider = {
   id: string;
   name: string;
   description?: string;
+  website?: string;
+  disabled?: boolean;
   kinds: string[];
   capabilities: string[];
   authRequired?: boolean;

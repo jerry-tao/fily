@@ -1,14 +1,13 @@
 "use client";
 
 import { useState } from "react";
-import Link from "next/link";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, Film, Search, Settings, Sparkles } from "lucide-react";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { Check, Film, Search, Sparkles } from "lucide-react";
 import { Dialog } from "@/components/workspace";
 import { useTranslation } from "@/i18n/provider";
+import { scrapeArtworkPreview } from "@/lib/scrape-artwork";
 import {
   applyMediaScrape,
-  mediaScrapeProvidersQuery,
   numberLabel,
   scrapeMediaFetch,
   scrapeMediaSearch,
@@ -46,13 +45,6 @@ export function MediaScrapeDialog({ data, close, onApplied }: Props) {
   const isEpisode = item.kind === "episode";
   const searchKind = isEpisode ? "show" : item.kind;
 
-  const providersQuery = useQuery(mediaScrapeProvidersQuery);
-  const matchingProviders = (providersQuery.data ?? []).filter((p) =>
-    p.kinds.includes(searchKind),
-  );
-  const tmdbProvider = matchingProviders.find((p) => p.id === "tmdb");
-  const tmdbMissingKey = tmdbProvider && !tmdbProvider.configured;
-
   const defaultSearchTitle = isEpisode
     ? show?.nfo
       ? show.original || show.title || ""
@@ -85,7 +77,6 @@ export function MediaScrapeDialog({ data, close, onApplied }: Props) {
         : "",
   );
   const [language, setLanguage] = useState("zh-CN");
-  const [providerId, setProviderId] = useState("");
   const [showCandidates, setShowCandidates] = useState(false);
 
   // Editable metadata form state
@@ -173,7 +164,6 @@ export function MediaScrapeDialog({ data, close, onApplied }: Props) {
     searchMutation.mutate({
       itemId: item.id,
       kind: searchKind,
-      providerIds: providerId ? [providerId] : undefined,
       title: qTitle || undefined,
       year: Number.isFinite(parsedYear) && parsedYear > 1800 ? parsedYear : undefined,
       language,
@@ -237,18 +227,6 @@ export function MediaScrapeDialog({ data, close, onApplied }: Props) {
           {isEpisode && show ? `${show.title} · ${epLabel} · ` : ""}
           <code>{item.path}</code>
         </p>
-
-        {tmdbMissingKey && (
-          <div className="media-scrape-notice" role="status">
-            <span>
-              {tr("尚未配置 TMDB API Key，配置后可搜索电影与中文剧集信息。")}
-            </span>
-            <Link className="btn" href="/settings/scraper" onClick={close}>
-              <Settings size={14} />
-              {tr("前往配置")}
-            </Link>
-          </div>
-        )}
 
         <div className="media-scrape-search">
           <input
@@ -320,22 +298,6 @@ export function MediaScrapeDialog({ data, close, onApplied }: Props) {
               </option>
             ))}
           </select>
-          {matchingProviders.length > 1 && (
-            <select
-              aria-label={tr("刮削源")}
-              value={providerId}
-              disabled={busy}
-              onChange={(e) => setProviderId(e.target.value)}
-            >
-              <option value="">{tr("全部来源")}</option>
-              {matchingProviders.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                  {!p.configured ? ` (${tr("未配置")})` : ""}
-                </option>
-              ))}
-            </select>
-          )}
           <button
             type="button"
             className="btn primary"
@@ -396,12 +358,6 @@ export function MediaScrapeDialog({ data, close, onApplied }: Props) {
 
         {showCandidates && searchMutation.data && (
           <div className="media-scrape-candidates">
-            {searchMutation.data.errors &&
-              Object.entries(searchMutation.data.errors).map(([pid, msg]) => (
-                <p key={pid} className="error-text" role="alert">
-                  {msg}
-                </p>
-              ))}
             {searchMutation.data.candidates.length === 0 ? (
               <p className="media-scrape-empty">
                 {tr("未找到匹配条目，请尝试修改名称或年份。")}
@@ -416,7 +372,7 @@ export function MediaScrapeDialog({ data, close, onApplied }: Props) {
                     <div className="media-scrape-thumb">
                       {cand.posterUrl ? (
                         // eslint-disable-next-line @next/next/no-img-element
-                        <img src={cand.posterUrl} alt="" />
+                        <img src={scrapeArtworkPreview(cand.posterUrl)} alt="" />
                       ) : (
                         <Film size={20} />
                       )}

@@ -223,7 +223,7 @@ type ScraperTestResponse struct {
 	Results  []ProviderTestResult `json:"results"`
 }
 
-// TestScrapers concurrently checks reachability of every registered scraper provider.
+// TestScrapers concurrently checks reachability of enabled scraper providers.
 func (s *Service) TestScrapers(ctx context.Context, req ScraperTestRequest) (ScraperTestResponse, error) {
 	effectiveProxy := scraper.ProxyURL()
 	testCtx := ctx
@@ -237,14 +237,11 @@ func (s *Service) TestScrapers(ctx context.Context, req ScraperTestRequest) (Scr
 	}
 
 	reg := s.scraperRegistry()
-	infos := reg.List()
-	results := make([]ProviderTestResult, len(infos))
+	enabled := reg.Resolve("", "", nil)
+	results := make([]ProviderTestResult, len(enabled))
 	var wg sync.WaitGroup
-	for i, info := range infos {
-		p, err := reg.Get(info.ID)
-		if err != nil {
-			continue
-		}
+	for i, p := range enabled {
+		info := p.Info()
 		wg.Add(1)
 		go func(idx int, prov scraper.Provider, pi scraper.ProviderInfo) {
 			defer wg.Done()
@@ -313,50 +310,30 @@ func (s *Service) ScrapeSearch(ctx context.Context, req ScrapeSearchRequest) (Sc
 		return ScrapeSearchResult{}, errors.New("请提供曲名或专辑名用于搜索")
 	}
 
-	searchers := s.scraperRegistry().Searchers(kind, req.ProviderIDs)
-	if len(searchers) == 0 {
-		return ScrapeSearchResult{}, errors.New("没有可用的音乐元数据刮削源")
-	}
-
-	res := ScrapeSearchResult{
-		Query:      q,
-		Candidates: []scraper.Candidate{},
-	}
 	now := time.Now().UTC()
-	for _, p := range searchers {
-		if ctx.Err() != nil {
-			return res, ctx.Err()
-		}
+	candidates, err := s.scraperRegistry().SearchFirst(ctx, kind, req.ProviderIDs, func(p scraper.Searcher) ([]scraper.Candidate, error) {
 		provID := p.Info().ID
 		cacheKey := scrapeSearchCacheKey(provID, q)
 		if s.store != nil {
 			if raw, ok, err := s.store.GetScrapeCache(ctx, cacheKey, now); err == nil && ok {
 				var cached []scraper.Candidate
 				if json.Unmarshal(raw, &cached) == nil {
-					res.Candidates = append(res.Candidates, cached...)
-					continue
+					return cached, nil
 				}
 			}
 		}
 		items, err := p.Search(ctx, q)
 		if err != nil {
-			if errors.Is(err, scraper.ErrNotFound) {
-				continue
-			}
-			if res.Errors == nil {
-				res.Errors = map[string]string{}
-			}
-			res.Errors[provID] = err.Error()
-			continue
+			return nil, err
 		}
 		if s.store != nil && len(items) > 0 {
 			if raw, err := json.Marshal(items); err == nil {
 				_ = s.store.PutScrapeCache(ctx, cacheKey, "search", raw, now.Add(scrapeSearchCacheTTL))
 			}
 		}
-		res.Candidates = append(res.Candidates, items...)
-	}
-	return res, nil
+		return items, nil
+	})
+	return ScrapeSearchResult{Query: q, Candidates: candidates}, err
 }
 
 func scrapeSearchCacheKey(providerID string, q scraper.SearchQuery) string {
@@ -483,11 +460,11 @@ func (s *Service) FetchLyrics(ctx context.Context, account int, req LyricsFetchR
 
 	providers := s.scraperRegistry().LyricsProviders(req.ProviderIDs)
 	if len(providers) == 0 {
-		return LyricsFetchResult{}, errors.New("没有可用的歌词刮削源")
+		return LyricsFetchResult{}, scraper.ErrNoAvailableProvider
 	}
 
 	var lyrics *scraper.Lyrics
-	var lastErr error
+	available := false
 	for _, p := range providers {
 		if ctx.Err() != nil {
 			return LyricsFetchResult{}, ctx.Err()
@@ -497,13 +474,14 @@ func (s *Service) FetchLyrics(ctx context.Context, account int, req LyricsFetchR
 			lyrics = got
 			break
 		}
-		if err != nil && !errors.Is(err, scraper.ErrNotFound) {
-			lastErr = err
-		}
+		available = available || err == nil || errors.Is(err, scraper.ErrNotFound)
 	}
 	if lyrics == nil {
-		if lastErr != nil {
-			return LyricsFetchResult{}, lastErr
+		if err := ctx.Err(); err != nil {
+			return LyricsFetchResult{}, err
+		}
+		if !available {
+			return LyricsFetchResult{}, scraper.ErrNoAvailableProvider
 		}
 		if req.SaveIfMissing {
 			return res, nil
@@ -765,7 +743,7 @@ func (s *Service) SaveAlbumCover(ctx context.Context, account int, req AlbumCove
 	case strings.TrimSpace(req.DataURL) != "":
 		raw, err = decodeImageDataURL(req.DataURL)
 	case strings.TrimSpace(req.URL) != "":
-		raw, err = downloadCoverImage(ctx, req.URL)
+		raw, err = s.downloadCoverImage(ctx, req.URL)
 	default:
 		return AlbumCoverResult{}, errors.New("请提供封面图片链接或本地图片")
 	}
@@ -817,10 +795,14 @@ func decodeImageDataURL(raw string) ([]byte, error) {
 	return decoded, nil
 }
 
-func downloadCoverImage(ctx context.Context, rawURL string) ([]byte, error) {
+func (s *Service) downloadCoverImage(ctx context.Context, rawURL string) ([]byte, error) {
 	u, err := url.Parse(strings.TrimSpace(rawURL))
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return nil, errors.New("无效的封面图片链接")
+	}
+	reg := s.scraperRegistry()
+	if err := reg.CheckArtworkURL(u, false); err != nil {
+		return nil, err
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
@@ -828,6 +810,12 @@ func downloadCoverImage(ctx context.Context, rawURL string) ([]byte, error) {
 	}
 	req.Header.Set("User-Agent", "Fily/1.0")
 	client := scraper.NewHTTPClient(20 * time.Second)
+	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if len(via) >= 10 {
+			return errors.New("图片链接重定向次数过多")
+		}
+		return reg.CheckArtworkURL(req.URL, false)
+	}
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, errors.New("下载封面失败：" + err.Error())

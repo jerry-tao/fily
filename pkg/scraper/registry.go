@@ -12,6 +12,7 @@ import (
 type Registry struct {
 	mu        sync.RWMutex
 	providers map[string]Provider
+	disabled  map[string]bool
 }
 
 // NewRegistry creates an empty provider registry.
@@ -39,10 +40,35 @@ func (r *Registry) Register(p Provider) error {
 	return nil
 }
 
-// Get returns the provider registered under id.
+// SetDisabled replaces the disabled provider list.
+func (r *Registry) SetDisabled(ids []string) {
+	disabled := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		disabled[id] = true
+	}
+	r.mu.Lock()
+	r.disabled = disabled
+	r.mu.Unlock()
+}
+
+// Get returns the enabled provider registered under id.
 func (r *Registry) Get(id string) (Provider, error) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
+	if r.disabled[id] {
+		return nil, ErrProviderDisabled
+	}
+	return r.registered(id)
+}
+
+// Registered returns the provider for configuration and status reporting.
+func (r *Registry) Registered(id string) (Provider, error) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.registered(id)
+}
+
+func (r *Registry) registered(id string) (Provider, error) {
 	p, ok := r.providers[id]
 	if !ok {
 		return nil, ErrProviderNotFound
@@ -52,7 +78,7 @@ func (r *Registry) Get(id string) (Provider, error) {
 
 // Configure applies configuration to the provider registered under id.
 func (r *Registry) Configure(id string, cfg Config) error {
-	p, err := r.Get(id)
+	p, err := r.Registered(id)
 	if err != nil {
 		return err
 	}
@@ -65,7 +91,9 @@ func (r *Registry) List() []ProviderInfo {
 	defer r.mu.RUnlock()
 	out := make([]ProviderInfo, 0, len(r.providers))
 	for _, p := range r.providers {
-		out = append(out, p.Info())
+		info := p.Info()
+		info.Disabled = r.disabled[info.ID]
+		out = append(out, info)
 	}
 	sort.Slice(out, func(i, j int) bool {
 		return out[i].ID < out[j].ID
@@ -82,6 +110,9 @@ func (r *Registry) Resolve(kind Kind, cap Capability, preferredIDs []string) []P
 
 	matches := func(p Provider) bool {
 		info := p.Info()
+		if r.disabled[info.ID] {
+			return false
+		}
 		if kind != "" && !info.SupportsKind(kind) {
 			return false
 		}

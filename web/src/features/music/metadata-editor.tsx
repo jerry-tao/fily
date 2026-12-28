@@ -1,6 +1,7 @@
 "use client";
 
 import { useTranslation } from "@/i18n/provider";
+import { scrapeArtworkPreview } from "@/lib/scrape-artwork";
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Dialog, Loading, QueryError } from "@/components/workspace";
@@ -287,7 +288,7 @@ export function MetadataEditor({ items, album, close }: Props) {
   const hasCoverChange = album && !!(coverDataUrl || coverUrlInput.trim());
   const previewCoverSrc =
     coverDataUrl ||
-    coverUrlInput.trim() ||
+    scrapeArtworkPreview(coverUrlInput) ||
     (items[0] ? coverUrl(items[0]) : undefined);
 
   function handleCoverFile(file?: File) {
@@ -445,18 +446,6 @@ export function MetadataEditor({ items, album, close }: Props) {
                     {tr.message(scrapeSearch.error.message)}
                   </small>
                 )}
-                {scrapeSearch.data?.candidates.length === 0 &&
-                  scrapeSearch.data?.errors &&
-                  Object.keys(scrapeSearch.data.errors).length > 0 && (
-                    <small role="alert" className="error-text">
-                      {tr(
-                        "部分数据源查询失败：{0}",
-                        Object.entries(scrapeSearch.data.errors)
-                          .map(([id, msg]) => `${id}: ${msg}`)
-                          .join("；"),
-                      )}
-                    </small>
-                  )}
                 {scrapeFetch.error && (
                   <small role="alert" className="error-text">
                     {tr.message(scrapeFetch.error.message)}
@@ -464,10 +453,7 @@ export function MetadataEditor({ items, album, close }: Props) {
                 )}
                 {scrapeSearch.data &&
                   (scrapeSearch.data.candidates.length === 0 ? (
-                    !scrapeSearch.data.errors ||
-                    Object.keys(scrapeSearch.data.errors).length === 0 ? (
-                      <small>{tr("未找到匹配结果，请调整关键词后重试。")}</small>
-                    ) : null
+                    <small>{tr("未找到匹配结果，请调整关键词后重试。")}</small>
                   ) : (
                     <div className="scrape-list">
                       {scrapeSearch.data.candidates.map((c) => (

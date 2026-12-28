@@ -115,6 +115,9 @@ type ConfigField struct {
 type ProviderInfo struct {
 	ID           string        `json:"id"`
 	Name         string        `json:"name"`
+	Website      string        `json:"website,omitempty"`
+	ArtworkHosts []string      `json:"-"`
+	Disabled     bool          `json:"disabled,omitempty"`
 	Description  string        `json:"description,omitempty"`
 	Kinds        []Kind        `json:"kinds"`
 	Capabilities []Capability  `json:"capabilities"`

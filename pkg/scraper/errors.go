@@ -25,6 +25,12 @@ var (
 	// ErrProviderNotFound indicates no provider is registered with the given ID.
 	ErrProviderNotFound = errors.New("scraper: provider not found")
 
+	// ErrProviderDisabled indicates a registered provider is disabled in settings.
+	ErrProviderDisabled = errors.New("此刮削源已停用")
+
+	// ErrNoAvailableProvider indicates none of the compatible providers could answer.
+	ErrNoAvailableProvider = errors.New("没有可用的刮削源")
+
 	// ErrProviderExists indicates a provider with the same ID is already registered.
 	ErrProviderExists = errors.New("scraper: provider already registered")
 )

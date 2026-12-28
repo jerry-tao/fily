@@ -70,11 +70,13 @@ var (
 
 func (p *Provider) Info() scraper.ProviderInfo {
 	return scraper.ProviderInfo{
+		Website:      "https://www.tvmaze.com/",
+		ArtworkHosts: []string{"static.tvmaze.com"},
 		ID:           ProviderID,
 		Name:         "TVMaze",
 		Description:  "TVMaze 剧集数据库（免 Key，欧美剧集、季与分集信息完整）",
 		Kinds:        []scraper.Kind{scraper.KindShow, scraper.KindSeason, scraper.KindEpisode},
-		Capabilities: []scraper.Capability{scraper.CapMetadata},
+		Capabilities: []scraper.Capability{scraper.CapMetadata, scraper.CapArtwork},
 		AuthRequired: false,
 	}
 }

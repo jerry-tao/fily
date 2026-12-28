@@ -48,7 +48,9 @@ func New(resolve ArtistResolver, opts ...Options) *Provider {
 
 func (p *Provider) Info() scraper.ProviderInfo {
 	return scraper.ProviderInfo{
-		ID: ProviderID, Name: "Wikimedia Commons",
+		Website:      "https://commons.wikimedia.org/",
+		ArtworkHosts: []string{"upload.wikimedia.org"},
+		ID:           ProviderID, Name: "Wikimedia Commons",
 		Description:  "通过 Wikidata 查找艺术家照片，提供 Wikimedia Commons 缩略图与许可信息",
 		Kinds:        []scraper.Kind{scraper.KindArtist},
 		Capabilities: []scraper.Capability{scraper.CapArtwork},

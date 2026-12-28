@@ -132,6 +132,8 @@ var (
 
 func (p *Provider) Info() scraper.ProviderInfo {
 	return scraper.ProviderInfo{
+		Website:      "https://www.themoviedb.org/",
+		ArtworkHosts: []string{"image.tmdb.org"},
 		ID:           ProviderID,
 		Name:         "TMDB",
 		Description:  "The Movie Database（支持电影、剧集、季与分集元数据及海报/背景图，支持中文，需配置免费 API Key）",

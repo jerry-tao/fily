@@ -161,7 +161,7 @@ func (s *Service) ScraperProviders() []ScraperProviderStatus {
 		configured := !info.AuthRequired
 		hasBuiltinKey := false
 		keySource := ""
-		if p, err := reg.Get(info.ID); err == nil {
+		if p, err := reg.Registered(info.ID); err == nil {
 			if cc, ok := p.(configurableCheck); ok {
 				configured = cc.Configured()
 			}
@@ -269,63 +269,37 @@ func (s *Service) ScrapeSearch(ctx context.Context, req ScrapeSearchRequest) (Sc
 		return ScrapeSearchResult{}, errors.New("请提供影片或剧集名称用于搜索")
 	}
 
-	searchers := s.scraperRegistry().Searchers(searchKind, req.ProviderIDs)
-	if len(searchers) == 0 {
-		return ScrapeSearchResult{}, errors.New("没有可用的影视元数据刮削源")
-	}
-
-	runQuery := func(sq scraper.SearchQuery) (ScrapeSearchResult, error) {
-		out := ScrapeSearchResult{
-			Query:      sq,
-			Candidates: []scraper.Candidate{},
-		}
-		for _, p := range searchers {
-			if ctx.Err() != nil {
-				return out, ctx.Err()
-			}
-			items, err := p.Search(ctx, sq)
-			if err != nil {
-				if errors.Is(err, scraper.ErrNotFound) {
-					continue
-				}
-				if out.Errors == nil {
-					out.Errors = map[string]string{}
-				}
-				out.Errors[p.Info().ID] = friendlyScraperError(p.Info().Name, err)
-				continue
-			}
-			out.Candidates = append(out.Candidates, items...)
-		}
-		return out, nil
-	}
-
-	res, err := runQuery(q)
-	if err != nil {
-		return res, err
-	}
-	// Fallback 1: if searching with a year returned nothing, retry without year (handles +/-1 year mismatches).
-	if len(res.Candidates) == 0 && len(res.Errors) == 0 && q.Title != "" && q.Year > 0 {
+	queries := []scraper.SearchQuery{q}
+	if q.Title != "" && q.Year > 0 {
 		fallback := q
 		fallback.Year = 0
-		if retry, rErr := runQuery(fallback); rErr == nil && len(retry.Candidates) > 0 {
-			return retry, nil
-		}
+		queries = append(queries, fallback)
 	}
-	// Fallback 2: for bilingual filenames (e.g. "流浪地球2 The Wandering Earth II"), try the alternate title.
-	if len(res.Candidates) == 0 && len(res.Errors) == 0 && altTitle != "" && !strings.EqualFold(altTitle, q.Title) {
+	if altTitle != "" && !strings.EqualFold(altTitle, q.Title) && !directIDQuery {
 		fallback := q
 		fallback.Title = altTitle
-		if retry, rErr := runQuery(fallback); rErr == nil && len(retry.Candidates) > 0 {
-			return retry, nil
-		}
+		queries = append(queries, fallback)
 		if fallback.Year > 0 {
 			fallback.Year = 0
-			if retry, rErr := runQuery(fallback); rErr == nil && len(retry.Candidates) > 0 {
-				return retry, nil
-			}
+			queries = append(queries, fallback)
 		}
 	}
-	return res, nil
+
+	matchedQuery := q
+	candidates, err := s.scraperRegistry().SearchFirst(ctx, searchKind, req.ProviderIDs, func(p scraper.Searcher) ([]scraper.Candidate, error) {
+		for _, query := range queries {
+			items, err := p.Search(ctx, query)
+			if err != nil && !errors.Is(err, scraper.ErrNotFound) {
+				return nil, err
+			}
+			if len(items) > 0 && err == nil {
+				matchedQuery = query
+				return items, nil
+			}
+		}
+		return nil, nil
+	})
+	return ScrapeSearchResult{Query: matchedQuery, Candidates: candidates}, err
 }
 
 // ScrapeFetch retrieves full normalized video metadata for a selected candidate.
@@ -419,7 +393,7 @@ func (s *Service) applyScrapeInternal(ctx context.Context, account int, itemID s
 	var posterRel, backdropRel string
 	if req.DownloadArtwork {
 		if u := strings.TrimSpace(req.PosterURL); u != "" {
-			raw, ext, dlErr := s.downloadArtwork(ctx, u)
+			raw, ext, dlErr := s.downloadArtwork(ctx, s.scrapers, u)
 			if dlErr != nil {
 				result.Warnings = append(result.Warnings, "海报下载失败："+dlErr.Error())
 			} else {
@@ -434,7 +408,7 @@ func (s *Service) applyScrapeInternal(ctx context.Context, account int, itemID s
 			}
 		}
 		if u := strings.TrimSpace(req.BackdropURL); u != "" && (item.Kind == "movie" || item.Kind == "show") {
-			raw, ext, dlErr := s.downloadArtwork(ctx, u)
+			raw, ext, dlErr := s.downloadArtwork(ctx, s.scrapers, u)
 			if dlErr != nil {
 				result.Warnings = append(result.Warnings, "背景图下载失败："+dlErr.Error())
 			} else {
@@ -556,7 +530,7 @@ func (s *Service) scrapeShowChildren(
 			var posterRel string
 			if req.DownloadArtwork {
 				if u := firstArtworkURL(vm.Artworks, scraper.ArtworkPoster); u != "" {
-					if raw, ext, dlErr := s.downloadArtwork(ctx, u); dlErr == nil {
+					if raw, ext, dlErr := s.downloadArtwork(ctx, reg, u); dlErr == nil {
 						targetRel := seasonPosterPath(show, child.Path, child.Season, ext)
 						if wErr := s.writeMediaFile(ctx, account, src, bucket, root, targetRel, raw); wErr == nil {
 							posterRel = targetRel
@@ -602,7 +576,7 @@ func (s *Service) scrapeShowChildren(
 			var thumbRel string
 			if req.DownloadArtwork {
 				if u := firstArtworkURL(vm.Artworks, scraper.ArtworkThumb, scraper.ArtworkPoster); u != "" {
-					if raw, ext, dlErr := s.downloadArtwork(ctx, u); dlErr == nil {
+					if raw, ext, dlErr := s.downloadArtwork(ctx, reg, u); dlErr == nil {
 						targetRel := artworkTargetPath(child, "poster", ext)
 						if wErr := s.writeMediaFile(ctx, account, src, bucket, root, targetRel, raw); wErr == nil {
 							thumbRel = targetRel
@@ -752,28 +726,55 @@ func newSafeArtworkHTTPClient() *http.Client {
 	}
 }
 
-func (s *Service) downloadArtwork(ctx context.Context, rawURL string) ([]byte, string, error) {
-	var u *url.URL
-	var err error
+// PreviewScrapeArtwork loads an image from a registered and enabled provider.
+func (s *Service) PreviewScrapeArtwork(ctx context.Context, rawURL string) ([]byte, error) {
+	raw, _, err := s.fetchArtwork(ctx, s.scraperRegistry(), rawURL, true)
+	return raw, err
+}
+
+func (s *Service) downloadArtwork(ctx context.Context, reg *scraper.Registry, rawURL string) ([]byte, string, error) {
+	return s.fetchArtwork(ctx, reg, rawURL, false)
+}
+
+func (s *Service) fetchArtwork(ctx context.Context, reg *scraper.Registry, rawURL string, preview bool) ([]byte, string, error) {
+	u, err := validateOutboundArtworkURL(rawURL)
+	if err != nil {
+		return nil, "", err
+	}
+	if reg == nil {
+		reg = scraper.NewRegistry()
+	}
+	if err := reg.CheckArtworkURL(u, preview); err != nil {
+		return nil, "", err
+	}
+	known := reg.CheckArtworkURL(u, true) == nil
 	client := s.downloadClient
 	if client == nil {
-		u, err = validateOutboundArtworkURL(rawURL)
-		if err != nil {
-			return nil, "", err
+		if known {
+			client = scraper.NewHTTPClient(25 * time.Second)
+		} else {
+			client = newSafeArtworkHTTPClient()
 		}
-		client = newSafeArtworkHTTPClient()
-	} else {
-		u, err = url.Parse(strings.TrimSpace(rawURL))
-		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-			return nil, "", errors.New("无效的图片链接")
+	}
+	checkedClient := *client
+	checkedClient.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if err := reg.CheckArtworkURL(req.URL, known || preview); err != nil {
+			return err
 		}
+		if client.CheckRedirect != nil {
+			return client.CheckRedirect(req, via)
+		}
+		if len(via) >= 10 {
+			return errors.New("图片链接重定向次数过多")
+		}
+		return nil
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
 		return nil, "", err
 	}
 	req.Header.Set("User-Agent", "Fily/1.0")
-	resp, err := client.Do(req)
+	resp, err := checkedClient.Do(req)
 	if err != nil {
 		return nil, "", err
 	}
