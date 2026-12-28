@@ -1,17 +1,19 @@
-package musicbrainz
+package wikimedia
 
 import (
-	"errors"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/jerry-tao/fily/pkg/scraper"
+	"github.com/jerry-tao/fily/pkg/scraper/musicbrainz"
 )
 
 func TestLookupArtistPhoto(t *testing.T) {
 	const id = "907cf35c-7630-4c08-8176-2d52a0ddb3f1"
-	client := mockClient(func(w http.ResponseWriter, r *http.Request) {
+	client := &http.Client{Transport: photoTestTransport(func(r *http.Request) (*http.Response, error) {
+		w := httptest.NewRecorder()
 		query := r.URL.Query()
 		switch {
 		case r.URL.Path == "/artist":
@@ -45,27 +47,24 @@ func TestLookupArtistPhoto(t *testing.T) {
 			t.Errorf("unexpected request: %s", r.URL)
 			http.NotFound(w, r)
 		}
-	})
-	p := New(Options{BaseURL: "https://mock.mb", HTTPClient: client})
-	for _, mbid := range []string{"", id} {
-		photo, err := p.LookupArtistPhoto(t.Context(), "Local Alias", mbid)
+		return w.Result(), nil
+	})}
+	mb := musicbrainz.New(musicbrainz.Options{BaseURL: "https://mock.mb", HTTPClient: client})
+	for _, ids := range []scraper.ExternalIDs{nil, {"musicbrainz_artist": id}, {"wikidata": "Q42"}} {
+		p := New(mb.ResolveArtistWikidata, Options{HTTPClient: client})
+		if ids.Get("wikidata") != "" {
+			p = New(nil, Options{HTTPClient: client})
+		}
+		photo, err := p.LookupArtistPhoto(t.Context(), scraper.LookupRequest{Kind: scraper.KindArtist, Artist: "Local Alias", ExternalIDs: ids})
 		if err != nil || photo == nil || photo.URL != "https://upload.wikimedia.org/photo.jpg" ||
 			photo.SourceURL != "https://commons.wikimedia.org/wiki/File:Artist_photo.jpg" || photo.Credit != "Photo & Co · CC BY 4.0" {
-			t.Fatalf("LookupArtistPhoto(%q) = %+v, %v", mbid, photo, err)
+			t.Fatalf("LookupArtistPhoto(%v) = %+v, %v", ids, photo, err)
 		}
 	}
 }
 
-func TestLookupArtistPhotoSkipsAmbiguousNames(t *testing.T) {
-	client := mockClient(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/artist" {
-			t.Errorf("unexpected lookup for ambiguous artist: %s", r.URL)
-		}
-		io.WriteString(w, `{"artists":[{"id":"one","name":"Artist"},{"id":"two","name":"Artist"}]}`)
-	})
-	p := New(Options{BaseURL: "https://mock.mb", HTTPClient: client})
-	photo, err := p.LookupArtistPhoto(t.Context(), "Artist", "")
-	if photo != nil || !errors.Is(err, scraper.ErrNotFound) {
-		t.Fatalf("expected fallback for ambiguous name, got %+v, %v", photo, err)
-	}
+type photoTestTransport func(*http.Request) (*http.Response, error)
+
+func (f photoTestTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	return f(req)
 }

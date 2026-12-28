@@ -724,7 +724,11 @@ func (s *Service) applyCandidateToAlbum(
 		Year:       meta.Year,
 		PosterURL:  coverURL,
 	}}
-	return s.saveMusicScrapeState(ctx, unit.rep.ID, stateStatus, fp, matchedSnap, "", 0, "")
+	if err := s.saveMusicScrapeState(ctx, unit.rep.ID, stateStatus, fp, matchedSnap, "", 0, ""); err != nil {
+		return err
+	}
+	s.PrefetchScrapedArtistPhotos(ctx, albumArtistVal, "", meta.ExternalIDs.Get("musicbrainz_artist"))
+	return nil
 }
 
 func (s *Service) applyCandidateToTrack(
@@ -821,7 +825,11 @@ func (s *Service) applyCandidateToTrack(
 		Year:       meta.Year,
 		PosterURL:  coverURL,
 	}}
-	return s.saveMusicScrapeState(ctx, trackID, stateStatus, fp, matchedSnap, "", 0, "")
+	if err := s.saveMusicScrapeState(ctx, trackID, stateStatus, fp, matchedSnap, "", 0, ""); err != nil {
+		return err
+	}
+	s.PrefetchScrapedArtistPhotos(ctx, meta.AlbumArtist, meta.Artist, meta.ExternalIDs.Get("musicbrainz_artist"))
+	return nil
 }
 
 func (s *Service) recordMusicScrapeFailure(ctx context.Context, trackID, fp string, prevAttempts int, msg string) {

@@ -27,6 +27,7 @@ import (
 	"github.com/jerry-tao/fily/pkg/scraper/itunes"
 	"github.com/jerry-tao/fily/pkg/scraper/lrclib"
 	"github.com/jerry-tao/fily/pkg/scraper/musicbrainz"
+	"github.com/jerry-tao/fily/pkg/scraper/wikimedia"
 	"golang.org/x/text/encoding/simplifiedchinese"
 	"golang.org/x/text/encoding/unicode"
 )
@@ -52,8 +53,10 @@ type Service struct {
 
 func New(root string, database db.Database) *Service {
 	reg := scraper.NewRegistry()
+	mb := musicbrainz.New()
 	_ = reg.Register(itunes.New())
-	_ = reg.Register(musicbrainz.New())
+	_ = reg.Register(mb)
+	_ = reg.Register(wikimedia.New(mb.ResolveArtistWikidata))
 	_ = reg.Register(lrclib.New())
 	return &Service{
 		database: database, store: database.Music(),
@@ -67,7 +70,7 @@ func New(root string, database db.Database) *Service {
 	}
 }
 
-// SetScrapers replaces the metadata/lyrics scraper registry (useful for custom configuration or tests).
+// SetScrapers replaces the scraper registry (useful for custom configuration or tests).
 func (s *Service) SetScrapers(reg *scraper.Registry) {
 	s.editMu.Lock()
 	defer s.editMu.Unlock()

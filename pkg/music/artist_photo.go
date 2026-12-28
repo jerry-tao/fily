@@ -58,14 +58,14 @@ func (s *Service) SaveManualArtistPhoto(ctx context.Context, name string, data [
 	if isVariousArtists(name) {
 		return nil, errors.New("不能为「多位艺术家」设置照片")
 	}
-	return s.saveArtistPhoto(ctx, name, data, db.MusicArtistPhoto{Kind: "manual"})
+	return s.saveArtistPhoto(ctx, name, name, data, db.MusicArtistPhoto{Kind: "manual"})
 }
 
 func (s *Service) DeleteManualArtistPhoto(ctx context.Context, name string) error {
 	return s.store.DeleteManualArtistPhoto(ctx, name)
 }
 
-func (s *Service) saveArtistPhoto(ctx context.Context, key string, data []byte, photo db.MusicArtistPhoto) (*ArtistPhotoView, error) {
+func (s *Service) saveArtistPhoto(ctx context.Context, key, name string, data []byte, photo db.MusicArtistPhoto) (*ArtistPhotoView, error) {
 	if len(data) == 0 || len(data) > MaxArtistPhotoSize {
 		return nil, errors.New("图片为空或超过 10 MB")
 	}
@@ -87,7 +87,7 @@ func (s *Service) saveArtistPhoto(ctx context.Context, key string, data []byte, 
 	}
 	version := sha256.Sum256(data)
 	photo.Version = hex.EncodeToString(version[:])
-	saved, err := s.store.SaveArtistPhoto(ctx, key, mime, data, photo)
+	saved, err := s.store.SaveArtistPhoto(ctx, key, name, mime, data, photo)
 	if err != nil {
 		return nil, err
 	}
@@ -95,52 +95,143 @@ func (s *Service) saveArtistPhoto(ctx context.Context, key string, data []byte, 
 }
 
 func (s *Service) ArtistPhoto(ctx context.Context, name, mbid string) (*ArtistPhotoView, error) {
-	if isVariousArtists(name) {
+	if name == "" || isVariousArtists(name) {
 		return nil, nil
 	}
-	if manual, err := s.ManualArtistPhoto(ctx, name); manual != nil || err != nil {
+	aliases, err := s.store.ArtistPhotoAliases(ctx, name, normalizeArtistKey(name))
+	if err != nil {
+		return nil, err
+	}
+	canonical := name
+	ids := make(map[string]bool)
+	for _, alias := range aliases {
+		canonical = alias.CanonicalName
+		if id := strings.ToLower(alias.MBID); id != "" {
+			ids[id] = true
+		}
+	}
+
+	if manual, err := s.ManualArtistPhoto(ctx, canonical); manual != nil || err != nil {
 		return manual, err
 	}
+	if canonical != name {
+		if manual, err := s.ManualArtistPhoto(ctx, name); manual != nil || err != nil {
+			return manual, err
+		}
+	}
+	if mbid == "" && len(ids) == 1 {
+		for id := range ids {
+			mbid = id
+		}
+	}
+	if mbid == "" && len(ids) > 1 {
+		return nil, nil
+	}
+	mbid = strings.ToLower(mbid)
 
-	key := "name:" + strings.ToLower(name)
+	key := "name:" + strings.ToLower(canonical)
 	if mbid != "" {
-		key = "mbid:" + strings.ToLower(mbid)
+		key = "mbid:" + mbid
+		if stored, err := s.store.OnlineArtistPhoto(ctx, key, ""); !errors.Is(err, sql.ErrNoRows) {
+			if err != nil {
+				return nil, err
+			}
+			return artistPhotoView(stored), nil
+		}
 	}
-	stored, err := s.store.OnlineArtistPhoto(ctx, key)
-	if err == nil {
-		return artistPhotoView(stored), nil
+	// Reuse photos saved by name before an MBID was available. When the caller
+	// has no MBID, also reuse a uniquely matching download made during scraping.
+	names := []string{name, canonical}
+	for _, alias := range aliases {
+		if alias.MBID == "" || strings.EqualFold(alias.MBID, mbid) {
+			names = append(names, alias.AliasName)
+		}
 	}
-	if !errors.Is(err, sql.ErrNoRows) {
-		return nil, err
+	seen := make(map[string]bool)
+	for _, artist := range names {
+		artist = strings.ToLower(artist)
+		if seen[artist] {
+			continue
+		}
+		seen[artist] = true
+		nameKey := ""
+		if mbid != "" {
+			nameKey = "name:" + artist
+		}
+		stored, err := s.store.OnlineArtistPhoto(ctx, nameKey, artist)
+		if err == nil {
+			return artistPhotoView(stored), nil
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return nil, err
+		}
 	}
+	return s.downloadArtistPhoto(ctx, name, canonical, mbid, key)
+}
 
-	provider, err := s.scraperRegistry().Get("musicbrainz")
-	if err != nil {
-		return nil, nil
+func (s *Service) downloadArtistPhoto(ctx context.Context, name, canonical, mbid, key string) (*ArtistPhotoView, error) {
+	req := scraper.LookupRequest{Kind: scraper.KindArtist, Artist: name}
+	if mbid != "" {
+		req.ExternalIDs = scraper.ExternalIDs{"musicbrainz_artist": mbid}
 	}
-	lookup, ok := provider.(scraper.ArtistPhotoProvider)
-	if !ok {
-		return nil, nil
+	var lastErr error
+	for _, provider := range s.scraperRegistry().ArtistPhotoProviders() {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		missKey := "artist-photo:" + provider.Info().ID + ":" + key
+		_, found, err := s.store.GetScrapeCache(ctx, missKey, time.Now())
+		if err != nil {
+			return nil, err
+		}
+		if found {
+			continue
+		}
+		photo, err := provider.LookupArtistPhoto(ctx, req)
+		if errors.Is(err, scraper.ErrNotFound) || (err == nil && photo == nil) {
+			if err := s.store.PutScrapeCache(ctx, missKey, "artist-photo", []byte("null"), time.Now().Add(12*time.Hour)); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		data, err := provider.DownloadArtistPhoto(ctx, photo)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		return s.saveArtistPhoto(ctx, key, canonical, data, db.MusicArtistPhoto{
+			Kind: db.OnlineArtistPhotoKind, SourceURL: photo.SourceURL, Credit: photo.Credit, LicenseURL: photo.LicenseURL,
+		})
 	}
-	missKey := "artist-photo:" + key
-	if _, found, err := s.store.GetScrapeCache(ctx, missKey, time.Now()); found || err != nil {
-		return nil, err
-	}
+	return nil, lastErr
+}
 
-	photo, err := lookup.LookupArtistPhoto(ctx, name, mbid)
-	if errors.Is(err, scraper.ErrNotFound) {
-		return nil, s.store.PutScrapeCache(ctx, missKey, "artist-photo", []byte("null"), time.Now().Add(12*time.Hour))
+// PrefetchScrapedArtistPhotos fills missing photos for the credits of a selected
+// scrape result. Photo lookup failures are independent of the metadata result.
+func (s *Service) PrefetchScrapedArtistPhotos(ctx context.Context, albumArtist, artist, mbid string) {
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	primary := splitAlbumArtists(first(albumArtist, artist))
+	seen := make(map[string]bool)
+	for _, name := range primary {
+		seen[strings.ToLower(name)] = true
+		id := ""
+		if len(primary) == 1 && !isCompoundArtistName(name) {
+			id = mbid
+		}
+		if ctx.Err() == nil {
+			_, _ = s.ArtistPhoto(ctx, name, id)
+		}
 	}
-	if err != nil || photo == nil {
-		return nil, err
+	for _, name := range splitAlbumArtists(artist) {
+		if !seen[strings.ToLower(name)] && ctx.Err() == nil {
+			_, _ = s.ArtistPhoto(ctx, name, "")
+		}
 	}
-	data, err := lookup.DownloadArtistPhoto(ctx, photo)
-	if err != nil {
-		return nil, err
-	}
-	return s.saveArtistPhoto(ctx, key, data, db.MusicArtistPhoto{
-		Kind: "commons", SourceURL: photo.SourceURL, Credit: photo.Credit, LicenseURL: photo.LicenseURL,
-	})
 }
 
 func (s *Service) ServeArtistPhoto(w http.ResponseWriter, r *http.Request, id int, version string) error {

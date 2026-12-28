@@ -113,3 +113,11 @@ func init() {
 		return err
 	})
 }
+
+func init() {
+	AddMigrations(2026122803, func(db *sql.DB) error {
+		_, err := db.Exec(`ALTER TABLE music_artist_photos ADD COLUMN artist_name TEXT NOT NULL COLLATE NOCASE DEFAULT '';
+ CREATE INDEX idx_music_artist_photo_name ON music_artist_photos(kind,artist_name);`)
+		return err
+	})
+}

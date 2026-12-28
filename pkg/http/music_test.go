@@ -18,6 +18,7 @@ import (
 	"github.com/jerry-tao/fily/pkg/scraper"
 	"github.com/jerry-tao/fily/pkg/scraper/lrclib"
 	"github.com/jerry-tao/fily/pkg/scraper/musicbrainz"
+	"github.com/jerry-tao/fily/pkg/scraper/wikimedia"
 	"github.com/stretchr/testify/require"
 )
 
@@ -127,7 +128,9 @@ func TestMusicArtistPhotoCachesMissingPhoto(t *testing.T) {
 		w.Write([]byte(`{"artists":[]}`))
 	})
 	reg := scraper.NewRegistry()
-	require.NoError(t, reg.Register(musicbrainz.New(musicbrainz.Options{BaseURL: "https://mock.mb", HTTPClient: client})))
+	mb := musicbrainz.New(musicbrainz.Options{BaseURL: "https://mock.mb", HTTPClient: client})
+	require.NoError(t, reg.Register(mb))
+	require.NoError(t, reg.Register(wikimedia.New(mb.ResolveArtistWikidata, wikimedia.Options{HTTPClient: client})))
 	s.SetScrapers(reg)
 	api := NewMusicAPI(s, database.Music())
 	for _, name := range []string{"Artist", "Artist", "Various+Artists"} {
@@ -151,6 +154,10 @@ func TestMusicArtistPhotoStoresUploadsAndDownloadsLocally(t *testing.T) {
 	client := mockScraperClient(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Host {
 		case "mock.mb":
+			if r.URL.Path == "/release/release-id" {
+				fmt.Fprintf(w, `{"id":"release-id","title":"Album","artist-credit":[{"name":"Artist","artist":{"id":%q}}]}`, mbid)
+				return
+			}
 			require.Equal(t, "/artist/"+mbid, r.URL.Path)
 			io.WriteString(w, `{"relations":[{"type":"wikidata","url":{"resource":"https://www.wikidata.org/wiki/Q42"}}]}`)
 		case "www.wikidata.org":
@@ -171,13 +178,18 @@ func TestMusicArtistPhotoStoresUploadsAndDownloadsLocally(t *testing.T) {
 	root := t.TempDir()
 	s := music.New(root, database)
 	reg := scraper.NewRegistry()
-	require.NoError(t, reg.Register(musicbrainz.New(musicbrainz.Options{BaseURL: "https://mock.mb", HTTPClient: client})))
+	mb := musicbrainz.New(musicbrainz.Options{BaseURL: "https://mock.mb", HTTPClient: client})
+	require.NoError(t, reg.Register(mb))
+	require.NoError(t, reg.Register(wikimedia.New(mb.ResolveArtistWikidata, wikimedia.Options{HTTPClient: client})))
 	s.SetScrapers(reg)
 	api := NewMusicAPI(s, database.Music())
 	request := func(method, path string, body []byte, status int) *httptest.ResponseRecorder {
 		t.Helper()
 		w := httptest.NewRecorder()
 		r := httptest.NewRequest(method, path, bytes.NewReader(body))
+		if method == http.MethodPost {
+			r.Header.Set("Content-Type", "application/json")
+		}
 		api.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), accountContextKey{}, 1)))
 		require.Equal(t, status, w.Code, w.Body.String())
 		return w
@@ -194,7 +206,12 @@ func TestMusicArtistPhotoStoresUploadsAndDownloadsLocally(t *testing.T) {
 		return strings.TrimPrefix(photo.URL, "/api/music")
 	}
 	const path = "/artist-photo?name=Artist"
-	online := readPhoto(request("GET", path+"&mbid="+mbid, nil, 200))
+	const fetchAlbum = `{"providerId":"musicbrainz","id":"release-id","kind":"album"}`
+	for range 2 {
+		request("POST", "/scrape/fetch", []byte(fetchAlbum), 200)
+	}
+	require.Equal(t, 1, downloads)
+	online := readPhoto(request("GET", path, nil, 200))
 	require.False(t, online.Manual)
 	require.Equal(t, "https://creativecommons.org/licenses/by-sa/4.0/", online.LicenseURL)
 	require.Equal(t, "Example Author · CC BY-SA 4.0", online.Credit)

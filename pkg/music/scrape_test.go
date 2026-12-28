@@ -16,6 +16,7 @@ import (
 	"github.com/jerry-tao/fily/pkg/scraper/itunes"
 	"github.com/jerry-tao/fily/pkg/scraper/lrclib"
 	"github.com/jerry-tao/fily/pkg/scraper/musicbrainz"
+	"github.com/jerry-tao/fily/pkg/scraper/wikimedia"
 	"github.com/stretchr/testify/require"
 )
 
@@ -188,12 +189,12 @@ func TestDefaultScraperProvidersRegistered(t *testing.T) {
 
 	s := New(t.TempDir(), database)
 	providers := s.ScraperProviders()
-	if len(providers) != 3 {
-		t.Fatalf("expected 3 default music providers, got %d: %+v", len(providers), providers)
-	}
-	if providers[0].ID != itunes.ProviderID || providers[1].ID != lrclib.ProviderID || providers[2].ID != musicbrainz.ProviderID {
-		t.Fatalf("unexpected default providers: %+v", providers)
-	}
+	require.Len(t, providers, 4)
+	require.Equal(t, []string{itunes.ProviderID, lrclib.ProviderID, musicbrainz.ProviderID, wikimedia.ProviderID},
+		[]string{providers[0].ID, providers[1].ID, providers[2].ID, providers[3].ID})
+	photoProviders := s.scraperRegistry().ArtistPhotoProviders()
+	require.Len(t, photoProviders, 1)
+	require.Equal(t, wikimedia.ProviderID, photoProviders[0].Info().ID)
 }
 
 func TestScrapeSearchAndFetchWithMockProviders(t *testing.T) {

@@ -50,6 +50,13 @@ type ArtworkProvider interface {
 	FetchArtwork(ctx context.Context, req LookupRequest) ([]Artwork, error)
 }
 
+// ArtistPhotoProvider finds artist photos with attribution and downloads their thumbnails.
+type ArtistPhotoProvider interface {
+	Provider
+	LookupArtistPhoto(ctx context.Context, req LookupRequest) (*ArtistPhoto, error)
+	DownloadArtistPhoto(ctx context.Context, photo *ArtistPhoto) ([]byte, error)
+}
+
 // LyricsProvider is implemented by providers that fetch synced (.lrc) or plain
 // lyrics (e.g. LRCLIB).
 type LyricsProvider interface {

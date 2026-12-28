@@ -286,6 +286,9 @@ func NewMusicAPI(s *music.Service, store *db.MusicStore) http.Handler {
 			return
 		}
 		out, err := s.ScrapeFetch(r.Context(), input.ScrapeFetchRequest)
+		if err == nil && out != nil {
+			s.PrefetchScrapedArtistPhotos(r.Context(), out.AlbumArtist, out.Artist, out.ExternalIDs.Get("musicbrainz_artist"))
+		}
 		if err == nil && out != nil && input.Kind == scraper.KindAlbum && len(input.LocalTracks) > 0 {
 			musicResponse(w, struct {
 				*scraper.MusicMetadata

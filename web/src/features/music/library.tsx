@@ -251,7 +251,7 @@ function ArtistCard({ mbid, ...card }: ComponentProps<typeof AlbumCard> & { mbid
       credit={photoVisible && photo.sourceUrl && (
         <div className="artist-card-credit">
           <a href={photo.sourceUrl} target="_blank" rel="noreferrer" title={photo.credit}>
-            {photo.credit || "Wikimedia Commons"}
+            {photo.credit || tr("来源")}
           </a>
           {photo.licenseUrl && (
             <a className="artist-card-license" href={photo.licenseUrl} target="_blank" rel="noreferrer">

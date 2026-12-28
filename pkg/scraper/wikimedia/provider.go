@@ -1,4 +1,4 @@
-package musicbrainz
+package wikimedia
 
 import (
 	"context"
@@ -9,61 +9,69 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/jerry-tao/fily/pkg/scraper"
 	"golang.org/x/net/html"
 )
 
-var (
-	artistMBID         = regexp.MustCompile(`^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$`)
-	wikidataArtistPath = regexp.MustCompile(`^/wiki/(Q[1-9][0-9]*)$`)
-	commonsCCLicense   = regexp.MustCompile(`^cc-(by(?:-sa)?)-(1\.0|2\.0|2\.5|3\.0|4\.0)$`)
+const (
+	ProviderID = "wikimedia"
+	commonsAPI = "https://commons.wikimedia.org/w/api.php"
+	userAgent  = "Fily/1.0 (https://github.com/jerry-tao/fily)"
 )
 
-func (p *Provider) LookupArtistPhoto(ctx context.Context, name, id string) (*scraper.ArtistPhoto, error) {
-	if id == "" {
+var (
+	wikidataID       = regexp.MustCompile(`^Q[1-9][0-9]*$`)
+	commonsCCLicense = regexp.MustCompile(`^cc-(by(?:-sa)?)-(1\.0|2\.0|2\.5|3\.0|4\.0)$`)
+)
+
+// ArtistResolver resolves an artist name or MusicBrainz artist ID to a Wikidata item.
+type ArtistResolver func(ctx context.Context, name, mbid string) (string, error)
+
+type Options struct {
+	HTTPClient *http.Client
+}
+
+type Provider struct {
+	resolve ArtistResolver
+	client  *http.Client
+}
+
+func New(resolve ArtistResolver, opts ...Options) *Provider {
+	client := scraper.NewHTTPClient(15 * time.Second)
+	if len(opts) > 0 && opts[0].HTTPClient != nil {
+		client = opts[0].HTTPClient
+	}
+	return &Provider{resolve: resolve, client: client}
+}
+
+func (p *Provider) Info() scraper.ProviderInfo {
+	return scraper.ProviderInfo{
+		ID: ProviderID, Name: "Wikimedia Commons",
+		Description:  "通过 Wikidata 查找艺术家照片，提供 Wikimedia Commons 缩略图与许可信息",
+		Kinds:        []scraper.Kind{scraper.KindArtist},
+		Capabilities: []scraper.Capability{scraper.CapArtwork},
+	}
+}
+
+func (p *Provider) Configure(scraper.Config) error { return nil }
+
+func (p *Provider) Test(ctx context.Context) error {
+	params := url.Values{"action": {"query"}, "meta": {"siteinfo"}, "siprop": {"general"}, "format": {"json"}}
+	return p.getJSON(ctx, commonsAPI, params, &struct{}{})
+}
+
+func (p *Provider) LookupArtistPhoto(ctx context.Context, req scraper.LookupRequest) (*scraper.ArtistPhoto, error) {
+	item := req.ExternalIDs.Get("wikidata")
+	if item == "" && p.resolve != nil {
 		var err error
-		id, err = p.unambiguousArtistID(ctx, name)
+		item, err = p.resolve(ctx, req.Artist, req.ExternalIDs.Get("musicbrainz_artist"))
 		if err != nil {
 			return nil, err
 		}
 	}
-	if !artistMBID.MatchString(id) {
-		return nil, scraper.ErrNotFound
-	}
-
-	var artist struct {
-		Relations []struct {
-			Type  string `json:"type"`
-			Ended bool   `json:"ended"`
-			URL   struct {
-				Resource string `json:"resource"`
-			} `json:"url"`
-		} `json:"relations"`
-	}
-	params := url.Values{"inc": {"url-rels"}, "fmt": {"json"}}
-	if err := p.getJSON(ctx, "/artist/"+id, params, &artist); err != nil {
-		return nil, err
-	}
-	var item string
-	for _, rel := range artist.Relations {
-		if rel.Type != "wikidata" || rel.Ended {
-			continue
-		}
-		link, err := url.Parse(rel.URL.Resource)
-		if err != nil || (link.Hostname() != "www.wikidata.org" && link.Hostname() != "wikidata.org") {
-			continue
-		}
-		match := wikidataArtistPath.FindStringSubmatch(link.Path)
-		if len(match) == 0 {
-			continue
-		}
-		if item != "" && item != match[1] {
-			return nil, scraper.ErrNotFound
-		}
-		item = match[1]
-	}
-	if item == "" {
+	if !wikidataID.MatchString(item) {
 		return nil, scraper.ErrNotFound
 	}
 	file, err := p.wikidataArtistImage(ctx, item)
@@ -73,34 +81,28 @@ func (p *Provider) LookupArtistPhoto(ctx context.Context, name, id string) (*scr
 	return p.commonsArtistPhoto(ctx, file)
 }
 
-func (p *Provider) unambiguousArtistID(ctx context.Context, name string) (string, error) {
-	name = cleanTerm(name)
-	if name == "" {
-		return "", scraper.ErrNotFound
-	}
-	term := escapeLucene(name)
-	artists, err := p.searchArtists(ctx, fmt.Sprintf(`artist:"%[1]s" OR alias:"%[1]s"`, term), "25")
+func (p *Provider) getJSON(ctx context.Context, endpoint string, params url.Values, dst any) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint+"?"+params.Encode(), nil)
 	if err != nil {
-		return "", err
+		return err
 	}
-	var id string
-	for _, artist := range artists {
-		matches := strings.EqualFold(strings.TrimSpace(artist.Name), name)
-		for _, alias := range artist.Aliases {
-			matches = matches || strings.EqualFold(strings.TrimSpace(alias.Name), name)
-		}
-		if !matches {
-			continue
-		}
-		if id != "" && id != artist.ID {
-			return "", scraper.ErrNotFound
-		}
-		id = artist.ID
+	req.Header.Set("User-Agent", userAgent)
+	req.Header.Set("Accept", "application/json")
+	resp, err := p.client.Do(req)
+	if err != nil {
+		return err
 	}
-	if id == "" || len(artists) == 25 {
-		return "", scraper.ErrNotFound
+	defer resp.Body.Close()
+	switch resp.StatusCode {
+	case http.StatusOK:
+		return json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(dst)
+	case http.StatusNotFound:
+		return scraper.ErrNotFound
+	case http.StatusTooManyRequests, http.StatusServiceUnavailable:
+		return &scraper.RateLimitError{ProviderID: ProviderID}
+	default:
+		return fmt.Errorf("Wikimedia: unexpected status %d", resp.StatusCode)
 	}
-	return id, nil
 }
 
 func (p *Provider) wikidataArtistImage(ctx context.Context, item string) (string, error) {
@@ -109,7 +111,7 @@ func (p *Provider) wikidataArtistImage(ctx context.Context, item string) (string
 		Error  *struct{ Code string } `json:"error"`
 		Claims json.RawMessage        `json:"claims"`
 	}
-	if err := p.getJSONAt(ctx, "https://www.wikidata.org/w/api.php", params, &response); err != nil {
+	if err := p.getJSON(ctx, "https://www.wikidata.org/w/api.php", params, &response); err != nil {
 		return "", err
 	}
 	if response.Error != nil {
@@ -170,7 +172,7 @@ func (p *Provider) commonsArtistPhoto(ctx context.Context, file string) (*scrape
 			} `json:"pages"`
 		} `json:"query"`
 	}
-	if err := p.getJSONAt(ctx, "https://commons.wikimedia.org/w/api.php", params, &response); err != nil {
+	if err := p.getJSON(ctx, commonsAPI, params, &response); err != nil {
 		return nil, err
 	}
 	if response.Error != nil {
@@ -223,10 +225,7 @@ func (p *Provider) DownloadArtistPhoto(ctx context.Context, photo *scraper.Artis
 	if !isWikimediaURL(photo.URL, "upload.wikimedia.org") {
 		return nil, scraper.ErrNotFound
 	}
-	p.mu.Lock()
 	client := *p.client
-	ua := p.userAgent
-	p.mu.Unlock()
 	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
 		if len(via) >= 5 || !isWikimediaURL(req.URL.String(), "upload.wikimedia.org") {
 			return http.ErrUseLastResponse
@@ -237,7 +236,7 @@ func (p *Provider) DownloadArtistPhoto(ctx context.Context, photo *scraper.Artis
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("User-Agent", ua)
+	req.Header.Set("User-Agent", userAgent)
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, err

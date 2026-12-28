@@ -142,6 +142,11 @@ func (r *Registry) ArtworkProviders(kind Kind, preferredIDs []string) []ArtworkP
 	return filterTyped[ArtworkProvider](r.Resolve(kind, CapArtwork, preferredIDs))
 }
 
+// ArtistPhotoProviders returns the registered sources dedicated to artist artwork.
+func (r *Registry) ArtistPhotoProviders() []ArtistPhotoProvider {
+	return filterTyped[ArtistPhotoProvider](r.Resolve(KindArtist, CapArtwork, nil))
+}
+
 // LyricsProviders returns matching providers that implement LyricsProvider.
 func (r *Registry) LyricsProviders(preferredIDs []string) []LyricsProvider {
 	return filterTyped[LyricsProvider](r.Resolve(KindTrack, CapLyrics, preferredIDs))

@@ -517,17 +517,11 @@ func (p *Provider) getJSON(ctx context.Context, endpoint string, params url.Valu
 	}
 	p.mu.Lock()
 	base := p.baseURL
-	p.mu.Unlock()
-	return p.getJSONAt(ctx, base+endpoint, params, dst)
-}
-
-func (p *Provider) getJSONAt(ctx context.Context, endpoint string, params url.Values, dst any) error {
-	p.mu.Lock()
 	ua := p.userAgent
 	client := p.client
 	p.mu.Unlock()
 
-	reqURL := endpoint
+	reqURL := base + endpoint
 	if len(params) > 0 {
 		reqURL += "?" + params.Encode()
 	}

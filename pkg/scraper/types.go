@@ -310,8 +310,3 @@ type ArtistPhoto struct {
 	Credit     string
 	LicenseURL string
 }
-
-type ArtistPhotoProvider interface {
-	LookupArtistPhoto(ctx context.Context, name, id string) (*ArtistPhoto, error)
-	DownloadArtistPhoto(ctx context.Context, photo *ArtistPhoto) ([]byte, error)
-}
