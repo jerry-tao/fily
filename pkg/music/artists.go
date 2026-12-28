@@ -109,6 +109,54 @@ func isGenericArtistDir(name string) bool {
 	return genericArtistDirs[strings.ToLower(strings.TrimSpace(name))]
 }
 
+// Semicolons preserve multiple credits in formats with a single album-artist field.
+func splitAlbumArtists(value string) []string {
+	var names []string
+	seen := make(map[string]bool)
+	for _, part := range strings.FieldsFunc(value, func(r rune) bool { return r == ';' || r == '；' }) {
+		name := strings.TrimSpace(part)
+		key := strings.ToLower(name)
+		if name != "" && !seen[key] {
+			names = append(names, name)
+			seen[key] = true
+		}
+	}
+	return names
+}
+
+func creditedArtistNames(t Track) []string {
+	if names := splitAlbumArtists(t.AlbumArtist); len(names) > 0 {
+		return names
+	}
+	if name := strings.TrimSpace(t.Artist); name != "" {
+		return []string{name}
+	}
+	return nil
+}
+
+func isVariousArtists(name string) bool {
+	return strings.EqualFold(name, "Various Artists") || name == "多位艺术家"
+}
+
+func renameAlbumArtist(value, performer, canonical string, aliasKeys map[string]bool) string {
+	names := splitAlbumArtists(value)
+	changed := false
+	for i, name := range names {
+		if name != canonical && aliasKeys[normalizeArtistKey(name)] && !isVariousArtists(name) {
+			names[i] = canonical
+			changed = true
+		}
+	}
+	if len(names) <= 1 && aliasKeys[normalizeArtistKey(performer)] &&
+		(len(names) == 0 || !isVariousArtists(names[0])) {
+		return canonical
+	}
+	if !changed {
+		return value
+	}
+	return strings.Join(splitAlbumArtists(strings.Join(names, "; ")), "; ")
+}
+
 func isCompoundArtistName(name string) bool {
 	lower := strings.ToLower(name)
 	for _, sep := range []string{" - ", " / ", " & ", " feat.", " feat ", " ft.", " ft ", " vs. ", " vs ", "、", "×"} {
@@ -272,21 +320,29 @@ func (s *Service) ArtistMergeSuggestions(ctx context.Context) ([]ArtistMergeSugg
 		if tr.Offline {
 			continue
 		}
-		raw := strings.TrimSpace(first(tr.AlbumArtist, tr.Artist))
-		if raw == "" {
-			continue
-		}
-		resolved := resolveArtistWithAliases(raw, aliasMap)
-		st, ok := artistStats[resolved]
-		if !ok {
-			st = &stats{albums: make(map[string]struct{})}
-			artistStats[resolved] = st
-		}
-		st.tracks++
-		if tr.Group != "" {
-			st.albums[tr.Group] = struct{}{}
+		names := creditedArtistNames(tr)
+		resolvedNames := make(map[string]bool, len(names))
+		for _, name := range names {
+			resolved := resolveArtistWithAliases(name, aliasMap)
+			if resolvedNames[resolved] {
+				continue
+			}
+			resolvedNames[resolved] = true
+			st := artistStats[resolved]
+			if st == nil {
+				st = &stats{albums: make(map[string]struct{})}
+				artistStats[resolved] = st
+			}
+			st.tracks++
+			if tr.Group != "" {
+				st.albums[tr.Group] = struct{}{}
+			}
 		}
 
+		if len(names) != 1 || isVariousArtists(names[0]) {
+			continue
+		}
+		resolved := resolveArtistWithAliases(names[0], aliasMap)
 		dir := albumDirOf(tr.Path)
 		if dir != "/" {
 			parts := strings.Split(strings.Trim(dir, "/"), "/")
@@ -490,10 +546,7 @@ func (s *Service) syncCanonicalArtistToNFO(ctx context.Context, account int, can
 		if tr.Offline {
 			continue
 		}
-		aa := strings.TrimSpace(tr.AlbumArtist)
-		ar := strings.TrimSpace(tr.Artist)
-		match := (aa != "" && aliasKeys[normalizeArtistKey(aa)]) || (ar != "" && aliasKeys[normalizeArtistKey(ar)])
-		if !match || aa == canonical {
+		if renameAlbumArtist(tr.AlbumArtist, tr.Artist, canonical, aliasKeys) == tr.AlbumArtist {
 			continue
 		}
 		dirKey := tr.Bucket + "\x00" + path.Dir(tr.Path)
@@ -514,10 +567,10 @@ func (s *Service) syncCanonicalArtistToNFO(ctx context.Context, account int, can
 		if _, ok := preview.Values["albumArtist"]; !ok {
 			continue
 		}
-		if preview.Values["albumArtist"] == canonical {
+		val := renameAlbumArtist(preview.Values["albumArtist"], rep.Artist, canonical, aliasKeys)
+		if val == preview.Values["albumArtist"] || val == "" {
 			continue
 		}
-		val := canonical
 		results := s.ApplyMetadata(ctx, account, []EditItem{{
 			TrackID: rep.ID,
 			Base:    preview.Base,
@@ -712,18 +765,15 @@ func (s *Service) EnrichArtistsFromMusicBrainz(ctx context.Context, req EnrichAr
 			if tr.Offline {
 				continue
 			}
-			name := strings.TrimSpace(first(tr.AlbumArtist, tr.Artist))
-			if name == "" || isCompoundArtistName(name) || isGenericArtistDir(name) {
-				continue
+			for _, name := range creditedArtistNames(tr) {
+				if isCompoundArtistName(name) || isGenericArtistDir(name) || isVariousArtists(name) || hasMBID[normalizeArtistKey(name)] {
+					continue
+				}
+				if albumCounts[name] == nil {
+					albumCounts[name] = make(map[string]struct{})
+				}
+				albumCounts[name][tr.Group] = struct{}{}
 			}
-			key := normalizeArtistKey(name)
-			if hasMBID[key] {
-				continue
-			}
-			if albumCounts[name] == nil {
-				albumCounts[name] = make(map[string]struct{})
-			}
-			albumCounts[name][tr.Group] = struct{}{}
 		}
 		type cand struct {
 			name   string

@@ -42,12 +42,14 @@ import { ArtistMergeDialog } from "./artist-merge-dialog";
 import { ArtistRenameDialog } from "./artist-rename-dialog";
 import {
   buildArtistResolver,
+  isVariousArtists,
   playlistId,
   trackTitle,
   libraryQuery,
   musicScrapeSummaryQuery,
   useCollection,
   coverUrl,
+  splitAlbumArtists,
   time,
   type Track,
 } from "./api";
@@ -605,18 +607,43 @@ function MusicLibraryView({ route }: { route: MusicLocation }) {
     );
   };
   const artistResolver = buildArtistResolver(original ? undefined : data);
-  const artistNameOf = (t: Track) => {
-    const raw = showTrackArtists
-      ? t.artist || t.albumArtist
-      : t.albumArtist || t.artist;
-    return original ? raw : artistResolver.resolve(raw);
+  const albumCredits = new Map<string, Set<string>>();
+  const compilationArtists = new Map<string, Set<string>>();
+  for (const t of songs) {
+    if (!t.albumArtist) continue;
+    const credits = albumCredits.get(t.group) ?? new Set<string>();
+    for (const name of splitAlbumArtists(t.albumArtist)) {
+      credits.add(isVariousArtists(name) ? "Various Artists" : artistResolver.resolve(name));
+    }
+    albumCredits.set(t.group, credits);
+  }
+  for (const t of songs) {
+    if (!t.artist.trim() || !albumCredits.get(t.group)?.has("Various Artists")) continue;
+    const performers = compilationArtists.get(t.group) ?? new Set<string>();
+    performers.add(artistResolver.resolve(t.artist));
+    compilationArtists.set(t.group, performers);
+  }
+  const albumArtistLabel = (t: Track) => {
+    const credits = albumCredits.get(t.group);
+    if (!credits?.size) return "";
+    if (credits.size > 1 || credits.has("Various Artists")) return tr("多位艺术家");
+    return [...credits][0];
   };
-  const keyOf = (t: Track) =>
-    tab === "专辑" || tab === "待整理"
-      ? t.group
-      : tab === "艺术家"
-        ? artistNameOf(t) || "\0"
-        : t.bucket + " · " + (t.path.slice(0, t.path.lastIndexOf("/")) || "/");
+  const artistKeys = (t: Track) => {
+    if (showTrackArtists && t.artist.trim()) return [artistResolver.resolve(t.artist)];
+    const credits = albumCredits.get(t.group);
+    if (credits?.has("Various Artists")) {
+      return [...new Set([...credits, ...(compilationArtists.get(t.group) ?? [])])];
+    }
+    if (credits?.size) return [...credits];
+    return [artistResolver.resolve(t.artist) || "\0"];
+  };
+  const artistTitle = (key: string) =>
+    key === "\0" ? tr("未知艺术家") : isVariousArtists(key) ? tr("多位艺术家") : key;
+  const artistNameOf = (t: Track) => {
+    if (showTrackArtists && t.artist) return artistResolver.resolve(t.artist);
+    return albumArtistLabel(t) || artistResolver.resolve(t.artist);
+  };
   const groupTitle = (t: Track) =>
     tab === "专辑"
       ? t.album || tr("未归档专辑")
@@ -654,17 +681,14 @@ function MusicLibraryView({ route }: { route: MusicLocation }) {
     if (coverFilter === "missing_cover" && (t.cover || t.coverId)) return false;
     if (coverFilter === "has_cover" && !t.cover && !t.coverId) return false;
     if (!term) return true;
-    const resolvedAA = original
-      ? ""
-      : artistResolver.resolve(t.albumArtist || t.artist);
-    const aliasNames = resolvedAA ? artistResolver.aliasesOf(resolvedAA) : [];
+    const names = [...(albumCredits.get(t.group) ?? []), artistResolver.resolve(t.artist)];
     return [
       trackTitle(t, tr),
       t.artist,
       t.album,
       t.albumArtist,
-      resolvedAA,
-      ...aliasNames,
+      albumArtistLabel(t),
+      ...names.flatMap((name) => [name, ...artistResolver.aliasesOf(name)]),
     ].some((v) => v.toLocaleLowerCase().includes(term));
   });
   const sortedFiltered =
@@ -727,9 +751,10 @@ function MusicLibraryView({ route }: { route: MusicLocation }) {
       }
     } else {
       for (const t of filtered) {
-        const k = keyOf(t);
-        if (!groups.has(k)) groups.set(k, []);
-        groups.get(k)!.push(t);
+        for (const k of tab === "艺术家" ? artistKeys(t) : [t.group]) {
+          if (!groups.has(k)) groups.set(k, []);
+          groups.get(k)!.push(t);
+        }
       }
     }
   }
@@ -740,8 +765,8 @@ function MusicLibraryView({ route }: { route: MusicLocation }) {
       const unknownA = ka === "\0";
       const unknownB = kb === "\0";
       if (unknownA !== unknownB) return unknownA ? 1 : -1;
-      const nameA = groupTitle(itemsA[0]);
-      const nameB = groupTitle(itemsB[0]);
+      const nameA = artistTitle(ka);
+      const nameB = artistTitle(kb);
       switch (artistSort) {
         case "name_desc":
           return cmpText(nameB, nameA);
@@ -805,7 +830,7 @@ function MusicLibraryView({ route }: { route: MusicLocation }) {
     !original &&
     !groups.has(activeGroup)
   ) {
-    activeGroup = artistResolver.resolve(activeGroup);
+    activeGroup = isVariousArtists(activeGroup) ? "Various Artists" : artistResolver.resolve(activeGroup);
   }
   const playlist = tab === "歌单" && activeGroup !== null && !term;
   const ids = playlist
@@ -873,11 +898,14 @@ function MusicLibraryView({ route }: { route: MusicLocation }) {
           .flatMap(([, items]) => sortTracks(items))
           .filter((t) => !t.offline)
       : tab === "艺术家"
-        ? sortedGroups
-            .flatMap(([, items]) =>
-              groupAlbums(items, tr("未归档专辑")).flatMap((a) => a.tracks),
-            )
-            .filter((t) => !t.offline)
+        ? [...new Map(
+            sortedGroups
+              .flatMap(([, items]) =>
+                groupAlbums(items, tr("未归档专辑")).flatMap((a) => a.tracks),
+              )
+              .filter((t) => !t.offline)
+              .map((t) => [t.id, t]),
+          ).values()]
         : []
     : folders
       ? folderTracks.filter((t) => !t.offline)
@@ -891,13 +919,15 @@ function MusicLibraryView({ route }: { route: MusicLocation }) {
         : playlist
           ? list?.name || tr("我的收藏")
           : activeGroup && grouped && rows[0]
-            ? groupTitle(rows[0])
+            ? tab === "艺术家"
+              ? artistTitle(activeGroup)
+              : groupTitle(rows[0])
             : term
               ? tr("搜索结果")
               : tr(tab);
   const collectionMeta = inArtistAlbum
     ? [
-        (artistTracks[0] && artistNameOf(artistTracks[0])) || tr("未知艺术家"),
+        albumArtistLabel(selectedArtistAlbum.tracks[0]) || artistTitle(activeGroup ?? "\0"),
         tr("{0} 首", selectedArtistAlbum.tracks.length),
       ].join(" · ")
     : inArtistDetail && artistAlbums.length > 0
@@ -911,7 +941,7 @@ function MusicLibraryView({ route }: { route: MusicLocation }) {
               (selectedFolder.path === "/" ? "" : selectedFolder.path),
             tr("{0} 首", rows.length),
           ].join(" · ")
-        : "";
+        : albumDetailTracks ? albumArtistLabel(albumDetailTracks[0]) : "";
   const canEditAlbum =
     ((tab === "专辑" || tab === "待整理") &&
       activeGroup !== null &&
@@ -957,7 +987,7 @@ function MusicLibraryView({ route }: { route: MusicLocation }) {
   }
   function renameArtist(name: string, fallback: Track[]) {
     const artistTracks = songs.filter(
-      (track) => (artistNameOf(track) || "\0") === name,
+      (track) => artistKeys(track).includes(name),
     );
     setRenamingArtist({
       artist: name,
@@ -1187,7 +1217,7 @@ function MusicLibraryView({ route }: { route: MusicLocation }) {
         <div className="collection-title">
           <div className="collection-title-row">
             <h2>{title}</h2>
-            {inArtistDetail && activeGroup && activeGroup !== "\0" && (
+            {inArtistDetail && activeGroup && activeGroup !== "\0" && !isVariousArtists(activeGroup) && (
               <ActionMenu
                 label={tr("操作 ") + title}
                 actions={artistMenu(
@@ -1318,10 +1348,10 @@ function MusicLibraryView({ route }: { route: MusicLocation }) {
             <AlbumCard
               key={k}
               cover={items.find((t) => t.coverId || t.cover) || items[0]}
-              title={groupTitle(items[0])}
+              title={tab === "艺术家" ? artistTitle(k) : groupTitle(items[0])}
               meta={[
                 tab === "专辑"
-                  ? [items[0].albumArtist, groupYear(items)]
+                  ? [albumArtistLabel(items[0]), groupYear(items)]
                       .filter(Boolean)
                       .join(" · ")
                   : tab === "待整理"
@@ -1332,7 +1362,7 @@ function MusicLibraryView({ route }: { route: MusicLocation }) {
                           : "",
                         items.some((t) => !(t.artist || t.albumArtist))
                           ? tr("未知艺术家")
-                          : items[0].albumArtist,
+                          : albumArtistLabel(items[0]),
                       ]
                         .filter(Boolean)
                         .join(" · ")
@@ -1350,7 +1380,7 @@ function MusicLibraryView({ route }: { route: MusicLocation }) {
               menu={
                 tab === "专辑" || tab === "待整理"
                   ? albumMenu(k, items)
-                  : tab === "艺术家" && k !== "\0"
+                  : tab === "艺术家" && k !== "\0" && !isVariousArtists(k)
                     ? artistMenu(k, items)
                     : undefined
               }
@@ -1368,7 +1398,9 @@ function MusicLibraryView({ route }: { route: MusicLocation }) {
                     key={a.key}
                     cover={a.cover}
                     title={a.title}
-                    meta={tr("{0} 首", a.tracks.length)}
+                    meta={[albumArtistLabel(a.tracks[0]), tr("{0} 首", a.tracks.length)]
+                      .filter(Boolean)
+                      .join(" · ")}
                     onOpen={() => openArtistAlbum(a.key)}
                     menu={albumMenu(a.key, a.tracks)}
                   />

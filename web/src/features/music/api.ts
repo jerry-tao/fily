@@ -24,6 +24,20 @@ export type Track = {
   offline?: boolean;
   coverId?: number;
 };
+
+export function splitAlbumArtists(value: string): string[] {
+  const names = new Map<string, string>();
+  for (const part of value.split(/[;；]/)) {
+    const name = part.trim();
+    const key = name.toLowerCase();
+    if (name && !names.has(key)) names.set(key, name);
+  }
+  return [...names.values()];
+}
+
+export function isVariousArtists(name: string): boolean {
+  return /^(various artists|多位艺术家)$/i.test(name.trim());
+}
 export type Source = { bucketId: number; path: string };
 export type ArtistAlias = {
   aliasKey: string;

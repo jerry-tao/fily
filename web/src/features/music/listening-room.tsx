@@ -34,12 +34,14 @@ import { directoryUrl } from "@/features/files/file-table";
 import { useUrlParams } from "@/lib/navigation";
 import { usePlayer } from "./player";
 import {
+  isVariousArtists,
   libraryQuery,
   playlistId,
   trackTitle,
   time,
   coverUrl,
   quality,
+  splitAlbumArtists,
   useCollection,
   type Playback,
 } from "./api";
@@ -351,13 +353,14 @@ export function ListeningRoom() {
   const albumHref = albumGroup
     ? albumPath(albumGroup)
     : undefined;
-  const artistName = t.artist || t.albumArtist || tr("未知艺术家");
-  const artistTarget = t.artist || t.albumArtist;
-  const needsTrackArtist = !!(
-    t.artist &&
-    t.albumArtist &&
-    t.artist !== t.albumArtist
-  );
+  const credits = splitAlbumArtists(t.albumArtist);
+  const various = credits.length > 1 || credits.some(isVariousArtists);
+  const artistName =
+    t.artist || (various ? tr("多位艺术家") : credits[0]) || tr("未知艺术家");
+  const artistTarget = t.artist || (credits.length === 1
+    ? isVariousArtists(credits[0]) ? "Various Artists" : credits[0]
+    : "");
+  const needsTrackArtist = !!(t.artist && credits.length && !credits.includes(t.artist));
   const artistHref =
     libraryTrack && artistTarget
       ? artistPath(artistTarget) + (needsTrackArtist ? "?trackArtist=1" : "")

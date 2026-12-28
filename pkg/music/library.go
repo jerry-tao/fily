@@ -492,7 +492,7 @@ func (s *Service) Library(ctx context.Context) (Library, error) {
 		aliasMap := buildAliasMap(aliases)
 		resolved := make(map[string]string)
 		for _, track := range out.Tracks {
-			for _, raw := range [...]string{track.Artist, track.AlbumArtist} {
+			for _, raw := range append(splitAlbumArtists(track.AlbumArtist), track.Artist, track.AlbumArtist) {
 				name := strings.TrimSpace(raw)
 				if _, seen := resolved[name]; !seen {
 					resolved[name] = resolveArtistWithAliases(name, aliasMap)

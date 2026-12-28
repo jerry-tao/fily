@@ -13,6 +13,7 @@ import {
   saveAlbumCover,
   scrapeMusicFetch,
   scrapeMusicSearch,
+  splitAlbumArtists,
   tagLabels,
   useCollection,
   type Changes,
@@ -118,7 +119,11 @@ export function MetadataEditor({ items, album, close }: Props) {
     if (album && (key === "trackNumber" || key === "title" || key === "artist")) {
       return trackValue(trackId, key);
     }
-    return draft[key];
+    const value = draft[key];
+    if (key === "albumArtist" && typeof value === "string") {
+      return splitAlbumArtists(value).join("; ") || undefined;
+    }
+    return value;
   }
 
   const editFields = album ? [...fields, ...trackFieldKeys] : fields;
@@ -131,7 +136,9 @@ export function MetadataEditor({ items, album, close }: Props) {
       if (
         v === undefined ||
         p.values[k] === undefined ||
-        p.values[k] === (v ?? "")
+        (k === "albumArtist"
+          ? splitAlbumArtists(p.values[k]).join("; ")
+          : p.values[k]) === (v ?? "")
       )
         continue;
       if (result?.conflicts?.includes(k) && choices[p.trackId + k] !== "mine")
@@ -572,6 +579,13 @@ export function MetadataEditor({ items, album, close }: Props) {
                   ? ""
                   : initial
                 : (draft[k] ?? "");
+            const artistRows = k === "albumArtist"
+              ? typeof draft[k] === "string"
+                ? value.split(";")
+                : splitAlbumArtists(value)
+              : [];
+            const updateArtistRows = (rows: string[]) =>
+              update(k, rows.length ? rows.join(";") : null);
             return (
               <div key={k} className="metadata-field">
                 <label htmlFor={"tag-" + k}>{tr(tagLabels[k])}</label>
@@ -595,22 +609,69 @@ export function MetadataEditor({ items, album, close }: Props) {
                     </button>
                   )}
                 </div>
-                <input
-                  id={"tag-" + k}
-                  disabled={busy || draft[k] === null}
-                  value={value}
-                  maxLength={1024}
-                  placeholder={
-                    draft[k] === null
-                      ? tr("将删除此标签")
-                      : mixed
-                        ? tr("多个值，默认保留")
-                        : fallback
-                          ? tr("默认显示 ") + fallback
-                          : tr("未填写")
-                  }
-                  onChange={(e) => update(k, e.target.value)}
-                />
+                {k === "albumArtist" && draft[k] !== null ? (
+                  <>
+                    {(artistRows.length ? artistRows : [""]).map((name, index) => (
+                      <div className="metadata-artist-row" key={index}>
+                        <input
+                          id={index === 0 ? "tag-albumArtist" : undefined}
+                          aria-label={tr("专辑艺术家 {0}", index + 1)}
+                          disabled={busy}
+                          value={name}
+                          maxLength={1024}
+                          placeholder={index === 0
+                            ? mixed
+                              ? tr("多个值，默认保留")
+                              : fallback
+                                ? tr("默认显示 ") + fallback
+                                : tr("未填写")
+                            : tr("未填写")}
+                          onChange={(e) => {
+                            const rows = artistRows.length ? [...artistRows] : [""];
+                            rows[index] = e.target.value.replaceAll("；", ";");
+                            updateArtistRows(rows);
+                          }}
+                        />
+                        {artistRows.length > 0 && (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            aria-label={tr("移除专辑艺术家 {0}", index + 1)}
+                            onClick={() => updateArtistRows(artistRows.filter((_, i) => i !== index))}
+                          >
+                            {tr("移除")}
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                    <div className="metadata-artist-row">
+                      <button
+                        type="button"
+                        disabled={busy || !artistRows.at(-1)?.trim()}
+                        onClick={() => updateArtistRows([...artistRows, ""])}
+                      >
+                        {tr("添加专辑艺术家")}
+                      </button>
+                    </div>
+                  </>
+                ) : (
+                  <input
+                    id={"tag-" + k}
+                    disabled={busy || draft[k] === null}
+                    value={value}
+                    maxLength={1024}
+                    placeholder={
+                      draft[k] === null
+                        ? tr("将删除此标签")
+                        : mixed
+                          ? tr("多个值，默认保留")
+                          : fallback
+                            ? tr("默认显示 ") + fallback
+                            : tr("未填写")
+                    }
+                    onChange={(e) => update(k, e.target.value)}
+                  />
+                )}
                 {draft[k] !== undefined && (
                   <small>
                     {mixed ? tr("原值各不相同") : tr("原值 ") + label(initial)}

@@ -50,6 +50,34 @@ func applyEditWithSource(s *Service, p EditPreview, c tagChanges) EditResult {
 	return s.ApplyMetadata(context.Background(), 1, []EditItem{{TrackID: p.TrackID, Base: p.Base, Changes: c, WriteSource: true}})[0]
 }
 
+func TestAlbumArtistsRoundTripAndRename(t *testing.T) {
+	needsTools(t)
+	ctx := context.Background()
+	s, id, name := editSetup(t, "song.flac", synthTags(t, "flac", "Performer", "Album"))
+	credits := "First Artist; Earth, Wind & Fire"
+
+	p := previewOne(t, s, id, true)
+	r := applyEditWithSource(s, p, tagChanges{"albumArtist": &credits})
+	require.Empty(t, r.Error)
+	require.Len(t, r.Tracks, 1)
+	require.Equal(t, []string{"First Artist", "Earth, Wind & Fire"}, splitAlbumArtists(r.Tracks[0].AlbumArtist))
+	m, err := s.readAudio(ctx, name)
+	require.NoError(t, err)
+	require.Equal(t, credits, tagValue(m, "albumArtist"))
+	require.Equal(t, credits, previewOne(t, s, id, true).Values["albumArtist"])
+
+	result, err := s.MergeArtists(ctx, 1, MergeArtistsRequest{
+		CanonicalName: "Renamed Artist", Aliases: []string{"First Artist"}, SyncNFO: true,
+	})
+	require.NoError(t, err)
+	require.Equal(t, 1, result.SyncedAlbums)
+	lib, err := s.Library(ctx)
+	require.NoError(t, err)
+	require.Len(t, lib.Tracks, 1)
+	require.Equal(t, "Renamed Artist; Earth, Wind & Fire", lib.Tracks[0].AlbumArtist)
+	require.Equal(t, "Performer", lib.Tracks[0].Artist)
+}
+
 func TestEditOnlyChangedTagsWritesNFO(t *testing.T) {
 	needsTools(t)
 	for _, tc := range []struct {

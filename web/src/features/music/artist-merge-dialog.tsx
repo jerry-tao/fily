@@ -10,7 +10,9 @@ import {
   artistAliasesQuery,
   artistMergeSuggestionsQuery,
   enrichArtistsMusicBrainz,
+  isVariousArtists,
   mergeArtists,
+  splitAlbumArtists,
   unmergeArtist,
   type ArtistMergeSuggestion,
   type ArtistStat,
@@ -117,15 +119,17 @@ export function ArtistMergeDialog({ tracks, close }: Props) {
   const allArtists = useMemo<ArtistStat[]>(() => {
     const map = new Map<string, { tracks: number; albums: Set<string> }>();
     for (const t of tracks) {
-      const name = (t.albumArtist || t.artist || "").trim();
-      if (!name) continue;
-      let st = map.get(name);
-      if (!st) {
-        st = { tracks: 0, albums: new Set() };
-        map.set(name, st);
+      const names = t.albumArtist ? splitAlbumArtists(t.albumArtist) : [t.artist.trim()];
+      for (const name of names) {
+        if (!name || isVariousArtists(name)) continue;
+        let st = map.get(name);
+        if (!st) {
+          st = { tracks: 0, albums: new Set() };
+          map.set(name, st);
+        }
+        st.tracks++;
+        if (t.group) st.albums.add(t.group);
       }
-      st.tracks++;
-      if (t.group) st.albums.add(t.group);
     }
     return Array.from(map.entries())
       .map(([name, st]) => ({ name, trackCount: st.tracks, albumCount: st.albums.size }))

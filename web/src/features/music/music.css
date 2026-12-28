@@ -872,6 +872,12 @@ button.vinyl:disabled {
   grid-column: 1 / -1;
   min-width: 0;
 }
+.metadata-artist-row {
+  grid-column: 1 / -1;
+}
+.metadata-artist-row input {
+  flex: 1;
+}
 .metadata-files,
 .legacy-edits {
   max-height: 28dvh;
