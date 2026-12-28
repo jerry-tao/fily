@@ -210,6 +210,27 @@ func NewMediaAPIWithTickets(s *media.Service, indexing func(int) bool, tickets *
 		}
 		mediaResult(w, nil, s.RecordPlayback(mediaAccountID(r), r.PathValue("id"), input.Position, input.Duration))
 	})
+	m.HandleFunc("GET /subtitles/providers", func(w http.ResponseWriter, r *http.Request) {
+		mediaResult(w, s.SubtitleProviders(), nil)
+	})
+	m.HandleFunc("GET /items/{id}/subtitles/search", func(w http.ResponseWriter, r *http.Request) {
+		query := r.URL.Query()
+		rows, err := s.SearchSubtitles(r.Context(), r.PathValue("id"), query.Get("provider"), query.Get("q"), query.Get("language"))
+		mediaResult(w, rows, err)
+	})
+	m.HandleFunc("POST /items/{id}/subtitles/download", func(w http.ResponseWriter, r *http.Request) {
+		var input struct {
+			media.SubtitleDownload
+			Provider string `json:"provider"`
+		}
+		typ, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
+		if typ != "application/json" || json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&input) != nil {
+			ErrorResponse(ErrInvalidParam, w)
+			return
+		}
+		track, err := s.DownloadSubtitle(r.Context(), mediaAccountID(r), r.PathValue("id"), input.Provider, input.SubtitleDownload)
+		mediaResult(w, track, err)
+	})
 	m.HandleFunc("GET /items/{id}/tracks", func(w http.ResponseWriter, r *http.Request) {
 		tracks, err := s.Tracks(r.Context(), r.PathValue("id"))
 		mediaResult(w, tracks, err)
@@ -518,6 +539,8 @@ func mediaResult(w http.ResponseWriter, value any, err error) {
 		code = 400
 	case errors.Is(err, scraper.ErrUnauthorized):
 		code = 401
+	case errors.Is(err, media.ErrSubtitleExists):
+		code = 409
 	case errors.Is(err, media.ErrTrackRead):
 		code = 422
 	case errors.Is(err, scraper.ErrRateLimited):

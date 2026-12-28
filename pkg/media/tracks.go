@@ -107,8 +107,8 @@ func sidecarsByPath(filePath string) ([]Track, error) {
 	var tracks []Track
 	for _, entry := range entries {
 		name := entry.Name()
-		ext := strings.ToLower(filepath.Ext(name))
-		if !entry.Type().IsRegular() || (ext != ".srt" && ext != ".vtt" && ext != ".ass" && ext != ".ssa") {
+		ext := subtitleExtension(name)
+		if !entry.Type().IsRegular() || ext == "" {
 			continue
 		}
 		base := name[:len(name)-len(ext)]
@@ -119,10 +119,18 @@ func sidecarsByPath(filePath string) ([]Track, error) {
 		if suffix != "" && !strings.HasPrefix(suffix, ".") && !strings.HasPrefix(suffix, " - ") {
 			continue
 		}
-		sum := sha256.Sum256([]byte(name))
-		tracks = append(tracks, Track{ID: "e" + hex.EncodeToString(sum[:16]), Kind: "subtitle", Codec: ext[1:], Title: name, External: true})
+		var language string
+		if code, _, ok := strings.Cut(strings.TrimPrefix(suffix, "."), ".fily-"); ok && subtitleLanguage.MatchString(code) && code != "und" {
+			language = code
+		}
+		tracks = append(tracks, externalSubtitleTrack(name, ext, language))
 	}
 	return tracks, nil
+}
+
+func externalSubtitleTrack(name, ext, language string) Track {
+	sum := sha256.Sum256([]byte(name))
+	return Track{ID: "e" + hex.EncodeToString(sum[:16]), Kind: "subtitle", Codec: ext[1:], Title: name, Language: language, External: true}
 }
 
 func (s *Service) Tracks(ctx context.Context, id string) ([]Track, error) {

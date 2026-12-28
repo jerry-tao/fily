@@ -34,6 +34,9 @@ type Service struct {
 	configMu           sync.Mutex
 	scrapeMu           sync.Mutex
 	scrapers           *scraper.Registry
+	assrtToken         string
+	openSubtitlesKey   string
+	subtitleHTTP       *http.Client
 	downloadClient     *http.Client
 	posterSlots        chan struct{}
 	vsOnce             sync.Once
@@ -76,7 +79,7 @@ func New(root string, buckets db.Database, requestBucketIndex func(int) error, r
 	}
 	s := &Service{
 		dataRoot: root, db: catalog, buckets: buckets, requestBucketIndex: requestBucketIndex,
-		scrapers:  reg,
+		scrapers: reg, subtitleHTTP: scraper.NewHTTPClient(20 * time.Second),
 		snapshots: make(map[int]directorySnapshot), pending: make(map[int]map[string]bool),
 		posterSlots: make(chan struct{}, 2), wake: make(chan struct{}, 1), cancel: cancel, done: make(chan struct{}),
 		autoScrape: true, autoLanguage: "zh-CN", autoPace: 300 * time.Millisecond,

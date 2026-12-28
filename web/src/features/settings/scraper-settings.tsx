@@ -6,11 +6,17 @@ import { queryOptions, useMutation, useQuery, useQueryClient } from "@tanstack/r
 import { Activity, ExternalLink, Eye, EyeOff, Film, Globe, Music2, Save } from "lucide-react";
 import { Loading, PageHeading, QueryError } from "@/components/workspace";
 import { mediaScrapeProvidersQuery, type ScraperProvider } from "@/features/media/api";
+import { subtitleProvidersKey } from "@/features/media/subtitle-search";
 import { useTranslation } from "@/i18n/provider";
 import type { Message } from "@/i18n/translate";
 import { jsonBody, request } from "@/lib/api-client";
 import { systemSettingsEndpoint, type SettingGroup } from "./s3-api";
 import "./scraper-settings.css";
+
+const subtitleKeys = [
+  { key: "assrt_token", label: "ASSRT Token", website: "https://secure.assrt.net/usercp" },
+  { key: "opensubtitles_api_key", label: "OpenSubtitles API Key", website: "https://www.opensubtitles.com/consumers" },
+];
 
 const musicProvidersQuery = queryOptions({
   queryKey: ["music", "scrape-providers"],
@@ -176,6 +182,8 @@ function ScraperForm({
     ...values,
     disabled_providers: disabledValue,
     proxy_url: proxyUrl.trim(),
+    assrt_token: String(values.assrt_token ?? "").trim(),
+    opensubtitles_api_key: String(values.opensubtitles_api_key ?? "").trim(),
     tmdb_api_key: hasBuiltinKey && !useCustomKey ? "" : tmdbKey.trim(),
   };
   const dirty = raw.items.some(({ key }) => changes[key] !== initial[key]);
@@ -191,6 +199,7 @@ function ScraperForm({
         client.invalidateQueries({ queryKey: scraperSettingQuery.queryKey }),
         client.invalidateQueries({ queryKey: mediaScrapeProvidersQuery.queryKey }),
         client.invalidateQueries({ queryKey: musicProvidersQuery.queryKey }),
+        client.invalidateQueries({ queryKey: subtitleProvidersKey }),
       ]);
       setEdits({});
       setCustomKeyOverride(undefined);
@@ -303,6 +312,24 @@ function ScraperForm({
               </div>
             </details>
           )}
+          {subtitleKeys.filter(({ key }) => key in initial).map(({ key, label, website }) => (
+            <details className="provider-key" key={key}>
+              <summary>
+                <strong>{label}</strong>
+                {String(initial[key]).trim() === "" && <span className="task-state">{tr("未配置")}</span>}
+              </summary>
+              <div className="form provider-key-fields">
+                <label>
+                  {label}
+                  <input type="password" autoComplete="off" value={String(values[key] ?? "")} disabled={busy}
+                    onChange={(event) => change(key, event.target.value)} />
+                </label>
+                <a href={website} target="_blank" rel="noopener noreferrer">
+                  {tr("获取字幕源密钥")} <ExternalLink size={12} aria-hidden />
+                </a>
+              </div>
+            </details>
+          ))}
           <label>
             {tr("默认影视刮削语言")}
             <select value={String(values.tmdb_language || "zh-CN")} disabled={busy}

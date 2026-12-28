@@ -1,11 +1,12 @@
 import { useTranslation, type Translator } from "@/i18n/provider";
 import type Artplayer from "artplayer";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, Captions, Languages, SlidersHorizontal, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { fetchResponse, request } from "@/lib/api-client";
 import { TrackAudio } from "./track-audio";
+import { SubtitleSearch } from "./subtitle-search";
 
 export type StreamOption = {
   id: string;
@@ -67,7 +68,7 @@ function withStart(url: string, start: number) {
   return `${url}${url.includes("?") ? "&" : "?"}start=${start}`;
 }
 
-type Track = {
+export type Track = {
   id: string;
   kind: "audio" | "subtitle";
   language?: string;
@@ -80,7 +81,7 @@ type Track = {
   bitmap?: boolean;
 };
 type Cue = { at: number; end: number; text?: string; png?: string };
-type Panel = "audio" | "subtitle" | "quality";
+type Panel = "audio" | "subtitle" | "subtitle-search" | "quality";
 const languages: Record<string, string> = {
   chi: "中文",
   zho: "中文",
@@ -234,6 +235,7 @@ export type TrackSummary = {
 export function TrackControls({
   art,
   tracksUrl,
+  subtitlesUrl,
   streams,
   quality = "origin",
   originUnsupported = false,
@@ -242,6 +244,7 @@ export function TrackControls({
 }: {
   art: Artplayer;
   tracksUrl: string;
+  subtitlesUrl?: string;
   streams?: StreamCatalog;
   quality?: string;
   originUnsupported?: boolean;
@@ -249,6 +252,7 @@ export function TrackControls({
   onTrackSummaryChange?: (summary: TrackSummary) => void;
 }) {
   const tr = useTranslation();
+  const client = useQueryClient();
   const video = art.video;
   const { $controlsRight, $player } = art.template;
   const url = tracksUrl;
@@ -416,9 +420,10 @@ export function TrackControls({
 
   function toggle(which: Panel) {
     if (art.setting.show) art.setting.toggle();
-    setPanel(panel === which ? null : which);
+    setPanel(panel === which || (which === "subtitle" && panel === "subtitle-search") ? null : which);
   }
   const isSub = panel === "subtitle";
+  const isSubtitleSearch = panel === "subtitle-search";
   const isQuality = panel === "quality";
   const list = isSub ? subtitles : audio;
   return (
@@ -442,7 +447,7 @@ export function TrackControls({
             type="button"
             aria-label={tr("字幕")}
             title={tr("字幕")}
-            aria-expanded={isSub}
+            aria-expanded={isSub || isSubtitleSearch}
             data-active={!!sub}
             onClick={() => toggle("subtitle")}
           >
@@ -479,19 +484,35 @@ export function TrackControls({
             <div
               ref={root}
               role="dialog"
-              aria-label={isQuality ? tr("画质选择") : isSub ? tr("字幕设置") : tr("选择音轨")}
+              aria-label={isSubtitleSearch ? tr("搜索字幕") : isQuality ? tr("画质选择") : isSub ? tr("字幕设置") : tr("选择音轨")}
               className="movie-track-panel"
               onKeyDown={(e) => {
                 if (e.key !== "Escape") e.stopPropagation();
               }}
             >
               <header>
-                <strong>{isQuality ? tr("画质") : isSub ? tr("字幕") : tr("音轨")}</strong>
+                <strong>{isSubtitleSearch ? tr("搜索字幕") : isQuality ? tr("画质") : isSub ? tr("字幕") : tr("音轨")}</strong>
                 <button aria-label={tr("关闭面板")} onClick={() => setPanel(null)}>
                   <X size={18} />
                 </button>
               </header>
-              {isQuality ? (
+              {isSub && subtitlesUrl && (
+                <div className="movie-track-options">
+                  <button type="button" onClick={() => setPanel("subtitle-search")}>{tr("搜索字幕")}</button>
+                </div>
+              )}
+              {isSubtitleSearch && subtitlesUrl ? (
+                <>
+                  <button type="button" onClick={() => setPanel("subtitle")}>{tr("返回字幕列表")}</button>
+                  <SubtitleSearch key={subtitlesUrl} url={subtitlesUrl} onDownloaded={(track) => {
+                    client.setQueryData<Track[]>(["media-tracks", url], (current = []) =>
+                      [...current.filter((entry) => entry.id !== track.id), track]);
+                    void client.invalidateQueries({ queryKey: ["media-tracks", url] });
+                    setCaption(track.id);
+                    setPanel("subtitle");
+                  }} />
+                </>
+              ) : isQuality ? (
                 <div className="movie-track-options">
                   {qualityOptions.map((option) => (
                     <button

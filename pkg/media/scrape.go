@@ -811,6 +811,19 @@ func (s *Service) writeMediaFile(
 	rel string,
 	content []byte,
 ) error {
+	return s.publishMediaFile(ctx, account, src, bucket, root, rel, content, true)
+}
+
+func (s *Service) publishMediaFile(
+	ctx context.Context,
+	account int,
+	src Source,
+	bucket *db.Bucket,
+	root string,
+	rel string,
+	content []byte,
+	replace bool,
+) error {
 	rel = strings.TrimPrefix(path.Clean("/"+rel), "/")
 	local, err := filepath.Localize(rel)
 	if err != nil || !filepath.IsLocal(local) || local == "." {
@@ -843,6 +856,9 @@ func (s *Service) writeMediaFile(
 	} else if statErr != nil {
 		return statErr
 	} else {
+		if !replace {
+			return ErrSubtitleExists
+		}
 		if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
 			return errors.New("目标文件无效或为符号链接")
 		}
@@ -864,6 +880,13 @@ func (s *Service) writeMediaFile(
 		}
 		exists = true
 		prevInfo = info
+	}
+
+	if !replace && bucket == nil {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		return createLocalSubtitle(root, targetPath, content)
 	}
 
 	var stage *os.File

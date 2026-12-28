@@ -128,7 +128,7 @@ var defaultSettings = map[string]*settings.Setting{
 		},
 	},
 	"Scraper": {
-		Version:     4,
+		Version:     5,
 		Group:       "Scraper",
 		Description: "刮削与网络代理",
 		Items: []*settings.SettingItem{
@@ -152,6 +152,20 @@ var defaultSettings = map[string]*settings.Setting{
 				Type:        settings.SettingTypeString,
 				Value:       "",
 				Description: "可选，用于电影与剧集手动刮削的 TMDB v3 API Key 或 v4 Read Access Token；留空时将自动使用内置默认 Key（如有），填写后优先使用自定义配置",
+			},
+			{
+				Name:        "ASSRT Token",
+				Key:         "assrt_token",
+				Type:        settings.SettingTypeString,
+				Value:       "",
+				Description: "用于搜索和下载 ASSRT 字幕",
+			},
+			{
+				Name:        "OpenSubtitles API Key",
+				Key:         "opensubtitles_api_key",
+				Type:        settings.SettingTypeString,
+				Value:       "",
+				Description: "用于搜索和下载 OpenSubtitles.com 字幕",
 			},
 			{
 				Name:        "影视刮削语言",

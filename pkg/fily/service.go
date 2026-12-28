@@ -424,6 +424,7 @@ func (s *Service) configureScraper() error {
 	}
 	if s.media != nil {
 		s.media.SetAutoScrape(st.Bool("auto_scrape_media"), st.String("tmdb_language"))
+		s.media.SetSubtitleCredentials(st.String("assrt_token"), st.String("opensubtitles_api_key"))
 	}
 	if s.music != nil {
 		s.music.SetAutoScrape(st.Bool("auto_scrape_music"))

@@ -58,7 +58,7 @@ func textSubtitleTracks(tracks []Track) []Track {
 func isChineseSubtitle(t Track) bool {
 	lang := strings.ToLower(strings.TrimSpace(t.Language))
 	switch lang {
-	case "zh", "zho", "chi", "chs", "cht", "zh-cn", "zh-tw", "zh-hk", "zh-hans", "zh-hant":
+	case "zh", "zho", "chi", "chs", "cht", "zh-cn", "zh-tw", "zh-hk", "zh-hans", "zh-hant", "ze":
 		return true
 	}
 	title := strings.ToLower(t.Title)
@@ -73,7 +73,7 @@ func isChineseSubtitle(t Track) bool {
 
 func normalizeHLSLanguage(raw string) string {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case "chi", "zho", "zh", "chs", "cht", "zh-cn", "zh-hans":
+	case "chi", "zho", "zh", "chs", "cht", "zh-cn", "zh-hans", "ze":
 		return "zh"
 	case "zh-tw", "zh-hk", "zh-hant":
 		return "zh-Hant"

@@ -362,6 +362,7 @@ function PlayerTopOverlay({
 export function VideoPlayer({
   src,
   tracksUrl,
+  subtitlesUrl,
   streamsUrl,
   hlsUrl,
   title,
@@ -375,6 +376,7 @@ export function VideoPlayer({
 }: {
   src: string;
   tracksUrl: string;
+  subtitlesUrl?: string;
   streamsUrl?: string;
   hlsUrl?: (quality: string) => string;
   title: string;
@@ -846,6 +848,7 @@ export function VideoPlayer({
           <TrackControls
             art={instance}
             tracksUrl={tracksUrl}
+            subtitlesUrl={subtitlesUrl}
             streams={streams.data}
             quality={quality}
             originUnsupported={originUnsupported}
@@ -917,6 +920,7 @@ export function MediaPlayer({
     <VideoPlayer
       src={asset(id, "file")}
       tracksUrl={asset(id, "tracks")}
+      subtitlesUrl={asset(id, "subtitles")}
       streamsUrl={asset(id, "streams")}
       hlsUrl={(quality) => asset(id, "hls/" + encodeURIComponent(quality) + "/index.m3u8")}
       title={title}

@@ -356,3 +356,35 @@
 @container (max-width: 410px) {
   .media-player .art-controls .art-control-pip { display: none; }
 }
+
+.media-player .movie-subtitle-search {
+  display: grid;
+  gap: 8px;
+  padding: 8px 10px;
+}
+.media-player .movie-subtitle-search label {
+  display: grid;
+  gap: 4px;
+}
+.media-player .movie-subtitle-search input,
+.media-player .movie-subtitle-search select {
+  width: 100%;
+  min-width: 0;
+  padding: 6px 8px;
+  border: 1px solid #ffffff30;
+  border-radius: 6px;
+  background: #222c26;
+  color: inherit;
+}
+.media-player .movie-subtitle-search button {
+  justify-content: center;
+  background: #a3d59c20;
+}
+.media-player .movie-track-panel a {
+  color: #b1e0ab;
+  text-decoration: underline;
+}
+.media-player .movie-track-panel button:disabled {
+  opacity: .6;
+  cursor: wait;
+}
