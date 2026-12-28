@@ -3,6 +3,15 @@ name: Desktop installers
 on:
   workflow_dispatch:
     inputs:
+      target:
+        description: Target platform to build (must be all when creating a draft release)
+        type: choice
+        default: all
+        options:
+          - all
+          - windows
+          - macos
+          - linux
       draft:
         description: Create a draft release from the default branch
         type: boolean
@@ -18,6 +27,8 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       tag: ${{ steps.version.outputs.tag }}
+      desktop_matrix: ${{ steps.version.outputs.desktop_matrix }}
+      build_linux: ${{ steps.version.outputs.build_linux }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -27,6 +38,7 @@ jobs:
         env:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           DRAFT: ${{ inputs.draft }}
+          TARGET: ${{ inputs.target }}
           GH_TOKEN: ${{ github.token }}
         run: |
           version=$(sed -nE 's/^const Version = "([0-9]+\.[0-9]+\.[0-9]+)"$/\1/p' pkg/pkg.go)
@@ -41,6 +53,10 @@ jobs:
             fi
           elif [[ "$DRAFT" == true && "$GITHUB_REF" != "refs/heads/$DEFAULT_BRANCH" ]]; then
             echo "::error::Create a release from the default branch or push a version tag"
+            exit 1
+          fi
+          if [[ "$DRAFT" == true && "${TARGET:-all}" != all ]]; then
+            echo "::error::Draft releases must build all targets"
             exit 1
           fi
           # Publishing a draft can itself create the tag. Never rebuild that release.
@@ -58,21 +74,43 @@ jobs:
               fi
             fi
           fi
+          target="${TARGET:-all}"
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            target=all
+          fi
+          case "$target" in
+            all)
+              desktop_matrix='[{"os":"macos-latest","target":"macos","suffix":"dmg"},{"os":"windows-latest","target":"windows","suffix":"exe"}]'
+              build_linux=true
+              ;;
+            macos)
+              desktop_matrix='[{"os":"macos-latest","target":"macos","suffix":"dmg"}]'
+              build_linux=false
+              ;;
+            windows)
+              desktop_matrix='[{"os":"windows-latest","target":"windows","suffix":"exe"}]'
+              build_linux=false
+              ;;
+            linux)
+              desktop_matrix='[]'
+              build_linux=true
+              ;;
+            *)
+              echo "::error::Unsupported target: $target"
+              exit 1
+              ;;
+          esac
           echo "tag=v$version" >> "$GITHUB_OUTPUT"
+          echo "desktop_matrix=$desktop_matrix" >> "$GITHUB_OUTPUT"
+          echo "build_linux=$build_linux" >> "$GITHUB_OUTPUT"
 
   package:
     needs: version
-    if: needs.version.outputs.tag != ''
+    if: needs.version.outputs.tag != '' && needs.version.outputs.desktop_matrix != '[]'
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: macos-latest
-            target: macos
-            suffix: dmg
-          - os: windows-latest
-            target: windows
-            suffix: exe
+        include: ${{ fromJSON(needs.version.outputs.desktop_matrix) }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v6
@@ -210,7 +248,7 @@ jobs:
 
   package-linux:
     needs: version
-    if: needs.version.outputs.tag != ''
+    if: needs.version.outputs.tag != '' && needs.version.outputs.build_linux == 'true'
     runs-on: ubuntu-latest
     container: ubuntu:22.04
     steps:
@@ -285,7 +323,7 @@ jobs:
 
   verify-linux:
     needs: [version, package-linux]
-    if: needs.version.outputs.tag != ''
+    if: needs.version.outputs.tag != '' && needs.version.outputs.build_linux == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
