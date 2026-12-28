@@ -83,3 +83,16 @@ func init() {
 		return err
 	})
 }
+
+// Derived cover files live in the application cache. The mapping lets list
+// requests serve them without probing the source bucket or parsing album.nfo.
+func init() {
+	AddMigrations(2026122801, func(db *sql.DB) error {
+		_, err := db.Exec(`CREATE TABLE IF NOT EXISTS music_cover_cache (
+ file_id INTEGER PRIMARY KEY REFERENCES files(id) ON DELETE CASCADE,
+ cache_key TEXT NOT NULL,
+ source_version TEXT NOT NULL,
+ mime TEXT NOT NULL);`)
+		return err
+	})
+}

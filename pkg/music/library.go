@@ -32,13 +32,13 @@ import (
 )
 
 type Service struct {
-	database db.Database
-	store    *db.MusicStore
-	cache    *mediaCache
-	scans    *scanQueue
-	probes   chan struct{}
-	editMu   sync.Mutex
-	bases    map[string]editBase
+	database    db.Database
+	store       *db.MusicStore
+	cache       *mediaCache
+	scans       *scanQueue
+	probes      chan struct{}
+	editMu      sync.Mutex
+	bases       map[string]editBase
 	indexMu     sync.Mutex
 	scrapers    *scraper.Registry
 	autoMu      sync.Mutex
@@ -175,6 +175,11 @@ func resolveFile(b *db.Bucket, row *db.File, generation string) (sourceFile, err
 	}
 	return sourceFile{row, b, p, version, info}, nil
 }
+
+func indexedFileVersion(b *db.Bucket, row *db.File) string {
+	return digest(fmt.Sprintf("%s/%d/%s/%d/%d", b.MarkerID, row.ID, row.Path, row.Size, row.ModTime.UnixNano()))
+}
+
 func (s *Service) inspect(ctx context.Context, f sourceFile) (metadata, error) {
 	row, err := s.store.Record(f.row.ID)
 	if err != nil {
@@ -289,7 +294,7 @@ func makeRecord(f sourceFile, m metadata, cue cueSheet, nfo musicNFO, cover, lyr
 		FileID: f.row.ID, Bucket: f.bucket.Name, Path: f.row.Path, ID: fmt.Sprint(f.row.ID),
 		Title:  first(effTitle, strings.TrimSuffix(f.row.Name, path.Ext(f.row.Name))),
 		Artist: effArtist, Album: album, AlbumArtist: artist, Year: effYear, Genre: effGenre, Group: group,
-		Disc: disc, Number: effNumber, End: m.Duration, Cover: m.Picture >= 0 || cover != "",
+		Disc: disc, Number: effNumber, End: m.Duration, Cover: m.Picture >= 0 || cover != "" || nfo.Cover != nil,
 	}
 	rec := record{Meta: m, SourceVersion: f.version, CoverPath: cover, LyricsPath: lyrics}
 	if cue.wholeFile() {
@@ -365,11 +370,11 @@ func (s *Service) SetSource(id int, enabled bool) error {
 }
 
 type companions struct {
-	cue               cueSheet
-	cuePath, cueStamp string
-	nfo               musicNFO
-	nfoStamp          string
-	cover, lyrics     string
+	cue                         cueSheet
+	cuePath, cueStamp           string
+	nfo                         musicNFO
+	nfoStamp                    string
+	cover, coverVersion, lyrics string
 }
 
 type cueCandidate struct {
@@ -547,7 +552,7 @@ func (s *Service) scanBucket(ctx context.Context, id int, dirs []string, out *sc
 		return err
 	}
 	byName := map[string]*db.MusicFile{}
-	coversByDir := map[string]map[string]string{}
+	coversByDir := map[string]map[string]coverCandidate{}
 	var candidates []*db.MusicFile
 	for i := range rows {
 		row := &rows[i]
@@ -558,10 +563,12 @@ func (s *Service) scanBucket(ctx context.Context, id int, dirs []string, out *sc
 			dir := path.Dir(row.Path)
 			lower := strings.ToLower(row.Name)
 			if coversByDir[dir] == nil {
-				coversByDir[dir] = map[string]string{}
+				coversByDir[dir] = map[string]coverCandidate{}
 			}
-			if prev, ok := coversByDir[dir][lower]; !ok || (row.Name == lower && path.Base(prev) != lower) {
-				coversByDir[dir][lower] = row.Path
+			if prev, ok := coversByDir[dir][lower]; !ok || (row.Name == lower && path.Base(prev.rel) != lower) {
+				coversByDir[dir][lower] = coverCandidate{
+					rel: row.Path, version: indexedFileVersion(b, &row.File),
+				}
 			}
 		}
 	}
@@ -618,6 +625,7 @@ func (s *Service) scanBucket(ctx context.Context, id int, dirs []string, out *sc
 		valid bool
 	}
 	nfoByDir := map[string]dirNFO{}
+	warmedCovers := map[string]warmedCover{}
 	out.checked = len(candidates)
 	for _, candidate := range candidates {
 		row := &candidate.File
@@ -632,8 +640,8 @@ func (s *Service) scanBucket(ctx context.Context, id int, dirs []string, out *sc
 		side := sides[row.Path]
 		dir := path.Dir(row.Path)
 		for _, name := range coverNames {
-			if art := coversByDir[dir][name]; art != "" {
-				side.cover = art
+			if art, ok := coversByDir[dir][name]; ok {
+				side.cover, side.coverVersion = art.rel, art.version
 				break
 			}
 		}
@@ -664,7 +672,12 @@ func (s *Service) scanBucket(ctx context.Context, id int, dirs []string, out *sc
 		if !dn.valid {
 			stamp = ""
 		}
+		folderCover := coverCandidate{rel: side.cover, version: side.coverVersion}
 		if stamp != "" && candidate.Version == stamp {
+			var previous record
+			if stored, e := s.store.Record(row.ID); e == nil && json.Unmarshal(stored.Metadata, &previous) == nil {
+				s.warmScanCover(ctx, f, previous.Meta.Picture, side.nfo, folderCover, warmedCovers)
+			}
 			continue
 		}
 		m, e := s.inspect(ctx, f)
@@ -692,6 +705,7 @@ func (s *Service) scanBucket(ctx context.Context, id int, dirs []string, out *sc
 		if e != nil {
 			return fmt.Errorf("保存 %s 的索引失败：%w", row.Path, e)
 		}
+		s.warmScanCover(ctx, f, m.Picture, side.nfo, folderCover, warmedCovers)
 	}
 	return nil
 }

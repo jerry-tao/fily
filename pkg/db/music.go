@@ -107,6 +107,32 @@ type MusicRecord struct {
 	Metadata   []byte
 }
 
+type MusicCoverCache struct {
+	CacheKey      string `db:"cache_key"`
+	SourceVersion string `db:"source_version"`
+	MIME          string `db:"mime"`
+}
+
+func (s *MusicStore) CoverCache(fileID int) (MusicCoverCache, error) {
+	var row MusicCoverCache
+	err := s.db.Get(&row, "SELECT cache_key,source_version,mime FROM music_cover_cache WHERE file_id=?", fileID)
+	return row, err
+}
+
+func (s *MusicStore) SetCoverCache(fileID int, row MusicCoverCache) error {
+	_, err := s.db.Exec(`INSERT INTO music_cover_cache(file_id,cache_key,source_version,mime)
+ VALUES(?,?,?,?)
+ ON CONFLICT(file_id) DO UPDATE SET cache_key=excluded.cache_key,
+ source_version=excluded.source_version,mime=excluded.mime`,
+		fileID, row.CacheKey, row.SourceVersion, row.MIME)
+	return err
+}
+
+func (s *MusicStore) ClearCoverCache(fileID int) error {
+	_, err := s.db.Exec("DELETE FROM music_cover_cache WHERE file_id=?", fileID)
+	return err
+}
+
 func (s *MusicStore) Record(id int) (MusicRecord, error) {
 	var rec MusicRecord
 	err := s.db.QueryRow("SELECT version,metadata,generation FROM music_index WHERE file_id=?", id).Scan(&rec.Version, &rec.Metadata, &rec.Generation)

@@ -85,6 +85,19 @@ function Artwork({ t }: { t: Track }) {
     </div>
   );
 }
+
+function CoverWarm({ track }: { track?: Track }) {
+  const url = track ? coverUrl(track, true) : undefined;
+  useEffect(() => {
+    if (!url) return;
+    const controller = new AbortController();
+    void fetch(url, { signal: controller.signal, cache: "no-store" })
+      .then((response) => response.arrayBuffer())
+      .catch(() => undefined);
+    return () => controller.abort();
+  }, [url]);
+  return null;
+}
 type MenuAction = {
   label: string;
   icon: ReactNode;
@@ -1199,6 +1212,14 @@ function MusicLibraryView({ route }: { route: MusicLocation }) {
         </p>
       )}
       <header className="collection-heading">
+        {albumDetailTracks && (
+          <CoverWarm
+            track={
+              albumDetailTracks.find((t) => t.coverId || t.cover) ||
+              albumDetailTracks[0]
+            }
+          />
+        )}
         {activeGroup !== null && !term && !folders && (
           <button
             className="icon-btn"

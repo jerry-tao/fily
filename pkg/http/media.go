@@ -426,6 +426,21 @@ func serveRemuxSegment(s *media.Service, itemID, filename string, audioIdx int, 
 }
 
 func serveMediaFile(s *media.Service, itemID, role string, w http.ResponseWriter, r *http.Request) {
+	refresh := r.URL.Query().Get("refresh") == "1"
+	if role == "poster" && !refresh {
+		data, modified, ok, err := s.CachedPoster(r.Context(), itemID)
+		if err != nil {
+			mediaResult(w, nil, err)
+			return
+		}
+		if ok {
+			w.Header().Set("Content-Type", "image/jpeg")
+			w.Header().Set("Cache-Control", "private, max-age=300")
+			w.Header().Set("X-Content-Type-Options", "nosniff")
+			http.ServeContent(w, r, "poster.jpg", time.Unix(0, modified), bytes.NewReader(data))
+			return
+		}
+	}
 	f, err := s.Open(itemID, role)
 	if err != nil {
 		mediaResult(w, nil, err)
@@ -460,6 +475,11 @@ func serveMediaFile(s *media.Service, itemID, role string, w http.ResponseWriter
 		if err != nil {
 			mediaResult(w, nil, err)
 			return
+		}
+		if refresh {
+			w.Header().Set("Cache-Control", "private, no-store")
+		} else {
+			w.Header().Set("Cache-Control", "private, max-age=300")
 		}
 		if len(data) > 0 {
 			w.Header().Set("Content-Type", "image/jpeg")

@@ -57,10 +57,12 @@ export function Poster({
   item,
   progress,
   rev,
+  refresh,
 }: {
   item: MediaItem;
   progress?: number;
   rev?: number;
+  refresh?: boolean;
 }) {
   const [failed, setFailed] = useState(false);
   const ratio = progress !== undefined ? Math.min(1, Math.max(0, progress)) : 0;
@@ -71,7 +73,7 @@ export function Poster({
           fill
           unoptimized
           sizes="(max-width: 600px) 40vw, 180px"
-          src={asset(item.id, "poster", rev)}
+          src={asset(item.id, "poster", rev, refresh)}
           alt=""
           onError={() => setFailed(true)}
         />

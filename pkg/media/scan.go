@@ -572,12 +572,13 @@ func (s *Service) scan(ctx context.Context, src Source, scopes map[string]bool, 
 			return err
 		}
 	}
-	if _, err = tx.Exec("UPDATE sources SET scanned=?,state='ready',message='' WHERE id=?", time.Now().UTC().Format(time.RFC3339Nano), src.ID); err != nil {
-		return err
-	}
 	err = tx.Commit()
 	committed = err == nil
 	if committed {
+		s.warmPosters(ctx, root, c.items)
+		if _, err = s.db.Exec("UPDATE sources SET scanned=?,state='ready',message='' WHERE id=?", time.Now().UTC().Format(time.RFC3339Nano), src.ID); err != nil {
+			return err
+		}
 		run.Summary = fmt.Sprintf("「%s」更新了 %d 个媒体条目，%d 条提示。", src.Name, len(c.items), len(c.issues))
 		if len(c.issues) > 0 {
 			run.Status = db.TaskWarning
@@ -586,6 +587,27 @@ func (s *Service) scan(ctx context.Context, src Source, scopes map[string]bool, 
 	}
 	return err
 }
+
+func (s *Service) warmPosters(ctx context.Context, root string, items map[string]*Item) {
+	for _, item := range items {
+		if item.Poster == "" || ctx.Err() != nil {
+			continue
+		}
+		file, err := openRelative(root, item.Poster)
+		if err != nil {
+			continue
+		}
+		info, err := file.Stat()
+		if err == nil {
+			_, err = s.Poster(ctx, item.ID, file, info)
+		}
+		file.Close()
+		if err != nil {
+			continue
+		}
+	}
+}
+
 func (s *Service) collectIndex(ctx context.Context, c *collection, scopes map[string]bool) error {
 	prefix := path.Join("/", c.source.Path)
 	targets := keys(scopes)

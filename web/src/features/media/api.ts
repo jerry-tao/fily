@@ -318,9 +318,18 @@ export function recordPlayback(
   }).catch(() => undefined);
 }
 
-export function asset(id: string, role: string, rev?: number) {
+export function asset(
+  id: string,
+  role: string,
+  rev?: number,
+  refresh = false,
+) {
   const url = base + "/items/" + encodeURIComponent(id) + "/" + role;
-  return rev ? url + "?v=" + rev : url;
+  const params = new URLSearchParams();
+  if (rev) params.set("v", String(rev));
+  if (refresh) params.set("refresh", "1");
+  const query = params.toString();
+  return query ? url + "?" + query : url;
 }
 export function detailUrl(id: string, season?: number) {
   return (

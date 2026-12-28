@@ -315,7 +315,12 @@ function Overview({ data, season }: { data: Detail; season: number | null }) {
             unoptimized
           />
         )}
-        <Poster key={`${item.id}-${artRev}`} item={item} rev={artRev} />
+        <Poster
+          key={`${item.id}-${artRev}`}
+          item={item}
+          rev={artRev}
+          refresh
+        />
         <div className="media-info">
           <h1>{item.title}</h1>
           {item.original && <p>{item.original}</p>}

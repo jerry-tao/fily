@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/jerry-tao/fily/pkg/fs"
 	"github.com/stretchr/testify/require"
@@ -223,4 +224,58 @@ func TestCoverPNGIncrementalScanAndPriority(t *testing.T) {
 	require.NoError(t, s.Cover(w, httptest.NewRequest("GET", "/", nil), id))
 	require.Equal(t, "image/png", w.Header().Get("Content-Type"))
 	require.Equal(t, coverPNG.Bytes(), w.Body.Bytes())
+}
+
+func TestCoverCacheServesListAndDetailRefreshes(t *testing.T) {
+	needsTools(t)
+	red := image.NewRGBA(image.Rect(0, 0, 16, 16))
+	blue := image.NewRGBA(image.Rect(0, 0, 16, 16))
+	for y := range 16 {
+		for x := range 16 {
+			red.Set(x, y, color.RGBA{R: 240, G: 20, B: 20, A: 255})
+			blue.Set(x, y, color.RGBA{R: 20, G: 20, B: 240, A: 255})
+		}
+	}
+	var redArt, blueArt bytes.Buffer
+	require.NoError(t, jpeg.Encode(&redArt, red, &jpeg.Options{Quality: 90}))
+	require.NoError(t, jpeg.Encode(&blueArt, blue, &jpeg.Options{Quality: 90}))
+
+	s, b, add := setupMusic(t)
+	id := add("Album/track.ape", silentAPE())
+	coverPath := filepath.Join(b.Location, "Album", "cover.jpg")
+	add("Album/cover.jpg", redArt.Bytes())
+	require.NoError(t, s.SetSource(b.ID, true))
+	var report scanReport
+	require.NoError(t, s.scanBucket(context.Background(), b.ID, nil, &report))
+
+	cached, err := s.store.CoverCache(id)
+	require.NoError(t, err)
+	require.NoError(t, os.Remove(filepath.Join(s.cache.dir, cached.CacheKey+".media")))
+	w := httptest.NewRecorder()
+	require.NoError(t, s.Cover(w, httptest.NewRequest("GET", "/", nil), id))
+	require.Equal(t, redArt.Bytes(), w.Body.Bytes())
+
+	w = httptest.NewRecorder()
+	require.NoError(t, s.Cover(w, httptest.NewRequest("GET", "/", nil), id))
+	require.Equal(t, redArt.Bytes(), w.Body.Bytes())
+
+	require.NoError(t, os.Remove(coverPath))
+	w = httptest.NewRecorder()
+	require.NoError(t, s.Cover(w, httptest.NewRequest("GET", "/", nil), id))
+	require.Equal(t, redArt.Bytes(), w.Body.Bytes())
+
+	require.NoError(t, os.WriteFile(coverPath, blueArt.Bytes(), 0600))
+	next := time.Now().Add(2 * time.Second)
+	require.NoError(t, os.Chtimes(coverPath, next, next))
+	w = httptest.NewRecorder()
+	require.NoError(t, s.Cover(w, httptest.NewRequest("GET", "/", nil), id))
+	require.Equal(t, redArt.Bytes(), w.Body.Bytes(), "list requests must not probe the source")
+
+	w = httptest.NewRecorder()
+	require.NoError(t, s.Cover(w, httptest.NewRequest("GET", "/?refresh=1", nil), id))
+	require.Equal(t, blueArt.Bytes(), w.Body.Bytes())
+
+	w = httptest.NewRecorder()
+	require.NoError(t, s.Cover(w, httptest.NewRequest("GET", "/", nil), id))
+	require.Equal(t, blueArt.Bytes(), w.Body.Bytes())
 }

@@ -209,10 +209,10 @@ export function quality(s: Spec, tr: Translator) {
     .filter(Boolean)
     .join(" · ");
 }
-export function coverUrl(track: Track) {
-  return track.coverId || track.cover
-    ? "/api/music/cover?id=" + (track.coverId || track.fileId)
-    : undefined;
+export function coverUrl(track: Track, refresh = false) {
+  if (!track.coverId && !track.cover) return undefined;
+  const id = track.coverId || track.fileId;
+  return "/api/music/cover?id=" + id + (refresh ? "&refresh=1" : "");
 }
 
 export function playlistId() {

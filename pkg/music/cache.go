@@ -2,6 +2,7 @@ package music
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"io"
@@ -17,9 +18,27 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jerry-tao/fily/pkg/db"
 	"github.com/jerry-tao/fily/pkg/executable"
 	"github.com/jerry-tao/fily/pkg/fs"
 )
+
+type coverCandidate struct {
+	rel, version string
+}
+
+type coverSource struct {
+	kind    string
+	picture int
+	rel     string
+	path    string
+	version string
+}
+
+type warmedCover struct {
+	source coverSource
+	row    db.MusicCoverCache
+}
 
 type mediaCache struct {
 	dir         string
@@ -694,66 +713,254 @@ func (s *Service) commitStreamCache(f sourceFile, tmpName, target string) {
 		s.cache.trimLocked(target)
 	}
 }
-func serveCoverFile(w http.ResponseWriter, filePath string) (bool, error) {
-	file, e := os.Open(filePath)
-	if e != nil {
-		return false, nil
+func (s *Service) Cover(w http.ResponseWriter, r *http.Request, id int) error {
+	if r.URL.Query().Get("refresh") == "1" {
+		return s.refreshCover(w, r, id, true)
 	}
-	defer file.Close()
-	prefix := make([]byte, 512)
-	n, _ := file.Read(prefix)
-	mime := http.DetectContentType(prefix[:n])
-	if mime != "image/jpeg" && mime != "image/png" && mime != "image/webp" {
-		return false, nil
+	if err := s.serveCachedCover(w, r, id, false); !errors.Is(err, os.ErrNotExist) {
+		return err
 	}
-	if _, e = file.Seek(0, io.SeekStart); e != nil {
-		return false, e
-	}
-	w.Header().Set("Content-Type", mime)
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Header().Set("Cache-Control", "no-cache")
-	_, e = io.Copy(w, file)
-	return true, e
+	return s.refreshCover(w, r, id, false)
 }
 
-func (s *Service) Cover(w http.ResponseWriter, r *http.Request, id int) error {
+func (s *Service) serveCachedCover(w http.ResponseWriter, r *http.Request, id int, noStore bool) error {
+	row, err := s.store.CoverCache(id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return os.ErrNotExist
+	}
+	if err != nil {
+		return err
+	}
+	target := filepath.Join(s.cache.dir, row.CacheKey+".media")
+	if _, err := os.Stat(target); err != nil {
+		return err
+	}
+	etag := `"` + row.CacheKey + `"`
+	if noStore {
+		w.Header().Set("Cache-Control", "private, no-store")
+	} else {
+		w.Header().Set("Cache-Control", "private, max-age=300")
+		w.Header().Set("ETag", etag)
+		if r.Header.Get("If-None-Match") == etag {
+			w.WriteHeader(http.StatusNotModified)
+			return nil
+		}
+	}
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	return s.cache.serve(w, r, target, "cover", row.MIME, time.Time{})
+}
+
+func (s *Service) refreshCover(w http.ResponseWriter, r *http.Request, id int, noStore bool) error {
 	f, err := s.file(id)
 	if err != nil {
 		return err
 	}
-	// Prefer explicit cover declared in album.nfo so user-edited covers override embedded tags.
+	var nfo musicNFO
 	if nfoPath, e := safePath(f.bucket.Location, nfoRelPath(f.row.Path)); e == nil {
-		if nfo, _, e := readMusicNFO(nfoPath); e == nil && nfo.Cover != nil {
-			coverName := strings.TrimSpace(*nfo.Cover)
-			if coverName != "" && path.Base(coverName) == coverName && !strings.ContainsAny(coverName, "/\\") {
-				coverRel := path.Join(path.Dir(f.row.Path), coverName)
-				if coverPath, e := safePath(f.bucket.Location, coverRel); e == nil {
-					if served, e := serveCoverFile(w, coverPath); served || e != nil {
-						return e
-					}
-				}
-			}
+		if parsed, _, e := readMusicNFO(nfoPath); e == nil {
+			nfo = parsed
 		}
 	}
 	m, err := s.inspect(r.Context(), f)
 	if err != nil {
 		return err
 	}
-	if m.Picture < 0 {
-		for _, c := range diskCoverCandidates(f.bucket.Location, f.row.Path, f.path) {
-			if served, e := serveCoverFile(w, c.path); served || e != nil {
-				return e
-			}
-		}
-		return os.ErrNotExist
+	folder, _ := diskCoverCandidate(f.bucket, f.row.Path, f.path)
+	if err := s.warmCover(r.Context(), f, m.Picture, nfo, folder); err != nil {
+		return err
 	}
-	err = s.cache.generate(r.Context(), f, "cover", func(ctx context.Context, tmp string) error {
-		args := append([]string{"-v", "error", "-xerror", "-nostdin", "-y"}, mediaInput(f.path)...)
-		args = append(args, "-map", fmt.Sprintf("0:%d", m.Picture), "-frames:v", "1", "-vf", "scale=600:600:force_original_aspect_ratio=decrease", "-c:v", "mjpeg", "-f", "image2", tmp)
-		return runMedia(ctx, "ffmpeg", args, nil)
-	})
+	return s.serveCachedCover(w, r, id, noStore)
+}
+
+func diskCoverCandidate(bucket *db.Bucket, audioRelPath, audioDiskPath string) (coverCandidate, bool) {
+	covers := diskCoverCandidates(bucket.Location, audioRelPath, audioDiskPath)
+	if len(covers) == 0 {
+		return coverCandidate{}, false
+	}
+	info, err := os.Stat(covers[0].path)
+	if err != nil || !info.Mode().IsRegular() {
+		return coverCandidate{}, false
+	}
+	version := digest(fmt.Sprintf("%s/%s/%d/%d", bucket.MarkerID, covers[0].rel, info.Size(), info.ModTime().UnixNano()))
+	return coverCandidate{rel: covers[0].rel, version: version}, true
+}
+
+func isCoverImage(name string) bool {
+	switch strings.ToLower(path.Ext(name)) {
+	case ".jpg", ".jpeg", ".png", ".webp":
+		return true
+	default:
+		return false
+	}
+}
+
+func nfoCoverCandidate(bucket *db.Bucket, audioRelPath string, nfo musicNFO) (coverCandidate, bool) {
+	if nfo.Cover == nil {
+		return coverCandidate{}, false
+	}
+	name := strings.TrimSpace(*nfo.Cover)
+	if name == "" || path.Base(name) != name || strings.ContainsAny(name, "/\\") || !isCoverImage(name) {
+		return coverCandidate{}, false
+	}
+	rel := path.Join(path.Dir(audioRelPath), name)
+	diskPath, err := safePath(bucket.Location, rel)
+	if err != nil {
+		return coverCandidate{}, false
+	}
+	info, err := os.Stat(diskPath)
+	if err != nil || !info.Mode().IsRegular() {
+		return coverCandidate{}, false
+	}
+	version := digest(fmt.Sprintf("%s/%s/%d/%d", bucket.MarkerID, rel, info.Size(), info.ModTime().UnixNano()))
+	return coverCandidate{rel: rel, version: version}, true
+}
+
+func (s *Service) coverSource(f sourceFile, picture int, nfo musicNFO, folder coverCandidate) (coverSource, bool) {
+	if c, ok := nfoCoverCandidate(f.bucket, f.row.Path, nfo); ok {
+		if p, err := safePath(f.bucket.Location, c.rel); err == nil {
+			return coverSource{kind: "file", rel: c.rel, path: p, version: c.version}, true
+		}
+	}
+	if picture >= 0 {
+		return coverSource{
+			kind:    "embedded",
+			picture: picture,
+			version: digest(fmt.Sprintf("%s/embedded/%d", f.version, picture)),
+		}, true
+	}
+	if folder.rel != "" {
+		if p, err := safePath(f.bucket.Location, folder.rel); err == nil {
+			return coverSource{kind: "file", rel: folder.rel, path: p, version: folder.version}, true
+		}
+	}
+	return coverSource{}, false
+}
+
+func coverMIME(filePath string) (string, os.FileInfo, error) {
+	info, err := os.Stat(filePath)
+	if err != nil {
+		return "", nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return "", nil, os.ErrNotExist
+	}
+	file, err := os.Open(filePath)
+	if err != nil {
+		return "", nil, err
+	}
+	defer file.Close()
+	prefix := make([]byte, 512)
+	n, _ := file.Read(prefix)
+	mime := http.DetectContentType(prefix[:n])
+	if mime != "image/jpeg" && mime != "image/png" && mime != "image/webp" {
+		return "", nil, os.ErrNotExist
+	}
+	return mime, info, nil
+}
+
+func copyCoverFile(ctx context.Context, source, target string) error {
+	in, err := os.Open(source)
 	if err != nil {
 		return err
 	}
-	return s.cache.serve(w, r, s.cache.name(f, "cover"), "cover.jpg", "image/jpeg", f.info.ModTime())
+	defer in.Close()
+	out, err := os.OpenFile(target, os.O_WRONLY|os.O_TRUNC, 0600)
+	if err != nil {
+		return err
+	}
+	defer out.Close()
+	buf := make([]byte, 64<<10)
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		n, readErr := in.Read(buf)
+		if n > 0 {
+			if _, err := out.Write(buf[:n]); err != nil {
+				return err
+			}
+		}
+		if errors.Is(readErr, io.EOF) {
+			return out.Sync()
+		}
+		if readErr != nil {
+			return readErr
+		}
+	}
+}
+
+func (s *Service) ensureCoverCache(ctx context.Context, f sourceFile, source coverSource) error {
+	key := digest(fmt.Sprintf("music-cover-v2:%s:%s:%s:%d", source.kind, source.version, source.rel, source.picture))
+	target := filepath.Join(s.cache.dir, key+".media")
+	if cached, err := s.store.CoverCache(f.row.ID); err == nil &&
+		cached.CacheKey == key && cached.SourceVersion == source.version {
+		if _, statErr := os.Stat(target); statErr == nil {
+			return nil
+		}
+	}
+	mime := "image/jpeg"
+	if source.kind == "file" {
+		var info os.FileInfo
+		var err error
+		mime, info, err = coverMIME(source.path)
+		if err != nil {
+			return err
+		}
+		coverFile := sourceFile{bucket: f.bucket, path: source.path, info: info, version: source.version}
+		if err = s.cache.generateTarget(ctx, coverFile, target, func(ctx context.Context, tmp string) error {
+			return copyCoverFile(ctx, source.path, tmp)
+		}); err != nil {
+			return err
+		}
+	} else {
+		if err := s.cache.generateTarget(ctx, f, target, func(ctx context.Context, tmp string) error {
+			args := append([]string{"-v", "error", "-xerror", "-nostdin", "-y"}, mediaInput(f.path)...)
+			args = append(args, "-map", fmt.Sprintf("0:%d", source.picture), "-frames:v", "1", "-vf", "scale=600:600:force_original_aspect_ratio=decrease", "-c:v", "mjpeg", "-f", "image2", tmp)
+			return runMedia(ctx, "ffmpeg", args, nil)
+		}); err != nil {
+			return err
+		}
+	}
+	return s.store.SetCoverCache(f.row.ID, db.MusicCoverCache{
+		CacheKey: key, SourceVersion: source.version, MIME: mime,
+	})
+}
+
+func (s *Service) warmCover(ctx context.Context, f sourceFile, picture int, nfo musicNFO, folder coverCandidate) error {
+	source, ok := s.coverSource(f, picture, nfo, folder)
+	if !ok {
+		return s.store.ClearCoverCache(f.row.ID)
+	}
+	return s.ensureCoverCache(ctx, f, source)
+}
+
+func (s *Service) warmScanCover(ctx context.Context, f sourceFile, picture int, nfo musicNFO, folder coverCandidate, warmed map[string]warmedCover) {
+	source, ok := s.coverSource(f, picture, nfo, folder)
+	if !ok {
+		_ = s.store.ClearCoverCache(f.row.ID)
+		return
+	}
+	key := fmt.Sprintf("%d:%s", f.row.BucketID, path.Dir(f.row.Path))
+	if previous, found := warmed[key]; found {
+		if source.kind == "file" && previous.source.kind == "file" &&
+			source.rel == previous.source.rel && source.version == previous.source.version {
+			_ = s.store.SetCoverCache(f.row.ID, previous.row)
+			return
+		}
+		if source.kind == "embedded" {
+			if current, err := s.store.CoverCache(f.row.ID); err == nil && current.SourceVersion == source.version {
+				return
+			}
+			_ = s.store.ClearCoverCache(f.row.ID)
+			return
+		}
+	}
+	if err := s.ensureCoverCache(ctx, f, source); err != nil {
+		_ = s.store.ClearCoverCache(f.row.ID)
+		return
+	}
+	row, err := s.store.CoverCache(f.row.ID)
+	if err == nil {
+		warmed[key] = warmedCover{source: source, row: row}
+	}
 }
