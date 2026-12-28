@@ -63,6 +63,19 @@ const titles: Record<string, Message> = {
   "/settings/sources": "照片来源",
 };
 
+function titleForPath(path: string): Message {
+  if (titles[path]) return titles[path];
+  if (path.startsWith("/media/play")) return "播放器";
+  if (path.startsWith("/media")) return "媒体库";
+  if (path === "/music/player" || path.startsWith("/music/player/")) return "播放器";
+  if (path.startsWith("/music")) return "音乐库";
+  if (path.startsWith("/files")) return "文件浏览";
+  if (path.startsWith("/backups")) return "手动快照";
+  if (path.startsWith("/photos")) return "照片";
+  if (path.startsWith("/buckets")) return "存储桶";
+  return "存储工作空间";
+}
+
 function changeLocale(next: Locale) {
   sessionChoice = undefined;
   try {
@@ -92,7 +105,7 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
   const tr = translations[locale];
   return (
     <LocaleContext.Provider value={locale}>
-      <title>{tr(titles[path] ?? "存储工作空间") + " · Fily"}</title>
+      <title>{tr(titleForPath(path)) + " · Fily"}</title>
       <meta name="description" content={tr("Fily 文件与备份管理")} />
       {children}
     </LocaleContext.Provider>

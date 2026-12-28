@@ -92,7 +92,7 @@ export function OnboardingGuide({
       done: hasBuckets,
       title: tr("创建第一个存储桶"),
       description: tr("将本机或外接硬盘目录接入 Fily，统一管理文件，并可按需设置加密镜像备份。"),
-      href: "/buckets?create=1",
+      href: "/buckets/new",
       action: hasBuckets ? tr("管理存储桶") : tr("新建存储桶"),
       primary: !hasBuckets,
     },

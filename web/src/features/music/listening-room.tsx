@@ -31,6 +31,7 @@ import {
 import { Dialog } from "@/components/workspace";
 import { bucketsQuery } from "@/features/buckets/api";
 import { directoryUrl } from "@/features/files/file-table";
+import { useUrlParams } from "@/lib/navigation";
 import { usePlayer } from "./player";
 import {
   libraryQuery,
@@ -42,6 +43,7 @@ import {
   useCollection,
   type Playback,
 } from "./api";
+import { albumPath, artistPath } from "./urls";
 
 function Toggle() {
   const tr = useTranslation();
@@ -309,6 +311,7 @@ export function ListeningRoom() {
   const tr = useTranslation();
   const p = usePlayer();
   const collection = useCollection();
+  const { params, setParams } = useUrlParams();
   const { data: library } = useQuery({ ...libraryQuery, enabled: false });
   const { data: buckets } = useQuery({ ...bucketsQuery, enabled: !!p.track });
   const narrow = useSyncExternalStore(
@@ -316,9 +319,13 @@ export function ListeningRoom() {
     () => matchMedia("(max-width:650px)").matches,
     () => false,
   );
-  const [override, setQueue] = useState<boolean | null>(null);
-  const queue = override ?? !narrow;
-  const [tab, setTab] = useState("唱片");
+  const queueParam = params.get("queue");
+  const queue =
+    queueParam === "1" ? true : queueParam === "0" ? false : !narrow;
+  const setQueue = (open: boolean) => setParams({ queue: open ? "1" : "0" });
+  const tab = params.get("tab") === "lyrics" ? "歌词" : "唱片";
+  const setTab = (next: string) =>
+    setParams({ tab: next === "歌词" ? "lyrics" : null });
   const [cover, setCover] = useState(false);
   const [scrub, setScrub] = useState<{ key: number; value: number } | null>(null);
   const dragging = useRef(false);
@@ -342,7 +349,7 @@ export function ListeningRoom() {
     : undefined;
   const albumName = t.album || tr("未归档专辑");
   const albumHref = albumGroup
-    ? "/music?" + new URLSearchParams({ tab: "album", group: albumGroup })
+    ? albumPath(albumGroup)
     : undefined;
   const artistName = t.artist || t.albumArtist || tr("未知艺术家");
   const artistTarget = t.artist || t.albumArtist;
@@ -353,12 +360,7 @@ export function ListeningRoom() {
   );
   const artistHref =
     libraryTrack && artistTarget
-      ? "/music?" +
-        new URLSearchParams({
-          tab: "artist",
-          group: artistTarget,
-          ...(needsTrackArtist ? { trackArtist: "1" } : {}),
-        })
+      ? artistPath(artistTarget) + (needsTrackArtist ? "?trackArtist=1" : "")
       : undefined;
   const normalizedPath = t.path
     ? t.path.startsWith("/")

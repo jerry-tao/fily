@@ -11,6 +11,7 @@ import { formatTime } from "@/lib/format";
 import { DuplicateNotification } from "./duplicate-notification";
 import { SimilarImageNotification } from "./similar-image-notification";
 import type { NotificationDetail, TaskNotification } from "./tasks";
+import { directoryUrl } from "@/features/files/file-table";
 
 const pageSize = 25;
 
@@ -65,7 +66,7 @@ function IssueList({ details }: { details: NotificationDetail[] }) {
                 <Link
                   prefetch={false}
                   className="section-link"
-                  href={{ pathname: "/files", query: { bucket: bucketId, path: path.slice(0, path.lastIndexOf("/")) || "/" } }}
+                  href={directoryUrl(bucketId, path.slice(0, path.lastIndexOf("/")) || "/")}
                 >
                   <FolderOpen size={14} />{tr("打开所在目录")}
                 </Link>

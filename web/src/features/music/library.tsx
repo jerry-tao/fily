@@ -3,8 +3,8 @@ import { useTranslation } from "@/i18n/provider";
 import Image from "next/image";
 import Link from "next/link";
 
-import { useState } from "react";
-import { useSearchParams } from "next/navigation";
+import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import {
   ArrowDown,
@@ -32,6 +32,7 @@ import {
 import { Dialog, Loading, QueryError } from "@/components/workspace";
 import { bucketsQuery } from "@/features/buckets/api";
 import { directoryUrl } from "@/features/files/file-table";
+import { useBrowserPathname, useUrlParams } from "@/lib/navigation";
 import { usePlayer } from "./player";
 import { MetadataEditor } from "./metadata-editor";
 import { LyricsDialog } from "./lyrics-dialog";
@@ -48,6 +49,18 @@ import {
   time,
   type Track,
 } from "./api";
+import {
+  albumPath,
+  artistAlbumPath,
+  artistPath,
+  folderPath,
+  musicTabPath,
+  parseMusicPath,
+  playlistPath,
+  reviewPath,
+  type MusicLocation,
+  type MusicTab,
+} from "./urls";
 
 function Artwork({ t }: { t: Track }) {
   const url = coverUrl(t);
@@ -104,7 +117,7 @@ function AlbumCard({
   );
 }
 const tabs = ["专辑", "艺术家", "歌曲", "文件夹", "歌单", "待整理"] as const;
-type Tab = (typeof tabs)[number];
+type Tab = MusicTab;
 type AlbumSort =
   | "title"
   | "title_desc"
@@ -267,7 +280,11 @@ function FolderBranch({
 }) {
   const tr = useTranslation();
   const hasChildren = node.children.size > 0;
-  const open = expanded[node.key] ?? depth === 0;
+  const open =
+    expanded[node.key] ??
+    (depth === 0 ||
+      (selectedKey !== null &&
+        (selectedKey === node.key || selectedKey.startsWith(node.key + "/"))));
   const selected = selectedKey === node.key;
   const Chevron = open ? ChevronDown : ChevronRight;
   const Icon = open && hasChildren ? FolderOpen : Folder;
@@ -350,30 +367,19 @@ function groupAlbums(tracks: Track[], unknownAlbum: string): ArtistAlbum[] {
   });
 }
 export function MusicLibrary() {
-  const searchParams = useSearchParams();
-  const initialTab: Tab =
-    searchParams.get("tab") === "artist" ? "艺术家" : "专辑";
-  const initialGroup = searchParams.get("group");
-  const initialShowTrackArtists = searchParams.get("trackArtist") === "1";
+  const pathname = useBrowserPathname();
+  if (!pathname) return <Loading />;
   return (
     <MusicLibraryView
-      key={searchParams.toString()}
-      initialTab={initialTab}
-      initialGroup={initialGroup}
-      initialShowTrackArtists={initialShowTrackArtists}
+      key={pathname}
+      route={parseMusicPath(pathname)}
     />
   );
 }
-function MusicLibraryView({
-  initialTab,
-  initialGroup,
-  initialShowTrackArtists,
-}: {
-  initialTab: Tab;
-  initialGroup: string | null;
-  initialShowTrackArtists: boolean;
-}) {
+function MusicLibraryView({ route }: { route: MusicLocation }) {
   const tr = useTranslation();
+  const router = useRouter();
+  const { params, pathname, setParams } = useUrlParams();
   const library = useQuery(libraryQuery);
   const scrapeQueue = useQuery(musicScrapeSummaryQuery);
   const buckets = useQuery({ ...bucketsQuery, enabled: library.isSuccess });
@@ -385,33 +391,118 @@ function MusicLibraryView({
     (scrapeQueue.data?.summary.failed ?? 0);
   const coll = useCollection();
   const p = usePlayer();
-  const [tab, setTab] = useState<Tab>(initialTab);
-  const [group, setGroup] = useState<string | null>(initialGroup);
-  const [artistAlbum, setArtistAlbum] = useState<string | null>(null);
-  const [showTrackArtists, setShowTrackArtists] = useState(
-    initialShowTrackArtists,
-  );
-  const [search, setSearch] = useState("");
-  const [albumSort, setAlbumSort] = useState<AlbumSort>("title");
-  const [artistSort, setArtistSort] = useState<ArtistSort>("name");
-  const [songSort, setSongSort] = useState<SongSort>("default");
-  const [genreFilter, setGenreFilter] = useState("");
-  const [yearFilter, setYearFilter] = useState("");
-  const [bucketFilter, setBucketFilter] = useState("");
-  const [coverFilter, setCoverFilter] = useState<CoverFilter>("");
+  const tab: Tab = route.tab;
+  const group = route.group;
+  const artistAlbum = route.artistAlbum;
+  const showTrackArtists = params.get("trackArtist") === "1";
+  const search = params.get("q") ?? "";
+  const albumSortParam = params.get("albumSort") ?? "title";
+  const albumSort: AlbumSort = [
+    "title",
+    "title_desc",
+    "artist",
+    "year_desc",
+    "year_asc",
+    "tracks_desc",
+    "path",
+  ].includes(albumSortParam)
+    ? (albumSortParam as AlbumSort)
+    : "title";
+  const artistSortParam = params.get("artistSort") ?? "name";
+  const artistSort: ArtistSort = ["name", "name_desc", "albums_desc", "tracks_desc"].includes(
+    artistSortParam,
+  )
+    ? (artistSortParam as ArtistSort)
+    : "name";
+  const songSortParam = params.get("songSort") ?? "default";
+  const songSort: SongSort = [
+    "default",
+    "title",
+    "artist",
+    "album",
+    "year_desc",
+    "duration_desc",
+  ].includes(songSortParam)
+    ? (songSortParam as SongSort)
+    : "default";
+  const genreFilter = params.get("genre") ?? "";
+  const yearFilter = params.get("year") ?? "";
+  const bucketFilter = params.get("bucket") ?? "";
+  const coverParam = params.get("cover") ?? "";
+  const coverFilter: CoverFilter = ["missing_cover", "has_cover"].includes(coverParam)
+    ? (coverParam as CoverFilter)
+    : "";
   const [menu, setMenu] = useState<Track | null>(null);
   const [editing, setEditing] = useState<{
     items: Track[];
     album: boolean;
   } | null>(null);
   const [lyricsTrack, setLyricsTrack] = useState<Track | null>(null);
-  const [original, setOriginal] = useState(false);
+  const original = params.get("original") === "1";
   const [saved, setSaved] = useState<string | number>("");
   const [playlistName, setPlaylistName] = useState("");
   const [naming, setNaming] = useState<"new" | "rename" | null>(null);
   const [expandedFolders, setExpandedFolders] = useState<
     Record<string, boolean>
   >({});
+  const setSearch = (value: string) => setParams({ q: value || null });
+  const setAlbumSort = (value: AlbumSort) =>
+    setParams({ albumSort: value === "title" ? null : value });
+  const setArtistSort = (value: ArtistSort) =>
+    setParams({ artistSort: value === "name" ? null : value });
+  const setSongSort = (value: SongSort) =>
+    setParams({ songSort: value === "default" ? null : value });
+  const setGenreFilter = (value: string) => setParams({ genre: value || null });
+  const setYearFilter = (value: string) => setParams({ year: value || null });
+  const setBucketFilter = (value: string) => setParams({ bucket: value || null });
+  const setCoverFilter = (value: CoverFilter) => setParams({ cover: value || null });
+  const isMusicRoot = pathname.replace(/\/+$/, "") === "/music";
+  const legacyMusicType = params.get("tab");
+  const legacyMusicGroup = params.get("group");
+  const legacyMusicUrl =
+    isMusicRoot &&
+    (legacyMusicType === "artist" ||
+      legacyMusicType === "album" ||
+      legacyMusicGroup !== null);
+  useEffect(() => {
+    if (!legacyMusicUrl) return;
+    let target = "/music";
+    if (legacyMusicType === "artist") {
+      target = legacyMusicGroup
+        ? artistPath(legacyMusicGroup)
+        : musicTabPath("艺术家");
+    } else if (legacyMusicGroup) {
+      target = albumPath(legacyMusicGroup);
+    }
+    const next = new URLSearchParams(params.toString());
+    next.delete("tab");
+    next.delete("group");
+    const query = next.toString();
+    router.replace(target + (query ? "?" + query : ""));
+  }, [legacyMusicGroup, legacyMusicType, legacyMusicUrl, params, router]);
+  function navigateWithParams(
+    path: string,
+    changes: Record<string, string | null>,
+  ) {
+    const next = new URLSearchParams(params.toString());
+    for (const [key, value] of Object.entries(changes)) {
+      if (value === null) next.delete(key);
+      else next.set(key, value);
+    }
+    const query = next.toString();
+    router.push(path + (query ? "?" + query : ""));
+  }
+  function openGroup(key: string) {
+    if (tab === "专辑") router.push(albumPath(key));
+    else if (tab === "待整理") router.push(reviewPath(key));
+    else if (tab === "艺术家") router.push(artistPath(key));
+    else if (tab === "歌单") router.push(playlistPath(key));
+    else if (tab === "文件夹") router.push(folderPath(key));
+  }
+  function openArtistAlbum(key: string) {
+    if (activeGroup) router.push(artistAlbumPath(activeGroup, key));
+  }
+  if (legacyMusicUrl) return <Loading />;
   if (library.isPending) return <Loading />;
   if (library.isError)
     return <QueryError error={library.error} retry={library.refetch} />;
@@ -479,10 +570,7 @@ function MusicLibraryView({
     genreFilter || yearFilter || bucketFilter || coverFilter,
   );
   const resetFilters = () => {
-    setGenreFilter("");
-    setYearFilter("");
-    setBucketFilter("");
-    setCoverFilter("");
+    setParams({ genre: null, year: null, bucket: null, cover: null });
   };
   const term = search.trim().toLocaleLowerCase();
   const filtered = songs.filter((t) => {
@@ -841,10 +929,7 @@ function MusicLibraryView({
         views={tabs.map((view) => [view, tr(view)])}
         currentView={tab}
         onViewChange={(view) => {
-          setTab(view);
-          setGroup(null);
-          setArtistAlbum(null);
-          setSearch("");
+          router.push(musicTabPath(view));
         }}
         search={{
           label: tr("搜索音乐库"),
@@ -928,9 +1013,9 @@ function MusicLibraryView({
               type="checkbox"
               checked={showTrackArtists}
               onChange={(e) => {
-                setShowTrackArtists(e.target.checked);
-                setGroup(null);
-                setArtistAlbum(null);
+                navigateWithParams(musicTabPath("艺术家"), {
+                  trackArtist: e.target.checked ? "1" : null,
+                });
               }}
             />{" "}
             {tr("显示歌曲艺术家")}
@@ -954,9 +1039,9 @@ function MusicLibraryView({
             type="checkbox"
             checked={original}
             onChange={(e) => {
-              setOriginal(e.target.checked);
-              setGroup(null);
-              setArtistAlbum(null);
+              navigateWithParams(musicTabPath(tab), {
+                original: e.target.checked ? "1" : null,
+              });
             }}
           />{" "}
           {tr("仅看文件原始分组和封面")}
@@ -996,10 +1081,10 @@ function MusicLibraryView({
             aria-label={tr("返回列表")}
             onClick={() => {
               if (selectedArtistAlbum) {
-                setArtistAlbum(null);
+                if (activeGroup) router.push(artistPath(activeGroup));
                 return;
               }
-              setGroup(null);
+              router.push(musicTabPath(tab));
             }}
           >
             <ChevronLeft />
@@ -1094,8 +1179,8 @@ function MusicLibraryView({
                     setExpandedFolders((old) => ({ ...old, [key]: open }))
                   }
                   onSelect={(key) => {
-                    setGroup(key);
                     setExpandedFolders((old) => ({ ...old, [key]: true }));
+                    router.push(folderPath(key));
                   }}
                 />
               ))}
@@ -1112,7 +1197,7 @@ function MusicLibraryView({
             <button
               className="album-card"
               key={l.id}
-              onClick={() => setGroup(l.id)}
+              onClick={() => router.push(playlistPath(l.id))}
             >
               <div className="album-art">
                 {l.id === "favorites" ? <Heart /> : <ListPlus />}
@@ -1155,8 +1240,7 @@ function MusicLibraryView({
                 .filter(Boolean)
                 .join(" · ")}
               onOpen={() => {
-                setGroup(k);
-                setArtistAlbum(null);
+                openGroup(k);
               }}
               onEdit={
                 tab === "专辑" || tab === "待整理"
@@ -1178,7 +1262,7 @@ function MusicLibraryView({
                     cover={a.cover}
                     title={a.title}
                     meta={tr("{0} 首", a.tracks.length)}
-                    onOpen={() => setArtistAlbum(a.key)}
+                    onOpen={() => openArtistAlbum(a.key)}
                     onEdit={() => editAlbum(a.key, a.tracks)}
                   />
                 ))}
@@ -1193,7 +1277,7 @@ function MusicLibraryView({
                   <h4 className="album-group-header">
                     <button
                       type="button"
-                      onClick={() => setArtistAlbum(t.group)}
+                      onClick={() => openArtistAlbum(t.group)}
                     >
                       {t.album || tr("未归档专辑")}
                     </button>
@@ -1455,9 +1539,12 @@ function MusicLibraryView({
             if (message) {
               setSaved(message);
               if (nextGroup) {
-                if (artistAlbum) setArtistAlbum(nextGroup);
-                else if (group && (tab === "专辑" || tab === "待整理"))
-                  setGroup(nextGroup);
+                if (inArtistAlbum && activeGroup)
+                  router.replace(artistAlbumPath(activeGroup, nextGroup));
+                else if (activeGroup && (tab === "专辑" || tab === "待整理"))
+                  router.replace(
+                    tab === "待整理" ? reviewPath(nextGroup) : albumPath(nextGroup),
+                  );
               }
             }
           }}

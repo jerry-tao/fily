@@ -331,7 +331,7 @@ func (s *Service) startHTTPServer(addr string, staticFS iofs.FS, needsSetup bool
 	httpService.Register("/file/", s.auth.ProtectFileAPI(http.MusicFiles(s.music, file)))
 	httpService.RegisterHandler("/webdav/", s.auth.Protect(http.NewWebDAVServer("/webdav", fs.ToWebDAVFileSystem(s.fs))))
 	if staticFS != nil {
-		httpService.Register("/", http2.FileServerFS(staticFS))
+		httpService.Register("/", http.StaticSiteFS(staticFS))
 	}
 
 	s.server = httpService.HTTPServer(listener.Addr().String())

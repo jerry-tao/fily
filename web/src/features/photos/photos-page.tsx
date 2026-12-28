@@ -13,7 +13,7 @@ import {
   Plus,
   Users,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect } from "react";
 import { Loading, PageHeading, QueryError } from "@/components/workspace";
 import {
   groupsQuery,
@@ -24,9 +24,19 @@ import {
 } from "./api";
 import { Thumbnail } from "./photo-preview";
 import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useRouter } from "next/navigation";
 import { Gallery, LibraryBar } from "./photo-gallery";
 import { PhotoFolders } from "./photo-folders";
+import { useBrowserPathname, useUrlParams } from "@/lib/navigation";
+import {
+  parsePhotosPath,
+  photoPersonUrl,
+  photoGroupUrl,
+  photoQueueUrl,
+  photoViewPaths,
+  type PhotoQueue,
+  type PhotosLocation,
+} from "./urls";
 
 import { People } from "./people";
 import { useMergeSuggestions } from "./merge-review";
@@ -48,7 +58,7 @@ function Groups({
 }: {
   kind: GroupKind;
   sources: number[];
-  select: (group: Selection) => void;
+  select: (group: { kind: GroupKind; key: string }) => void;
 }) {
   const tr = useTranslation();
   const query = useQuery(groupsQuery(sources, kind));
@@ -91,15 +101,27 @@ function Groups({
   );
 }
 
-function Library({ sources }: { sources: number[] }) {
+function Library({ sources, location }: { sources: number[]; location: PhotosLocation }) {
   const tr = useTranslation();
   const router = useRouter();
-  const requestedView = useSearchParams().get("view");
-  const view: View = views.find(({ key }) => key === requestedView)?.key ?? "all";
   const people = usePeopleStatus();
   const suggestions = useMergeSuggestions(sources, !!people.data?.enabled);
-  const [chosenGroup, setGroup] = useState<Selection | null>(null);
-  const group = chosenGroup?.kind === view ? chosenGroup : null;
+  const view: View =
+    location.view === "folders"
+      ? "folder"
+      : location.view === "date"
+        ? "date"
+        : location.view === "city"
+          ? "city"
+          : location.view === "people"
+            ? "people"
+            : "all";
+  const group: Selection | null =
+    location.view === "date" && location.key
+      ? { kind: "date", key: location.key }
+      : location.view === "city" && location.key
+        ? { kind: "city", key: location.key }
+        : null;
   if (!sources.length)
     return (
       <section className="panel empty photo-empty">
@@ -123,8 +145,7 @@ function Library({ sources }: { sources: number[] }) {
               key={key}
               aria-pressed={view === key}
               onClick={() => {
-                router.push(key === "all" ? "/photos" : `/photos?view=${key}`, { scroll: false });
-                setGroup(null);
+                router.push(photoViewPaths[key], { scroll: false });
               }}
             >
               <Icon size={16} />
@@ -135,10 +156,10 @@ function Library({ sources }: { sources: number[] }) {
         {view !== "people" && (
           <div className="people-row">
             {!!people.data?.unnamed && (
-              <Link className="btn" href="/photos?view=people&review=pending">{tr("待命名（{0}）", people.data.unnamed)}</Link>
+              <Link className="btn" href={photoQueueUrl("pending")}>{tr("待命名（{0}）", people.data.unnamed)}</Link>
             )}
             {!!suggestions.data?.length && (
-              <Link className="btn" href="/photos?view=people&review=merges">{tr("合并建议（{0}）", suggestions.data.length)}</Link>
+              <Link className="btn" href={photoQueueUrl("merges")}>{tr("合并建议（{0}）", suggestions.data.length)}</Link>
             )}
           </div>
         )}
@@ -148,18 +169,45 @@ function Library({ sources }: { sources: number[] }) {
         </span>
       </div>
       {view === "people" ? (
-        <People sources={sources} />
+        <People
+          sources={sources}
+          personId={location.view === "people" ? location.personId : null}
+          queue={location.view === "people" ? location.queue : null}
+        />
       ) : view === "folder" ? (
-        <PhotoFolders sources={sources} />
-      ) : view === "all" || group ? (
+        <PhotoFolders
+          key={
+            location.view === "folders"
+              ? `${location.bucketId ?? ""}:${location.path}`
+              : "folders"
+          }
+          sources={sources}
+          selection={
+            location.view === "folders" && location.bucketId !== null
+              ? { bucketId: location.bucketId, path: location.path }
+              : undefined
+          }
+        />
+      ) : view === "all" ? (
+        <Gallery sources={sources} selection={null} />
+      ) : group ? (
         <Gallery
           key={JSON.stringify(group)}
           sources={sources}
           selection={group}
-          back={() => setGroup(null)}
+          back={() =>
+            router.push(
+              group.kind === "date" ? photoViewPaths.date : photoViewPaths.city,
+              { scroll: false },
+            )
+          }
         />
       ) : (
-        <Groups kind={view} sources={sources} select={setGroup} />
+        <Groups
+          kind={view}
+          sources={sources}
+          select={(next) => router.push(photoGroupUrl(next.kind, next.key), { scroll: false })}
+        />
       )}
     </>
   );
@@ -167,7 +215,23 @@ function Library({ sources }: { sources: number[] }) {
 
 export function PhotosPage() {
   const tr = useTranslation();
+  const router = useRouter();
+  const pathname = useBrowserPathname();
+  const { params } = useUrlParams();
   const query = useQuery(sourcesQuery);
+  useEffect(() => {
+    const legacy = params.get("view");
+    if (!legacy) return;
+    if (legacy === "people") {
+      const person = params.get("person");
+      const review = params.get("review");
+      if (person) router.replace(photoPersonUrl(Number(person)));
+      else if (review) router.replace(photoQueueUrl(review as PhotoQueue));
+      else router.replace(photoViewPaths.people);
+    } else if (legacy === "folder") router.replace(photoViewPaths.folder);
+    else if (legacy === "date") router.replace(photoViewPaths.date);
+    else if (legacy === "city") router.replace(photoViewPaths.city);
+  }, [params, router]);
   return (
     <>
       <PageHeading
@@ -184,8 +248,14 @@ export function PhotosPage() {
         <Loading />
       ) : query.isError ? (
         <QueryError error={query.error} retry={query.refetch} />
+      ) : !pathname ? (
+        <Loading />
       ) : (
-        <Library key={query.data.join(",")} sources={query.data} />
+        <Library
+          key={query.data.join(",")}
+          sources={query.data}
+          location={parsePhotosPath(pathname)}
+        />
       )}
     </>
   );

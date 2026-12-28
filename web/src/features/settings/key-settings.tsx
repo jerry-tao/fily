@@ -300,7 +300,7 @@ export function KeySettings() {
                     <ul>
                       {bound.map((bucket) => (
                         <li key={bucket.id}>
-                          <Link href={`/buckets?encryption=${bucket.id}`}>
+                          <Link href={`/buckets/${bucket.id}/encryption`}>
                             {bucket.name}{tr(" · 管理加密绑定")}
                           </Link>
                         </li>

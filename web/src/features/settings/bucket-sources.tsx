@@ -167,7 +167,7 @@ export function BucketSources<T>({
           </div>
         ) : (
           <div className="actions bucket-source-actions">
-            <Link className="btn" href="/buckets?create=1">
+            <Link className="btn" href="/buckets/new">
               <Plus size={15} />
               {tr("新建存储桶")}
             </Link>

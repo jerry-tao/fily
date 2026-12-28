@@ -3,10 +3,11 @@
 import { useTranslation } from "@/i18n/provider";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowLeft, ChevronLeft, ChevronRight, CirclePlay, Images, RotateCw, Video } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { type ReactNode } from "react";
 import { Loading, QueryError } from "@/components/workspace";
 import { groupLabel, pageSize, photosQuery, type Selection } from "./api";
 import { PhotoPreview, Thumbnail } from "./photo-preview";
+import { useUrlParams } from "@/lib/navigation";
 
 export function LibraryBar({
   title,
@@ -57,8 +58,14 @@ export function Gallery({
   action?: ReactNode;
 }) {
   const tr = useTranslation();
-  const [page, setPage] = useState(0);
-  const [openId, setOpenId] = useState<number | null>(null);
+  const { params, setParams } = useUrlParams();
+  const page = Math.max(0, (Number(params.get("page")) || 1) - 1);
+  const openId = params.get("photo") ? Number(params.get("photo")) : null;
+  const setPage = (next: number) =>
+    setParams(
+      { page: next > 0 ? String(next + 1) : null, photo: null },
+      { push: next !== page },
+    );
   const query = useQuery(photosQuery(sources, selection, page));
   const photos = query.data?.photos ?? [];
   const total = query.data?.total;
@@ -99,7 +106,7 @@ export function Gallery({
               className="photo-tile"
               key={photo.id}
               aria-label={tr("预览 {0} / {1}", photo.bucketName, photo.fileName)}
-              onClick={() => setOpenId(photo.id)}
+              onClick={() => setParams({ photo: String(photo.id) }, { push: true })}
             >
               <span className="photo-frame">
                 <Thumbnail photo={photo} />
@@ -136,9 +143,17 @@ export function Gallery({
       {current && (
         <PhotoPreview
           photo={current}
-          close={() => setOpenId(null)}
-          previous={index > 0 ? () => setOpenId(photos[index - 1].id) : undefined}
-          next={index + 1 < photos.length ? () => setOpenId(photos[index + 1].id) : undefined}
+          close={() => setParams({ photo: null })}
+          previous={
+            index > 0
+              ? () => setParams({ photo: String(photos[index - 1].id) })
+              : undefined
+          }
+          next={
+            index + 1 < photos.length
+              ? () => setParams({ photo: String(photos[index + 1].id) })
+              : undefined
+          }
         />
       )}
     </section>

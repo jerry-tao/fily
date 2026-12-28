@@ -4,12 +4,15 @@ import { useTranslation } from "@/i18n/provider";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Archive, CheckCircle2, KeyRound, LoaderCircle } from "lucide-react";
 import Link from "next/link";
+import { useEffect } from "react";
+import { useRouter } from "next/navigation";
 import { useBackupDestination } from "./backup-session";
 import { syncKeyQuery } from "@/features/settings/sync-key-api";
 import { PageHeading, QueryError } from "@/components/workspace";
 import { BucketWorkspace } from "@/features/buckets/bucket-workspace";
 import type { Bucket } from "@/features/buckets/api";
 import { formatTime } from "@/lib/format";
+import { pathSegments, useBrowserPathname, useUrlParams } from "@/lib/navigation";
 import { createBackup } from "./api";
 
 function BackupForm({ bucket }: { bucket: Bucket }) {
@@ -99,13 +102,24 @@ function BackupForm({ bucket }: { bucket: Bucket }) {
 
 export function BackupPage() {
   const tr = useTranslation();
+  const router = useRouter();
+  const pathname = useBrowserPathname();
+  const { params } = useUrlParams();
+  const relative = pathSegments("/backups", pathname);
+  const bucketId = relative.length && /^\d+$/.test(relative[0]) ? Number(relative[0]) : null;
+  const legacyBucket = params.get("bucket");
+  useEffect(() => {
+    if (!relative.length && legacyBucket) {
+      router.replace(`/backups/${legacyBucket}`);
+    }
+  }, [legacyBucket, relative.length, router]);
   return (
     <>
       <PageHeading
         title={tr("手动快照")}
         description={tr("为存储桶创建加密快照。恢复时，点击右上角的「解密」并选择快照目录。")}
       />
-      <BucketWorkspace>
+      <BucketWorkspace bucketId={bucketId} bucketHref={(id) => `/backups/${id}`}>
         {(bucket) => <BackupForm bucket={bucket} key={bucket.id} />}
       </BucketWorkspace>
     </>

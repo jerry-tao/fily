@@ -13,9 +13,14 @@
 .photo-panel-title h2 { overflow-wrap: anywhere; }
 .photo-folder-list { margin: 0; padding: 0; list-style: none; }
 .folder-roots { padding: 6px; }
-.folder-toggle { width: 100%; display: flex; align-items: center; gap: 8px; padding: 10px 14px; border: 0; border-radius: 6px; background: transparent; color: var(--ink); text-align: start; }
-.folder-toggle:hover, .folder-toggle:focus-visible { background: var(--pale); }
+.folder-toggle { width: 100%; display: flex; align-items: center; gap: 8px; padding: 6px 14px; border: 0; border-radius: 6px; background: transparent; color: var(--ink); text-align: start; }
+.folder-toggle:hover, .folder-toggle:focus-visible, .folder-toggle.active { background: var(--pale); }
 .folder-toggle svg { flex: none; color: var(--green); }
+.folder-chevron, .folder-select { border: 0; background: transparent; color: inherit; cursor: pointer; display: flex; align-items: center; }
+.folder-chevron { padding: 4px; border-radius: 4px; }
+.folder-chevron:hover { background: #d9e3da; }
+.folder-chevron-spacer { width: 23px; flex: none; }
+.folder-select { flex: 1; min-width: 0; gap: 8px; padding: 4px 0; text-align: start; }
 .folder-label { overflow-wrap: anywhere; }
 .folder-count { margin-inline-start: auto; color: var(--muted); font-size: 12px; white-space: nowrap; }
 .folder-empty { margin: 0; padding: 6px 24px 14px; color: var(--muted); font-size: 13px; }

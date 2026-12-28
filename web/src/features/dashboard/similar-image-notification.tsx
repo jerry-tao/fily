@@ -1,6 +1,7 @@
 "use client";
 
 import { useTranslation } from "@/i18n/provider";
+import { directoryUrl } from "@/features/files/file-table";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
@@ -28,7 +29,7 @@ export function SimilarImageNotification({ id }: { id: number }) {
           <ul>
             {files.map((file) => (
               <li key={file.id}>
-                <Link href={{ pathname: "/files", query: { bucket: file.bucketId, path: file.path.slice(0, file.path.lastIndexOf("/")) || "/" } }}
+                <Link href={directoryUrl(file.bucketId, file.path.slice(0, file.path.lastIndexOf("/")) || "/")}
                   title={tr("打开所在目录")}>{file.bucket}{file.path}</Link>
               </li>
             ))}

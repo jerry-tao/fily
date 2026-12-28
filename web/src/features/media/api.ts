@@ -324,15 +324,13 @@ export function asset(id: string, role: string, rev?: number) {
 }
 export function detailUrl(id: string, season?: number) {
   return (
-    "/media/detail?" +
-    new URLSearchParams({
-      id,
-      ...(season === undefined ? {} : { season: String(season) }),
-    })
+    "/media/detail/" +
+    encodeURIComponent(id) +
+    (season === undefined ? "" : "/season/" + encodeURIComponent(String(season)))
   );
 }
 export function playUrl(id: string) {
-  return "/media/play?id=" + encodeURIComponent(id);
+  return "/media/play/" + encodeURIComponent(id);
 }
 export function numberLabel(item: MediaItem) {
   if (item.kind !== "episode" || item.season < 0 || item.episode < 0) return "";

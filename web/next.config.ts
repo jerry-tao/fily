@@ -24,7 +24,7 @@ const config: NextConfig = staticExport ? {
       {
         source: "/",
         has: [{ type: "query", key: "create", value: "1" }],
-        destination: "/buckets",
+        destination: "/buckets/new",
         permanent: false,
       },
     ];

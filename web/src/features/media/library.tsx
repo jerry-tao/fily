@@ -6,6 +6,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Film } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   LibraryHeading,
   LibrarySelect,
@@ -14,6 +15,7 @@ import {
 } from "@/components/library-controls";
 import { Loading, QueryError } from "@/components/workspace";
 import { request } from "@/lib/api-client";
+import { useUrlParams } from "@/lib/navigation";
 import {
   asset,
   base,
@@ -88,15 +90,27 @@ export function Poster({
   );
 }
 
-export function MediaLibrary() {
+export function MediaLibrary({ tab = "home" }: { tab?: MediaTab }) {
   const tr = useTranslation();
-  const [tab, setTab] = useState<MediaTab>("home");
-  const [search, setSearch] = useState("");
-  const [sort, setSort] = useState<MediaSort>("title");
-  const [genre, setGenre] = useState("");
-  const [year, setYear] = useState("");
-  const [sourceId, setSourceId] = useState("");
-  const [offset, setOffset] = useState(0);
+  const router = useRouter();
+  const { params, setParams } = useUrlParams();
+  const search = params.get("q") ?? "";
+  const sortParam = params.get("sort") ?? "title";
+  const sort: MediaSort = [
+    "title",
+    "title_desc",
+    "added_desc",
+    "year_desc",
+    "year_asc",
+    "rating_desc",
+  ].includes(sortParam)
+    ? (sortParam as MediaSort)
+    : "title";
+  const genre = params.get("genre") ?? "";
+  const year = params.get("year") ?? "";
+  const sourceId = params.get("source") ?? "";
+  const pageNumber = Math.max(1, Number(params.get("page")) || 1);
+  const offset = (pageNumber - 1) * 60;
   const [reviewOpen, setReviewOpen] = useState(false);
   const sources = useQuery(sourcesQuery);
   const scrapeQueue = useQuery(mediaScrapeSummaryQuery);
@@ -159,10 +173,7 @@ export function MediaLibrary() {
   });
   const hasFilters = Boolean(genre || year || sourceId);
   const resetFilters = () => {
-    setGenre("");
-    setYear("");
-    setSourceId("");
-    setOffset(0);
+    setParams({ genre: null, year: null, source: null, page: null });
   };
   return (
     <>
@@ -191,16 +202,14 @@ export function MediaLibrary() {
         ]}
         currentView={tab}
         onViewChange={(view) => {
-          resetFilters();
-          setTab(view);
+          router.push(view === "home" ? "/media" : view === "movie" ? "/media/movies" : "/media/shows");
         }}
         search={tab !== "home" ? {
           label: tr("搜索影视"),
           placeholder: tr("搜索片名、原名或文件名"),
           value: search,
           onChange: (value) => {
-            setOffset(0);
-            setSearch(value);
+            setParams({ q: value || null, page: null });
           },
         } : undefined}
       >
@@ -211,8 +220,7 @@ export function MediaLibrary() {
               sort
               value={sort}
               onChange={(value) => {
-                setOffset(0);
-                setSort(value);
+                setParams({ sort: value === "title" ? null : value, page: null });
               }}
             >
               <option value="title">{tr("片名 A–Z")}</option>
@@ -227,8 +235,7 @@ export function MediaLibrary() {
                 label={tr("类型")}
                 value={genre}
                 onChange={(value) => {
-                  setOffset(0);
-                  setGenre(value);
+                  setParams({ genre: value || null, page: null });
                 }}
               >
                 <option value="">{tr("全部类型")}</option>
@@ -242,8 +249,7 @@ export function MediaLibrary() {
                 label={tr("年份")}
                 value={year}
                 onChange={(value) => {
-                  setOffset(0);
-                  setYear(value);
+                  setParams({ year: value || null, page: null });
                 }}
               >
                 <option value="">{tr("全部年份")}</option>
@@ -258,8 +264,7 @@ export function MediaLibrary() {
                 label={tr("来源")}
                 value={sourceId}
                 onChange={(value) => {
-                  setOffset(0);
-                  setSourceId(value);
+                  setParams({ source: value || null, page: null });
                 }}
               >
                 <option value="">{tr("全部来源")}</option>
@@ -413,15 +418,22 @@ export function MediaLibrary() {
           <button
             className="btn"
             disabled={!offset}
-            onClick={() => setOffset(offset - 60)}
+            onClick={() =>
+              setParams(
+                { page: pageNumber - 1 > 1 ? String(pageNumber - 1) : null },
+                { push: true },
+              )
+            }
           >
             {tr("上一页")}
           </button>
-          <span>{tr("第 {0} 页", Math.floor(offset / 60) + 1)}</span>
+          <span>{tr("第 {0} 页", pageNumber)}</span>
           <button
             className="btn"
             disabled={!catalog.data?.more}
-            onClick={() => setOffset(offset + 60)}
+            onClick={() =>
+              setParams({ page: String(pageNumber + 1) }, { push: true })
+            }
           >
             {tr("下一页")}
           </button>

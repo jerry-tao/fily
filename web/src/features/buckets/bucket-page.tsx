@@ -18,12 +18,13 @@ import {
   Trash2,
 } from "lucide-react";
 import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
-import { useState, type ReactNode } from "react";
+import { useRouter } from "next/navigation";
+import { useEffect, useState, type ReactNode } from "react";
 import { Dialog, Loading, PageHeading, QueryError, StorageArt } from "@/components/workspace";
 import { tasksQuery } from "@/features/dashboard/tasks";
 import { syncKeyQuery } from "@/features/settings/sync-key-api";
 import { formatBytes } from "@/lib/format";
+import { pathSegments, useBrowserPathname, useUrlParams } from "@/lib/navigation";
 import { bindBucketMarker, bucketsQuery, removeBucket, runBucketTask, unbindBucketEncryption, type Bucket } from "./api";
 import { BucketForm } from "./bucket-form";
 
@@ -193,21 +194,35 @@ function BucketEncryption({ bucket, close }: { bucket: Bucket; close: () => void
 export function BucketPage() {
   const tr = useTranslation();
   const query = useQuery(bucketsQuery);
-  const params = useSearchParams();
   const router = useRouter();
-  const [form, setForm] = useState<Bucket | "new" | null>(null);
+  const pathname = useBrowserPathname();
+  const { params } = useUrlParams();
+  const relative = pathSegments("/buckets", pathname);
   const [selected, setSelected] = useState<Bucket | null>(null);
   const [filter, setFilter] = useState("");
   const buckets = query.data ?? [];
   const shown = buckets.filter((b) =>
     (b.name + " " + b.location).toLowerCase().includes(filter.trim().toLowerCase()),
   );
-  const encryptionId = params.get("encryption");
+  const createFromLink = relative[0] === "new";
+  const editingId =
+    relative[0] && /^\d+$/.test(relative[0]) && relative[1] === "edit"
+      ? Number(relative[0])
+      : null;
+  const editingBucket = buckets.find((b) => b.id === editingId);
+  const encryptionId =
+    relative[0] && /^\d+$/.test(relative[0]) && relative[1] === "encryption"
+      ? relative[0]
+      : params.get("encryption");
   const encryptionBucket = buckets.find((b) => b.id === Number(encryptionId));
-  const createFromLink = params.get("create") === "1";
+  useEffect(() => {
+    if (params.get("create") === "1") router.replace("/buckets/new");
+    else if (params.get("encryption")) {
+      router.replace(`/buckets/${params.get("encryption")}/encryption`);
+    }
+  }, [params, router]);
   function close() {
-    setForm(null);
-    if (createFromLink) router.replace("/buckets");
+    router.replace("/buckets");
   }
   return (
     <>
@@ -215,7 +230,7 @@ export function BucketPage() {
         title={tr("存储桶")}
         description={tr("管理已关联的服务器目录，查看文件和存储用量。")}
         action={
-          <button className="btn primary" onClick={() => setForm("new")}>
+          <button className="btn primary" onClick={() => router.push("/buckets/new")}>
             <Plus size={17} />
             {tr("新建存储桶")}
           </button>
@@ -280,7 +295,7 @@ export function BucketPage() {
             <StorageArt />
             <h3>{tr("添加第一个存储桶")}</h3>
             <p>{tr("将服务器目录关联到 Fily，即可在这里管理文件。")}</p>
-            <button className="btn" onClick={() => setForm("new")}>
+            <button className="btn" onClick={() => router.push("/buckets/new")}>
               <Plus size={16} />
               {tr("新建存储桶")}
             </button>
@@ -308,7 +323,7 @@ export function BucketPage() {
                 {shown.map((b) => (
                   <tr key={b.id}>
                     <td>
-                      <Link className="item-link" href={`/files?bucket=${b.id}`}>
+                      <Link className="item-link" href={`/files/${b.id}`}>
                         <span className="file-icon">
                           <Database size={18} />
                         </span>
@@ -325,7 +340,7 @@ export function BucketPage() {
                       <BucketActions bucket={b}>
                         <Link
                           className="icon-btn"
-                          href={`/backups?bucket=${b.id}`}
+                          href={`/backups/${b.id}`}
                           title={tr("创建手动快照")}
                           aria-label={tr("为 {0} 创建手动快照", b.name)}
                         >
@@ -334,7 +349,7 @@ export function BucketPage() {
                         {b.backups?.some((target) => target.encrypted) && (
                           <Link
                             className="icon-btn"
-                            href={`/buckets?encryption=${b.id}`}
+                            href={`/buckets/${b.id}/encryption`}
                             title={tr("管理加密绑定")}
                             aria-label={tr("管理 {0} 的加密绑定", b.name)}
                           >
@@ -345,7 +360,7 @@ export function BucketPage() {
                           className="icon-btn"
                           title={tr("编辑")}
                           aria-label={tr("编辑 {0}", b.name)}
-                          onClick={() => setForm(b)}
+                          onClick={() => router.push(`/buckets/${b.id}/edit`)}
                         >
                           <Pencil size={15} />
                         </button>
@@ -366,8 +381,9 @@ export function BucketPage() {
           </div>
         )}
       </section>
-      {(form || createFromLink) && (
-        <BucketForm bucket={form && form !== "new" ? form : undefined} close={close} />
+      {createFromLink && <BucketForm close={close} />}
+      {editingId !== null && query.isSuccess && editingBucket && (
+        <BucketForm bucket={editingBucket} close={close} />
       )}
       {encryptionId &&
         query.isSuccess &&

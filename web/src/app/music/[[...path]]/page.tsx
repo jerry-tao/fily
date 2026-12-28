@@ -1,11 +1,15 @@
-import "../media.css";
 import { Suspense } from "react";
 import { Loading } from "@/components/workspace";
-import { MediaDetail } from "@/features/media/detail";
+import { MusicLibrary } from "@/features/music/library";
+
+export function generateStaticParams() {
+  return [{ path: [] as string[] }];
+}
+
 export default function Page() {
   return (
     <Suspense fallback={<Loading />}>
-      <MediaDetail />
+      <MusicLibrary />
     </Suspense>
   );
 }

@@ -13,8 +13,8 @@ import {
   Upload,
 } from "lucide-react";
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
-import { Fragment, useRef, useState } from "react";
+import { useEffect, Fragment, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 import { Loading, PageHeading, QueryError } from "@/components/workspace";
 import { BucketWorkspace } from "@/features/buckets/bucket-workspace";
 import { bucketsQuery, type Bucket } from "@/features/buckets/api";
@@ -31,6 +31,7 @@ import {
   type FileSortKey,
 } from "./file-sort";
 import { directoryUrl, FileTable } from "./file-table";
+import { pathSegments, useBrowserPathname, useUrlParams } from "@/lib/navigation";
 
 type UploadProgress = {
   file: File;
@@ -276,19 +277,42 @@ function Directory({
 
 export function FilesPage() {
   const tr = useTranslation();
-  const path = useSearchParams().get("path") || "/";
-  const [sort, setSort] = useState<FileSort>(defaultFileSort);
+  const router = useRouter();
+  const pathname = useBrowserPathname();
+  const { params, setParams } = useUrlParams();
+  const relative = pathSegments("/files", pathname);
+  const bucketId = relative.length && /^\d+$/.test(relative[0]) ? Number(relative[0]) : null;
+  const path = relative.length > 1 ? "/" + relative.slice(1).join("/") : "/";
+  const legacyBucket = params.get("bucket");
+  const legacyPath = params.get("path") || "/";
+  useEffect(() => {
+    if (!relative.length && legacyBucket) {
+      router.replace(directoryUrl(Number(legacyBucket), legacyPath));
+    }
+  }, [legacyBucket, legacyPath, relative.length, router]);
+  const sortValue = params.get("sort");
+  const [sortKey, sortDirection] = (sortValue || "").split(":");
+  const sort: FileSort =
+    ["name", "size", "modTime"].includes(sortKey) &&
+    ["asc", "desc"].includes(sortDirection)
+      ? { key: sortKey as FileSort["key"], direction: sortDirection as FileSort["direction"] }
+      : defaultFileSort;
   return (
     <>
       <PageHeading title={tr("文件浏览")} description={tr("浏览存储桶目录，新建文件夹，预览、上传、下载、重命名、移动或删除文件。")} />
-      <BucketWorkspace>
+      <BucketWorkspace
+        bucketId={bucketId}
+        bucketHref={(id) => directoryUrl(id, "/")}
+      >
         {(bucket) => (
           <Directory
             key={bucket.id + ":" + path}
             bucket={bucket}
             path={path}
             sort={sort}
-            onSortChange={setSort}
+            onSortChange={(next) =>
+              setParams({ sort: `${next.key}:${next.direction}` })
+            }
           />
         )}
       </BucketWorkspace>

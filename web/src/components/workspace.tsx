@@ -56,7 +56,7 @@ export function EmptyBuckets() {
       <StorageArt />
       <h3>{tr("还没有存储桶")}</h3>
       <p>{tr("先关联一个服务器目录，即可浏览文件和创建备份。")}</p>
-      <Link className="btn" href="/buckets?create=1">
+      <Link className="btn" href="/buckets/new">
         {tr("新建存储桶")}
       </Link>
     </div>

@@ -129,7 +129,7 @@ function StorageUsage({ buckets, total }: { buckets: Bucket[]; total: number }) 
       <div className="empty compact">
         <Database size={24} />
         <h3>{tr("还没有存储桶")}</h3>
-        <Link className="btn" href="/buckets?create=1">
+        <Link className="btn" href="/buckets/new">
           {tr("新建存储桶")}
         </Link>
       </div>
@@ -138,7 +138,7 @@ function StorageUsage({ buckets, total }: { buckets: Bucket[]; total: number }) 
     <ol className="usage-list">
       {largest.map((bucket) => (
         <li key={bucket.id}>
-          <Link href={`/files?bucket=${bucket.id}`}>
+          <Link href={`/files/${bucket.id}`}>
             <span>{bucket.name}</span>
             <strong>{formatBytes(bucket.size)}</strong>
             <span className="usage-track" aria-hidden="true">

@@ -3,7 +3,7 @@
 import { useTranslation } from "@/i18n/provider";
 import { useIsMutating, useQuery } from "@tanstack/react-query";
 import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { Users } from "lucide-react";
 import { Avatar } from "./person-avatar";
@@ -14,6 +14,7 @@ import { Dialog, Loading, QueryError } from "@/components/workspace";
 import { jsonBody, request } from "@/lib/api-client";
 
 import { peopleBase as base, usePeopleAction, usePeopleStatus } from "./people-api";
+import { photoPersonUrl, photoQueueUrl, type PhotoQueue } from "./urls";
 
 type Person = {
   samples: number[];
@@ -273,13 +274,18 @@ const queues = [
   { key: "ignored", title: "已忽略" },
 ] as const;
 type Queue = (typeof queues)[number]["key"];
-const peopleURL = "/photos?view=people";
-
-export function People({ sources }: { sources: number[] }) {
+export function People({
+  sources,
+  personId,
+  queue: requestedQueue,
+}: {
+  sources: number[];
+  personId: number | null;
+  queue: PhotoQueue | null;
+}) {
   const tr = useTranslation();
   const label = usePersonLabel();
   const router = useRouter();
-  const params = useSearchParams();
   const list = useQuery({
     queryKey: ["people", "list", sources],
     queryFn: ({ signal }) => request<Person[]>(base + "/list", { signal }),
@@ -295,12 +301,13 @@ export function People({ sources }: { sources: number[] }) {
   const named = list.data.filter(p => p.name && !p.ignored);
   const pending = list.data.filter(p => !p.name && !p.ignored);
   const ignored = list.data.filter(p => p.ignored);
-  const album = named.find(p => p.id === Number(params.get("person")));
+  const album = named.find(p => p.id === personId);
   const editing = list.data.find(p => p.id === editingId);
-  const queue = queues.find(q => q.key === params.get("review"));
-  const albumURL = album ? peopleURL + "&person=" + album.id : peopleURL;
-  function showQueue(next?: Queue) {
-    router.replace(next ? albumURL + "&review=" + next : albumURL, { scroll: false });
+  const queue = queues.find(q => q.key === requestedQueue);
+  function showQueue(next?: Queue, push = false) {
+    const url = photoQueueUrl(next);
+    if (push) router.push(url, { scroll: false });
+    else router.replace(url, { scroll: false });
   }
   function queueLabel(key: Queue, title: string) {
     if (key === "pending") return tr("待命名（{0}）", pending.length);
@@ -315,7 +322,7 @@ export function People({ sources }: { sources: number[] }) {
           key={album.id}
           sources={sources}
           selection={{ kind: "person", key: String(album.id), name: album.name }}
-          back={() => router.push(peopleURL, { scroll: false })}
+          back={() => router.push(photoQueueUrl(), { scroll: false })}
           action={<button className="btn" onClick={() => setEditingId(album.id)}>{tr("管理人物")}</button>}
         />
       ) : (
@@ -323,14 +330,14 @@ export function People({ sources }: { sources: number[] }) {
           <div className="panel-bar">
             <h2>{tr("已命名人物")}</h2>
             <div className="people-row">
-              <button className="btn" onClick={() => showQueue("pending")}>{queueLabel("pending", tr("待命名"))}</button>
-              <button className="btn" onClick={() => showQueue("merges")}>{queueLabel("merges", tr("合并建议"))}</button>
+              <button className="btn" onClick={() => showQueue("pending", true)}>{queueLabel("pending", tr("待命名"))}</button>
+              <button className="btn" onClick={() => showQueue("merges", true)}>{queueLabel("merges", tr("合并建议"))}</button>
             </div>
           </div>
           {named.length ? (
             <div className="photo-grid photo-group-grid">
               {named.map(p => (
-                <Link key={p.id} className="photo-tile photo-group" href={peopleURL + "&person=" + p.id}>
+                <Link key={p.id} className="photo-tile photo-group" href={photoPersonUrl(p.id)}>
                   <span className="photo-frame"><Thumbnail photo={{ id: p.coverPhotoId, video: false }} /></span>
                   <span className="photo-group-caption"><strong>{p.name}</strong><span>{tr("{0} 张照片", p.count)}</span></span>
                 </Link>

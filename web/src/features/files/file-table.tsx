@@ -29,7 +29,12 @@ import { FilePreview } from "./file-preview";
 import { sortFileEntries, toggleFileSort, type FileSort, type FileSortKey } from "./file-sort";
 
 export function directoryUrl(id: number, path: string) {
-  return "/files?" + new URLSearchParams({ bucket: String(id), path });
+  const segments = path
+    .split("/")
+    .filter(Boolean)
+    .map((segment) => "/" + encodeURIComponent(segment))
+    .join("");
+  return `/files/${id}${segments}`;
 }
 
 function DeleteFileDialog({

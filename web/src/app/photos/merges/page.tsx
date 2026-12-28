@@ -1,5 +1,5 @@
 import { redirect } from "next/navigation";
 
 export default function Page() {
-  redirect("/photos?view=people&review=merges");
+  redirect("/photos/people/review/merges");
 }

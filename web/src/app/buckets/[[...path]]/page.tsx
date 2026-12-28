@@ -1,11 +1,15 @@
 import { Suspense } from "react";
 import { Loading } from "@/components/workspace";
-import { BackupPage } from "@/features/backups/backup-page";
+import { BucketPage } from "@/features/buckets/bucket-page";
+
+export function generateStaticParams() {
+  return [{ path: [] as string[] }];
+}
 
 export default function Page() {
   return (
     <Suspense fallback={<Loading />}>
-      <BackupPage />
+      <BucketPage />
     </Suspense>
   );
 }

@@ -4,10 +4,11 @@ import { useTranslation } from "@/i18n/provider";
 import { useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useRouter } from "next/navigation";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, Download, Play, Sparkles } from "lucide-react";
 import { Loading, QueryError } from "@/components/workspace";
+import { directoryUrl } from "@/features/files/file-table";
 import { request } from "@/lib/api-client";
 import {
   asset,
@@ -48,13 +49,7 @@ function Location({ data }: { data: Detail }) {
         {source.bucketId ? (
           <Link
             className="btn"
-            href={
-              "/files?" +
-              new URLSearchParams({
-                bucket: String(source.bucketId),
-                path: dir,
-              })
-            }
+            href={directoryUrl(source.bucketId, dir)}
           >
             {tr("所在目录")}
           </Link>
@@ -384,10 +379,16 @@ function Overview({ data, season }: { data: Detail; season: number | null }) {
     </>
   );
 }
-export function MediaDetail({ play = false }: { play?: boolean }) {
+export function MediaDetail({
+  id,
+  season = null,
+  play = false,
+}: {
+  id: string;
+  season?: number | null;
+  play?: boolean;
+}) {
   const tr = useTranslation();
-  const params = useSearchParams();
-  const id = params.get("id") ?? "";
   const query = useQuery({
     queryKey: ["media", "item", id],
     enabled: !!id,
@@ -410,7 +411,7 @@ export function MediaDetail({ play = false }: { play?: boolean }) {
     <Overview
       key={id}
       data={query.data}
-      season={params.has("season") ? Number(params.get("season")) : null}
+      season={season}
     />
   );
 }
