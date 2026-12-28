@@ -3,7 +3,7 @@ import { useTranslation } from "@/i18n/provider";
 import Image from "next/image";
 import Link from "next/link";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -20,6 +20,7 @@ import {
   Merge,
   MoreHorizontal,
   Music2,
+  Pencil,
   Play,
   Shuffle,
 } from "lucide-react";
@@ -38,6 +39,7 @@ import { MetadataEditor } from "./metadata-editor";
 import { LyricsDialog } from "./lyrics-dialog";
 import { MusicScrapeReviewDialog } from "./scrape-review-dialog";
 import { ArtistMergeDialog } from "./artist-merge-dialog";
+import { ArtistRenameDialog } from "./artist-rename-dialog";
 import {
   buildArtistResolver,
   playlistId,
@@ -81,18 +83,86 @@ function Artwork({ t }: { t: Track }) {
     </div>
   );
 }
+type MenuAction = {
+  label: string;
+  icon: ReactNode;
+  onSelect: () => void;
+};
+
+function ActionMenu({
+  label,
+  actions,
+}: {
+  label: string;
+  actions: MenuAction[];
+}) {
+  const [open, setOpen] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const closeOutside = (event: PointerEvent) => {
+      if (!root.current?.contains(event.target as Node)) setOpen(false);
+    };
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setOpen(false);
+    };
+    document.addEventListener("pointerdown", closeOutside);
+    document.addEventListener("keydown", closeOnEscape);
+    return () => {
+      document.removeEventListener("pointerdown", closeOutside);
+      document.removeEventListener("keydown", closeOnEscape);
+    };
+  }, [open]);
+
+  return (
+    <div className={"card-menu" + (open ? " is-open" : "")} ref={root}>
+      <button
+        type="button"
+        className="icon-btn card-menu-trigger"
+        aria-label={label}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        title={label}
+        onClick={() => setOpen((value) => !value)}
+      >
+        <MoreHorizontal size={18} />
+      </button>
+      {open && (
+        <div className="card-menu-popover" role="menu">
+          {actions.map((action) => (
+            <button
+              key={action.label}
+              type="button"
+              role="menuitem"
+              className="card-menu-item"
+              onClick={() => {
+                setOpen(false);
+                action.onSelect();
+              }}
+            >
+              {action.icon}
+              <span>{action.label}</span>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function AlbumCard({
   cover,
   title,
   meta,
   onOpen,
-  onEdit,
+  menu,
 }: {
   cover: Track;
   title: string;
   meta: string;
   onOpen: () => void;
-  onEdit?: () => void;
+  menu?: MenuAction[];
 }) {
   const tr = useTranslation();
   return (
@@ -102,16 +172,8 @@ function AlbumCard({
         <strong>{title}</strong>
         <small>{meta}</small>
       </button>
-      {onEdit && (
-        <button
-          type="button"
-          className="icon-btn album-card-edit"
-          aria-label={`${tr("编辑专辑信息")} · ${title}`}
-          title={tr("编辑专辑信息")}
-          onClick={onEdit}
-        >
-          <MoreHorizontal size={18} />
-        </button>
+      {menu && menu.length > 0 && (
+        <ActionMenu label={tr("操作 ") + title} actions={menu} />
       )}
     </div>
   );
@@ -442,6 +504,10 @@ function MusicLibraryView({ route }: { route: MusicLocation }) {
   const [saved, setSaved] = useState<string | number>("");
   const [playlistName, setPlaylistName] = useState("");
   const [naming, setNaming] = useState<"new" | "rename" | null>(null);
+  const [renamingArtist, setRenamingArtist] = useState<{
+    artist: string;
+    tracks: Track[];
+  } | null>(null);
   const [expandedFolders, setExpandedFolders] = useState<
     Record<string, boolean>
   >({});
@@ -880,6 +946,34 @@ function MusicLibraryView({ route }: { route: MusicLocation }) {
     const albumTracks = songs.filter((t) => t.group === key);
     edit(albumTracks.length > 0 ? albumTracks : fallback, true);
   }
+  function albumMenu(key: string, fallback: Track[]): MenuAction[] {
+    return [
+      {
+        label: tr("编辑专辑信息"),
+        icon: <Pencil size={15} />,
+        onSelect: () => editAlbum(key, fallback),
+      },
+    ];
+  }
+  function renameArtist(name: string, fallback: Track[]) {
+    const artistTracks = songs.filter(
+      (track) => (artistNameOf(track) || "\0") === name,
+    );
+    setRenamingArtist({
+      artist: name,
+      tracks: artistTracks.length > 0 ? artistTracks : fallback,
+    });
+    setSaved("");
+  }
+  function artistMenu(name: string, fallback: Track[]): MenuAction[] {
+    return [
+      {
+        label: tr("重命名"),
+        icon: <Pencil size={15} />,
+        onSelect: () => renameArtist(name, fallback),
+      },
+    ];
+  }
   function playRow(i: number) {
     const playable = rows.slice(0, i).filter((t) => t && !t.offline).length;
     p.start(
@@ -1091,7 +1185,18 @@ function MusicLibraryView({ route }: { route: MusicLocation }) {
           </button>
         )}
         <div className="collection-title">
-          <h2>{title}</h2>
+          <div className="collection-title-row">
+            <h2>{title}</h2>
+            {inArtistDetail && activeGroup && activeGroup !== "\0" && (
+              <ActionMenu
+                label={tr("操作 ") + title}
+                actions={artistMenu(
+                  activeGroup,
+                  rows.filter((track): track is Track => !!track),
+                )}
+              />
+            )}
+          </div>
           {collectionMeta && <small>{collectionMeta}</small>}
           {albumLocation && (
             <small className="collection-location">
@@ -1242,10 +1347,12 @@ function MusicLibraryView({ route }: { route: MusicLocation }) {
               onOpen={() => {
                 openGroup(k);
               }}
-              onEdit={
+              menu={
                 tab === "专辑" || tab === "待整理"
-                  ? () => editAlbum(k, items)
-                  : undefined
+                  ? albumMenu(k, items)
+                  : tab === "艺术家" && k !== "\0"
+                    ? artistMenu(k, items)
+                    : undefined
               }
             />
           ))}
@@ -1263,7 +1370,7 @@ function MusicLibraryView({ route }: { route: MusicLocation }) {
                     title={a.title}
                     meta={tr("{0} 首", a.tracks.length)}
                     onOpen={() => openArtistAlbum(a.key)}
-                    onEdit={() => editAlbum(a.key, a.tracks)}
+                    menu={albumMenu(a.key, a.tracks)}
                   />
                 ))}
               </div>
@@ -1281,19 +1388,12 @@ function MusicLibraryView({ route }: { route: MusicLocation }) {
                     >
                       {t.album || tr("未归档专辑")}
                     </button>
-                    <button
-                      type="button"
-                      className="icon-btn album-group-edit"
-                      aria-label={
-                        tr("编辑专辑信息") +
-                        " · " +
-                        (t.album || tr("未归档专辑"))
+                    <ActionMenu
+                      label={
+                        tr("操作 ") + (t.album || tr("未归档专辑"))
                       }
-                      title={tr("编辑专辑信息")}
-                      onClick={() => editAlbum(t.group, [t])}
-                    >
-                      <MoreHorizontal size={16} />
-                    </button>
+                      actions={albumMenu(t.group, [t])}
+                    />
                   </h4>
                 ) : null}
                 {(((tab === "专辑" || tab === "待整理") &&
@@ -1545,6 +1645,21 @@ function MusicLibraryView({ route }: { route: MusicLocation }) {
                   router.replace(
                     tab === "待整理" ? reviewPath(nextGroup) : albumPath(nextGroup),
                   );
+              }
+            }
+          }}
+        />
+      )}
+      {renamingArtist && (
+        <ArtistRenameDialog
+          artist={renamingArtist.artist}
+          tracks={renamingArtist.tracks}
+          close={(message, nextArtist) => {
+            setRenamingArtist(null);
+            if (message) {
+              setSaved(message);
+              if (nextArtist && tab === "艺术家" && activeGroup) {
+                router.replace(artistPath(nextArtist));
               }
             }
           }}
