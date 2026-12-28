@@ -9,9 +9,12 @@ import { useQuery } from "@tanstack/react-query";
 import {
   ArrowDown,
   ArrowUp,
+  ChevronDown,
   ChevronLeft,
+  ChevronRight,
   Disc3,
   Folder,
+  FolderOpen,
   Heart,
   ListPlus,
   Merge,
@@ -27,6 +30,8 @@ import {
   ResetLibraryFilters,
 } from "@/components/library-controls";
 import { Dialog, Loading, QueryError } from "@/components/workspace";
+import { bucketsQuery } from "@/features/buckets/api";
+import { directoryUrl } from "@/features/files/file-table";
 import { usePlayer } from "./player";
 import { MetadataEditor } from "./metadata-editor";
 import { LyricsDialog } from "./lyrics-dialog";
@@ -114,6 +119,173 @@ function albumFolderName(track: Track): string {
   }
   return parts[parts.length - 1] || "";
 }
+function albumDirOf(trackPath: string): string {
+  const parts = trackPath.split("/").filter(Boolean);
+  parts.pop();
+  while (parts.length > 1) {
+    const last = parts[parts.length - 1].trim();
+    const disc = /^(?:disc|disk|cd)(?:[\s\-_.]*(\d+))?$/i.exec(last);
+    if (disc && (!disc[1] || Number(disc[1]) > 0)) parts.pop();
+    else break;
+  }
+  return parts.length ? "/" + parts.join("/") : "/";
+}
+function albumLocationOf(tracks: Track[]) {
+  for (const track of tracks) {
+    if (!track.bucket) continue;
+    const dir = albumDirOf(track.path);
+    return {
+      bucket: track.bucket,
+      dir,
+      label: track.bucket + (dir === "/" ? "" : dir),
+    };
+  }
+  return undefined;
+}
+type FolderNode = {
+  key: string;
+  bucket: string;
+  path: string;
+  name: string;
+  children: Map<string, FolderNode>;
+  tracks: Track[];
+  total: number;
+};
+function folderNodeKey(bucket: string, dir: string) {
+  return bucket + (dir === "/" ? "" : dir);
+}
+function buildFolderTree(tracks: Track[]) {
+  const roots = new Map<string, FolderNode>();
+  for (const track of tracks) {
+    if (!track.bucket) continue;
+    let root = roots.get(track.bucket);
+    if (!root) {
+      root = {
+        key: track.bucket,
+        bucket: track.bucket,
+        path: "/",
+        name: track.bucket,
+        children: new Map(),
+        tracks: [],
+        total: 0,
+      };
+      roots.set(track.bucket, root);
+    }
+    root.total++;
+    const parts = track.path.split("/").filter(Boolean);
+    parts.pop();
+    let node = root;
+    let dir = "";
+    for (const part of parts) {
+      dir += "/" + part;
+      let child = node.children.get(part);
+      if (!child) {
+        child = {
+          key: folderNodeKey(track.bucket, dir),
+          bucket: track.bucket,
+          path: dir,
+          name: part,
+          children: new Map(),
+          tracks: [],
+          total: 0,
+        };
+        node.children.set(part, child);
+      }
+      node = child;
+      node.total++;
+    }
+    node.tracks.push(track);
+  }
+  const byKey = new Map<string, FolderNode>();
+  const sort = (node: FolderNode) => {
+    byKey.set(node.key, node);
+    node.tracks.sort((a, b) => cmpText(a.path, b.path));
+    node.children = new Map(
+      [...node.children.entries()].sort(([a], [b]) => cmpText(a, b)),
+    );
+    for (const child of node.children.values()) sort(child);
+  };
+  return {
+    roots: [...roots.values()]
+      .sort((a, b) => cmpText(a.name, b.name))
+      .map((root) => {
+        sort(root);
+        return root;
+      }),
+    byKey,
+  };
+}
+function FolderBranch({
+  node,
+  depth,
+  selectedKey,
+  expanded,
+  onToggle,
+  onSelect,
+}: {
+  node: FolderNode;
+  depth: number;
+  selectedKey: string | null;
+  expanded: Record<string, boolean>;
+  onToggle: (key: string, open: boolean) => void;
+  onSelect: (key: string) => void;
+}) {
+  const tr = useTranslation();
+  const hasChildren = node.children.size > 0;
+  const open = expanded[node.key] ?? depth === 0;
+  const selected = selectedKey === node.key;
+  const Chevron = open ? ChevronDown : ChevronRight;
+  const Icon = open && hasChildren ? FolderOpen : Folder;
+  return (
+    <li
+      role="treeitem"
+      aria-expanded={hasChildren ? open : undefined}
+      aria-selected={selected}
+    >
+      <div
+        className={"music-folder-node" + (selected ? " selected" : "")}
+        style={{ paddingInlineStart: 4 + depth * 16 }}
+      >
+        {hasChildren ? (
+          <button
+            type="button"
+            className="folder-chevron"
+            aria-label={open ? tr("收起文件夹") : tr("展开文件夹")}
+            onClick={() => onToggle(node.key, !open)}
+          >
+            <Chevron size={14} />
+          </button>
+        ) : (
+          <span className="folder-chevron-spacer" aria-hidden="true" />
+        )}
+        <button
+          type="button"
+          className="folder-select"
+          onClick={() => onSelect(node.key)}
+        >
+          <Icon size={16} />
+          <span>{node.name}</span>
+          <small>{tr("{0} 首", node.total)}</small>
+        </button>
+      </div>
+      {open && hasChildren && (
+        <ul role="group">
+          {[...node.children.values()].map((child) => (
+            <FolderBranch
+              key={child.key}
+              node={child}
+              depth={depth + 1}
+              selectedKey={selectedKey}
+              expanded={expanded}
+              onToggle={onToggle}
+              onSelect={onSelect}
+            />
+          ))}
+        </ul>
+      )}
+    </li>
+  );
+}
 function sortTracks(tracks: Track[]) {
   return tracks
     .slice()
@@ -169,6 +341,7 @@ function MusicLibraryView({
   const tr = useTranslation();
   const library = useQuery(libraryQuery);
   const scrapeQueue = useQuery(musicScrapeSummaryQuery);
+  const buckets = useQuery({ ...bucketsQuery, enabled: library.isSuccess });
   const [reviewOpen, setReviewOpen] = useState(false);
   const [mergeOpen, setMergeOpen] = useState(false);
   const pendingReviewCount =
@@ -201,6 +374,9 @@ function MusicLibraryView({
   const [saved, setSaved] = useState<string | number>("");
   const [playlistName, setPlaylistName] = useState("");
   const [naming, setNaming] = useState<"new" | "rename" | null>(null);
+  const [expandedFolders, setExpandedFolders] = useState<
+    Record<string, boolean>
+  >({});
   if (library.isPending) return <Loading />;
   if (library.isError)
     return <QueryError error={library.error} retry={library.refetch} />;
@@ -344,20 +520,7 @@ function MusicLibraryView({
           }
         });
   const folders = tab === "文件夹" && !term;
-  const prefix = group ? group + "/" : "";
-  const childFolders = new Set<string>();
-  const direct: Track[] = [];
-  const folderTracks: Track[] = [];
-  if (folders)
-    for (const t of songs) {
-      const file = t.bucket + t.path;
-      if (!file.startsWith(prefix)) continue;
-      folderTracks.push(t);
-      const rest = file.slice(prefix.length),
-        sep = rest.indexOf("/");
-      if (sep < 0) direct.push(t);
-      else childFolders.add(prefix + rest.slice(0, sep));
-    }
+  const folderTree = tab === "文件夹" ? buildFolderTree(songs) : null;
   const grouped = !term && ["专辑", "艺术家", "待整理"].includes(tab);
   const groups = new Map<string, Track[]>();
   if (grouped) {
@@ -441,6 +604,13 @@ function MusicLibraryView({
   let activeGroup =
     tab === "待整理" && group !== null && !groups.has(group) ? null : group;
   if (
+    folders &&
+    folderTree &&
+    (activeGroup === null || !folderTree.byKey.has(activeGroup))
+  ) {
+    activeGroup = folderTree.roots[0]?.key ?? null;
+  }
+  if (
     tab === "艺术家" &&
     activeGroup !== null &&
     !original &&
@@ -470,8 +640,19 @@ function MusicLibraryView({
     tab === "艺术家" && activeGroup !== null && !term && !selectedArtistAlbum;
   const inArtistAlbum =
     tab === "艺术家" && activeGroup !== null && !term && !!selectedArtistAlbum;
+  const selectedFolder =
+    folders && activeGroup ? folderTree?.byKey.get(activeGroup) : undefined;
+  const showFolderTree =
+    folders && !!folderTree && folderTree.roots.length > 0;
+  const prefix = activeGroup ? activeGroup + "/" : "";
+  const folderTracks = folders
+    ? songs.filter((t) => {
+        const path = t.path.startsWith("/") ? t.path : "/" + t.path;
+        return (t.bucket + path).startsWith(prefix);
+      })
+    : [];
   const rows: (Track | undefined)[] = folders
-    ? direct
+    ? folderTracks.slice().sort((a, b) => cmpText(a.path, b.path))
     : playlist
       ? ids.map(find)
       : inArtistAlbum
@@ -481,6 +662,20 @@ function MusicLibraryView({
           : grouped && activeGroup !== null
             ? sortTracks(groups.get(activeGroup) || [])
             : sortedFiltered;
+  const albumDetailTracks = inArtistAlbum
+    ? selectedArtistAlbum.tracks
+    : (tab === "专辑" || tab === "待整理") &&
+        activeGroup !== null &&
+        !term &&
+        rows.length > 0
+      ? rows.filter((t): t is Track => !!t)
+      : null;
+  const albumLocation = albumDetailTracks
+    ? albumLocationOf(albumDetailTracks)
+    : undefined;
+  const matchedAlbumBucket = albumLocation
+    ? buckets.data?.find((bucket) => bucket.name === albumLocation.bucket)
+    : undefined;
   const showingGroups =
     !term && activeGroup === null && (grouped || tab === "歌单");
   const playableTracks: Track[] = showingGroups
@@ -500,15 +695,17 @@ function MusicLibraryView({
       : rows.filter((t): t is Track => !!t && !t.offline);
   const title = inArtistAlbum
     ? selectedArtistAlbum.title
-    : folders && activeGroup
-      ? activeGroup
-      : playlist
-        ? list?.name || tr("我的收藏")
-        : activeGroup && grouped && rows[0]
-          ? groupTitle(rows[0])
-          : term
-            ? tr("搜索结果")
-            : tr(tab);
+    : selectedFolder
+      ? selectedFolder.name
+      : folders && activeGroup
+        ? activeGroup
+        : playlist
+          ? list?.name || tr("我的收藏")
+          : activeGroup && grouped && rows[0]
+            ? groupTitle(rows[0])
+            : term
+              ? tr("搜索结果")
+              : tr(tab);
   const collectionMeta = inArtistAlbum
     ? [
         (artistTracks[0] && artistNameOf(artistTracks[0])) || tr("未知艺术家"),
@@ -519,7 +716,13 @@ function MusicLibraryView({
           tr("{0} 张专辑", artistAlbums.length),
           tr("{0} 首", rows.length),
         ].join(" · ")
-      : "";
+      : selectedFolder
+        ? [
+            selectedFolder.bucket +
+              (selectedFolder.path === "/" ? "" : selectedFolder.path),
+            tr("{0} 首", rows.length),
+          ].join(" · ")
+        : "";
   const canEditAlbum =
     ((tab === "专辑" || tab === "待整理") &&
       activeGroup !== null &&
@@ -748,7 +951,7 @@ function MusicLibraryView({
         </p>
       )}
       <header className="collection-heading">
-        {activeGroup !== null && !term && (
+        {activeGroup !== null && !term && !folders && (
           <button
             className="icon-btn"
             aria-label={tr("返回列表")}
@@ -757,11 +960,7 @@ function MusicLibraryView({
                 setArtistAlbum(null);
                 return;
               }
-              setGroup(
-                folders && activeGroup.includes("/")
-                  ? activeGroup.slice(0, activeGroup.lastIndexOf("/"))
-                  : null,
-              );
+              setGroup(null);
             }}
           >
             <ChevronLeft />
@@ -770,6 +969,22 @@ function MusicLibraryView({
         <div className="collection-title">
           <h2>{title}</h2>
           {collectionMeta && <small>{collectionMeta}</small>}
+          {albumLocation && (
+            <small className="collection-location">
+              <FolderOpen size={13} />
+              <span>{tr("专辑位置")}</span>
+              {matchedAlbumBucket ? (
+                <Link
+                  href={directoryUrl(matchedAlbumBucket.id, albumLocation.dir)}
+                  title={albumLocation.label}
+                >
+                  <code>{albumLocation.label}</code>
+                </Link>
+              ) : (
+                <code title={albumLocation.label}>{albumLocation.label}</code>
+              )}
+            </small>
+          )}
         </div>
         {tab === "歌单" && (
           <button
@@ -825,16 +1040,30 @@ function MusicLibraryView({
           </>
         )}
       </header>
-      {folders && childFolders.size > 0 && (
-        <div className="music-folder-list">
-          {[...childFolders].sort().map((dir) => (
-            <button key={dir} className="btn" onClick={() => setGroup(dir)}>
-              <Folder size={16} />
-              {dir.slice(prefix.length)}
-            </button>
-          ))}
-        </div>
-      )}
+      <div className={showFolderTree ? "music-folder-browser" : undefined}>
+        {showFolderTree && folderTree && (
+          <aside className="music-folder-tree" aria-label={tr("文件夹")}>
+            <ul className="folder-tree" role="tree">
+              {folderTree.roots.map((node) => (
+                <FolderBranch
+                  key={node.key}
+                  node={node}
+                  depth={0}
+                  selectedKey={activeGroup}
+                  expanded={expandedFolders}
+                  onToggle={(key, open) =>
+                    setExpandedFolders((old) => ({ ...old, [key]: open }))
+                  }
+                  onSelect={(key) => {
+                    setGroup(key);
+                    setExpandedFolders((old) => ({ ...old, [key]: true }));
+                  }}
+                />
+              ))}
+            </ul>
+          </aside>
+        )}
+        <div className={showFolderTree ? "music-folder-content" : undefined}>
       {showingGroups && tab === "歌单" ? (
         <div className="album-grid">
           {[
@@ -1038,7 +1267,7 @@ function MusicLibraryView({
           ))}
         </ol>
         </>
-      ) : folders && childFolders.size > 0 ? null : (
+      ) : (
         <div className="empty">
           <Music2 size={38} />
           <h3>
@@ -1055,6 +1284,8 @@ function MusicLibraryView({
           )}
         </div>
       )}
+        </div>
+      </div>
       {naming && (
         <Dialog
           title={naming === "new" ? tr("新建歌单") : tr("重命名歌单")}

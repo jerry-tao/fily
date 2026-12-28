@@ -48,6 +48,28 @@
   color: var(--muted);
   font-size: 13px;
 }
+.collection-title .collection-location {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  margin-top: 3px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.collection-location svg {
+  color: var(--green);
+}
+.collection-location code {
+  font-family: ui-monospace, "SFMono-Regular", Consolas, monospace;
+  font-size: 12px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.collection-location a:hover code {
+  color: var(--green);
+  text-decoration: underline;
+}
 .artist-section {
   margin-bottom: 8px;
 }
@@ -589,11 +611,106 @@ button.vinyl:disabled {
   }
 }
 
-.music-folder-list {
+.music-folder-browser {
+  display: grid;
+  grid-template-columns: minmax(210px, 280px) minmax(0, 1fr);
+  gap: 24px;
+  align-items: start;
+}
+.music-folder-tree {
+  position: sticky;
+  top: 16px;
+  max-height: min(70dvh, 720px);
+  overflow: auto;
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fff;
+}
+.folder-tree,
+.folder-tree ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.music-folder-node {
   display: flex;
-  gap: 10px;
-  flex-wrap: wrap;
-  margin: 16px 0;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  border-radius: 6px;
+}
+.music-folder-node:hover,
+.music-folder-node.selected {
+  background: var(--pale);
+}
+.music-folder-node.selected .folder-select span {
+  color: var(--green);
+  font-weight: 600;
+}
+.folder-chevron,
+.folder-chevron-spacer {
+  flex: none;
+  width: 24px;
+  height: 30px;
+}
+.folder-chevron {
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--green);
+}
+.folder-chevron:hover {
+  background: #d9e8d9;
+}
+.folder-chevron-spacer {
+  display: block;
+}
+.folder-select {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 8px 6px 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  text-align: left;
+  font-size: 13px;
+}
+.folder-select svg {
+  color: var(--green);
+}
+.folder-select span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.folder-select small {
+  flex: none;
+  color: var(--muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.music-folder-content {
+  min-width: 0;
+}
+@media (max-width: 720px) {
+  .music-folder-browser {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
+  }
+  .music-folder-tree {
+    position: static;
+    max-height: 40dvh;
+  }
 }
 
 .metadata-dialog {
