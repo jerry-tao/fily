@@ -54,12 +54,13 @@ export function MusicSources() {
       {scan.error && <span role="alert" className="error-text">{tr.message(scan.error.message)}</span>}
       {!!sources.data?.length && (
         <button
+          type="button"
           className="btn"
           aria-live="polite"
           disabled={scan.isPending || active}
           onClick={() => scan.mutate()}
         >
-          <RotateCw size={15} />
+          <RotateCw size={15} aria-hidden="true" />
           {tasks.data?.running ? tr("后台扫描中") : active || scan.isPending ? tr("扫描已排队") : tr("重新扫描")}
         </button>
       )}

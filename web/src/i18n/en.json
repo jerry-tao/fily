@@ -537,6 +537,7 @@
   "{0} 首歌曲 · {1} 个来源": "{0} {0:song:songs} · {1} {1:source:sources}",
   " · 正在后台扫描": " · Scanning in background",
   "音乐库视图": "Music library views",
+  "媒体库视图": "Media library views",
   "搜索音乐库": "Search music library",
   "曲名、艺术家、专辑": "Song, artist or album",
   "仅看文件原始分组和封面": "Show original grouping and artwork only",

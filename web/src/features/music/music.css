@@ -1,5 +1,3 @@
-.music-heading,
-.music-toolbar,
 .collection-heading,
 .room-heading,
 .music-controls .transport,
@@ -12,30 +10,17 @@
   align-items: center;
   gap: 12px;
 }
-.music-heading,
 .room-heading,
-.music-toolbar,
 .music-lyrics header,
 .music-queue header {
   justify-content: space-between;
 }
-.music-heading { flex-wrap: wrap; }
-.music-toolbar .search { flex: 1 1 220px; max-width: 100%; }
-.music-toolbar .search input { width: 100%; min-width: 0; }
-.music-heading p,
 .music-row small,
 .album-card small,
 .music-mini small {
   display: block;
   color: var(--muted);
 }
-.music-toolbar {
-  margin: 24px 0 18px;
-  border-bottom: 1px solid var(--line);
-  flex-wrap: wrap;
-  padding-bottom: 10px;
-}
-.music-toolbar nav,
 .room-tabs,
 .transport > div,
 .transport label,
@@ -45,40 +30,6 @@
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
-}
-.music-toolbar nav button {
-  border: 0;
-  background: transparent;
-  border-radius: 20px;
-  padding: 6px 13px;
-  color: var(--muted);
-}
-.music-toolbar nav [aria-pressed="true"] {
-  background: var(--sidebar);
-  color: white;
-}
-.music-filters {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 10px 14px;
-  margin: -6px 0 16px;
-}
-.music-filter-field {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 13px;
-  color: var(--muted);
-}
-.music-filter-field select {
-  border: 1px solid var(--line);
-  border-radius: 7px;
-  padding: 6px 10px;
-  font-size: 13px;
-  color: var(--ink);
-  background: white;
-  max-width: 100%;
 }
 .collection-heading {
   margin: 22px 0 15px;

@@ -3,10 +3,16 @@
 import { useTranslation } from "@/i18n/provider";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Film, FolderCog, Sparkles } from "lucide-react";
+import { Film } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
-import { Loading, PageHeading, QueryError } from "@/components/workspace";
+import {
+  LibraryHeading,
+  LibrarySelect,
+  LibraryToolbar,
+  ResetLibraryFilters,
+} from "@/components/library-controls";
+import { Loading, QueryError } from "@/components/workspace";
 import { request } from "@/lib/api-client";
 import {
   asset,
@@ -160,81 +166,53 @@ export function MediaLibrary() {
   };
   return (
     <>
-      <PageHeading
+      <LibraryHeading
         title={tr("媒体")}
         description={tr("浏览电影与剧集。")}
-        action={
-          <div className="inline-actions">
-            <button
-              type="button"
-              className="btn"
-              onClick={() => setReviewOpen(true)}
-            >
-              <Sparkles size={16} />
-              {scrapeQueue.data?.summary.running
-                ? tr("自动刮削中…")
-                : pendingReviewCount > 0
-                  ? tr("待确认 ({0})", pendingReviewCount)
-                  : tr("自动刮削")}
-            </button>
-            <Link className="btn" href="/settings/media">
-              <FolderCog size={16} />
-              {tr("管理来源")}
-            </Link>
-          </div>
-        }
+        sourcesHref="/settings/media"
+        reviewCount={pendingReviewCount}
+        reviewing={scrapeQueue.data?.summary.running}
+        onReview={() => setReviewOpen(true)}
+        onRefresh={() => Promise.all([
+          sources.refetch(),
+          scrapeQueue.refetch(),
+          ...(tab === "home" ? [home.refetch()] : [facets.refetch(), catalog.refetch()]),
+        ])}
       />
       {reviewOpen && (
         <MediaScrapeReviewDialog close={() => setReviewOpen(false)} />
       )}
-      <div className="media-toolbar">
-        <div className="actions">
-          {(
-            [
-              ["home", tr("首页")],
-              ["movie", tr("电影")],
-              ["show", tr("剧集")],
-            ] as const
-          ).map(([value, label]) => (
-            <button
-              className={"btn" + (tab === value ? " primary" : "")}
-              aria-pressed={tab === value}
-              key={value}
-              onClick={() => {
-                setOffset(0);
-                setGenre("");
-                setYear("");
-                setSourceId("");
-                setTab(value);
-              }}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
+      <LibraryToolbar
+        label={tr("媒体库视图")}
+        views={[
+          ["home", tr("首页")],
+          ["movie", tr("电影")],
+          ["show", tr("剧集")],
+        ]}
+        currentView={tab}
+        onViewChange={(view) => {
+          resetFilters();
+          setTab(view);
+        }}
+        search={tab !== "home" ? {
+          label: tr("搜索影视"),
+          placeholder: tr("搜索片名、原名或文件名"),
+          value: search,
+          onChange: (value) => {
+            setOffset(0);
+            setSearch(value);
+          },
+        } : undefined}
+      >
         {tab !== "home" && (
-          <input
-            type="search"
-            aria-label={tr("搜索影视")}
-            placeholder={tr("搜索片名、原名或文件名")}
-            value={search}
-            onChange={(e) => {
-              setOffset(0);
-              setSearch(e.target.value);
-            }}
-          />
-        )}
-      </div>
-      {tab !== "home" && (
-        <div className="media-filters">
-          <label className="media-filter-field">
-            <span>{tr("排序")}</span>
-            <select
-              aria-label={tr("排序")}
+          <>
+            <LibrarySelect
+              label={tr("排序")}
+              sort
               value={sort}
-              onChange={(e) => {
+              onChange={(value) => {
                 setOffset(0);
-                setSort(e.target.value as MediaSort);
+                setSort(value);
               }}
             >
               <option value="title">{tr("片名 A–Z")}</option>
@@ -243,76 +221,57 @@ export function MediaLibrary() {
               <option value="year_desc">{tr("年份（新到旧）")}</option>
               <option value="year_asc">{tr("年份（旧到新）")}</option>
               <option value="rating_desc">{tr("评分（高到低）")}</option>
-            </select>
-          </label>
-          {(facets.data?.genres.length ?? 0) > 0 && (
-            <label className="media-filter-field">
-              <span>{tr("类型")}</span>
-              <select
-                aria-label={tr("类型")}
+            </LibrarySelect>
+            {!!facets.data?.genres.length && (
+              <LibrarySelect
+                label={tr("类型")}
                 value={genre}
-                onChange={(e) => {
+                onChange={(value) => {
                   setOffset(0);
-                  setGenre(e.target.value);
+                  setGenre(value);
                 }}
               >
                 <option value="">{tr("全部类型")}</option>
-                {facets.data!.genres.map((g) => (
-                  <option key={g} value={g}>
-                    {g}
-                  </option>
+                {facets.data.genres.map((g) => (
+                  <option key={g} value={g}>{g}</option>
                 ))}
-              </select>
-            </label>
-          )}
-          {(facets.data?.years.length ?? 0) > 0 && (
-            <label className="media-filter-field">
-              <span>{tr("年份")}</span>
-              <select
-                aria-label={tr("年份")}
+              </LibrarySelect>
+            )}
+            {!!facets.data?.years.length && (
+              <LibrarySelect
+                label={tr("年份")}
                 value={year}
-                onChange={(e) => {
+                onChange={(value) => {
                   setOffset(0);
-                  setYear(e.target.value);
+                  setYear(value);
                 }}
               >
                 <option value="">{tr("全部年份")}</option>
-                {facets.data!.years.map((y) => (
-                  <option key={y} value={y}>
-                    {y}
-                  </option>
+                {facets.data.years.map((y) => (
+                  <option key={y} value={y}>{y}</option>
                 ))}
                 <option value="unknown">{tr("未知年份")}</option>
-              </select>
-            </label>
-          )}
-          {(selected?.length ?? 0) > 1 && (
-            <label className="media-filter-field">
-              <span>{tr("来源")}</span>
-              <select
-                aria-label={tr("来源")}
+              </LibrarySelect>
+            )}
+            {selected && selected.length > 1 && (
+              <LibrarySelect
+                label={tr("来源")}
                 value={sourceId}
-                onChange={(e) => {
+                onChange={(value) => {
                   setOffset(0);
-                  setSourceId(e.target.value);
+                  setSourceId(value);
                 }}
               >
                 <option value="">{tr("全部来源")}</option>
-                {selected!.map((s) => (
-                  <option key={s.id} value={String(s.id)}>
-                    {s.name}
-                  </option>
+                {selected.map((s) => (
+                  <option key={s.id} value={String(s.id)}>{s.name}</option>
                 ))}
-              </select>
-            </label>
-          )}
-          {hasFilters && (
-            <button type="button" className="btn" onClick={resetFilters}>
-              {tr("重置筛选")}
-            </button>
-          )}
-        </div>
-      )}
+              </LibrarySelect>
+            )}
+            {hasFilters && <ResetLibraryFilters onClick={resetFilters} />}
+          </>
+        )}
+      </LibraryToolbar>
       {scanning && (
         <p role="status" className="media-scan-status">
           {tr("正在后台扫描，完成后会自动更新。")}

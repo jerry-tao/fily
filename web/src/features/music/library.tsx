@@ -11,7 +11,6 @@ import {
   ArrowUp,
   ChevronLeft,
   Disc3,
-  FolderCog,
   Folder,
   Heart,
   ListPlus,
@@ -19,10 +18,14 @@ import {
   MoreHorizontal,
   Music2,
   Play,
-  Search,
   Shuffle,
-  Sparkles,
 } from "lucide-react";
+import {
+  LibraryHeading,
+  LibrarySelect,
+  LibraryToolbar,
+  ResetLibraryFilters,
+} from "@/components/library-controls";
 import { Dialog, Loading, QueryError } from "@/components/workspace";
 import { usePlayer } from "./player";
 import { MetadataEditor } from "./metadata-editor";
@@ -38,8 +41,6 @@ import {
   useCollection,
   coverUrl,
   time,
-  tagLabels,
-  type TagKey,
   type Track,
 } from "./api";
 
@@ -558,40 +559,20 @@ function MusicLibraryView({
   }
   return (
     <section className="music-library">
-      <header className="music-heading">
-        <div>
-          <h1>{tr("音乐库")}</h1>
-          <p>
+      <LibraryHeading
+        title={tr("音乐库")}
+        description={
+          <>
             {tr("{0} 首歌曲 · {1} 个来源", songs.length, sourceCount)}
             {data.scanning && <span role="status">{tr(" · 正在后台扫描")}</span>}
-          </p>
-        </div>
-        <div className="inline-actions">
-          <button
-            type="button"
-            className="btn"
-            onClick={() => setReviewOpen(true)}
-          >
-            <Sparkles size={16} />
-            {scrapeQueue.data?.summary.running
-              ? tr("自动刮削中…")
-              : pendingReviewCount > 0
-                ? tr("待确认 ({0})", pendingReviewCount)
-                : tr("自动刮削")}
-          </button>
-          <button
-            className="btn"
-            disabled={library.isFetching}
-            onClick={() => library.refetch()}
-          >
-            {tr("刷新")}
-          </button>
-          <Link className="btn" href="/settings/music">
-            <FolderCog size={17} />
-            {tr("管理来源")}
-          </Link>
-        </div>
-      </header>
+          </>
+        }
+        sourcesHref="/settings/music"
+        reviewCount={pendingReviewCount}
+        reviewing={scrapeQueue.data?.summary.running}
+        onReview={() => setReviewOpen(true)}
+        onRefresh={() => Promise.all([library.refetch(), scrapeQueue.refetch()])}
+      />
       {reviewOpen && (
         <MusicScrapeReviewDialog
           close={() => setReviewOpen(false)}
@@ -613,149 +594,86 @@ function MusicLibraryView({
           }}
         />
       )}
-      <div className="music-toolbar">
-        <nav aria-label={tr("音乐库视图")}>
-          {tabs.map((i) => (
-            <button
-              key={i}
-              aria-pressed={tab === i}
-              onClick={() => {
-                setTab(i);
-                setGroup(null);
-                setArtistAlbum(null);
-                setSearch("");
-              }}
-            >
-              {tr(i)}
-            </button>
-          ))}
-        </nav>
-        <label className="search">
-          <Search size={16} />
-          <input
-            aria-label={tr("搜索音乐库")}
-            placeholder={tr("曲名、艺术家、专辑")}
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
-        </label>
-      </div>
-      {["专辑", "艺术家", "歌曲", "待整理"].includes(tab) &&
-        activeGroup === null && (
-          <div className="music-filters">
-            <label className="music-filter-field">
-              <span>{tr("排序")}</span>
-              {tab === "艺术家" && !term ? (
-                <select
-                  aria-label={tr("排序")}
-                  value={artistSort}
-                  onChange={(e) => setArtistSort(e.target.value as ArtistSort)}
-                >
-                  <option value="name">{tr("艺术家 A–Z")}</option>
-                  <option value="name_desc">{tr("艺术家 Z–A")}</option>
-                  <option value="albums_desc">{tr("专辑数（多到少）")}</option>
-                  <option value="tracks_desc">{tr("曲目数（多到少）")}</option>
-                </select>
-              ) : tab === "歌曲" || term ? (
-                <select
-                  aria-label={tr("排序")}
-                  value={songSort}
-                  onChange={(e) => setSongSort(e.target.value as SongSort)}
-                >
-                  <option value="default">{tr("默认（按专辑与曲序）")}</option>
-                  <option value="title">{tr("曲名 A–Z")}</option>
-                  <option value="artist">{tr("艺术家 A–Z")}</option>
-                  <option value="album">{tr("专辑名 A–Z")}</option>
-                  <option value="year_desc">{tr("年份（新到旧）")}</option>
-                  <option value="duration_desc">{tr("时长（长到短）")}</option>
-                </select>
-              ) : (
-                <select
-                  aria-label={tr("排序")}
-                  value={albumSort}
-                  onChange={(e) => setAlbumSort(e.target.value as AlbumSort)}
-                >
-                  <option value="title">{tr("专辑名 A–Z")}</option>
-                  <option value="title_desc">{tr("专辑名 Z–A")}</option>
-                  <option value="artist">{tr("艺术家 A–Z")}</option>
-                  <option value="year_desc">{tr("年份（新到旧）")}</option>
-                  <option value="year_asc">{tr("年份（旧到新）")}</option>
-                  <option value="tracks_desc">{tr("曲目数（多到少）")}</option>
-                  <option value="path">{tr("文件夹路径")}</option>
-                </select>
-              )}
-            </label>
+      <LibraryToolbar
+        label={tr("音乐库视图")}
+        views={tabs.map((view) => [view, tr(view)])}
+        currentView={tab}
+        onViewChange={(view) => {
+          setTab(view);
+          setGroup(null);
+          setArtistAlbum(null);
+          setSearch("");
+        }}
+        search={{
+          label: tr("搜索音乐库"),
+          placeholder: tr("曲名、艺术家、专辑"),
+          value: search,
+          onChange: setSearch,
+        }}
+      >
+        {["专辑", "艺术家", "歌曲", "待整理"].includes(tab) && activeGroup === null && (
+          <>
+            {tab === "艺术家" && !term ? (
+              <LibrarySelect label={tr("排序")} sort value={artistSort} onChange={setArtistSort}>
+                <option value="name">{tr("艺术家 A–Z")}</option>
+                <option value="name_desc">{tr("艺术家 Z–A")}</option>
+                <option value="albums_desc">{tr("专辑数（多到少）")}</option>
+                <option value="tracks_desc">{tr("曲目数（多到少）")}</option>
+              </LibrarySelect>
+            ) : tab === "歌曲" || term ? (
+              <LibrarySelect label={tr("排序")} sort value={songSort} onChange={setSongSort}>
+                <option value="default">{tr("默认（按专辑与曲序）")}</option>
+                <option value="title">{tr("曲名 A–Z")}</option>
+                <option value="artist">{tr("艺术家 A–Z")}</option>
+                <option value="album">{tr("专辑名 A–Z")}</option>
+                <option value="year_desc">{tr("年份（新到旧）")}</option>
+                <option value="duration_desc">{tr("时长（长到短）")}</option>
+              </LibrarySelect>
+            ) : (
+              <LibrarySelect label={tr("排序")} sort value={albumSort} onChange={setAlbumSort}>
+                <option value="title">{tr("专辑名 A–Z")}</option>
+                <option value="title_desc">{tr("专辑名 Z–A")}</option>
+                <option value="artist">{tr("艺术家 A–Z")}</option>
+                <option value="year_desc">{tr("年份（新到旧）")}</option>
+                <option value="year_asc">{tr("年份（旧到新）")}</option>
+                <option value="tracks_desc">{tr("曲目数（多到少）")}</option>
+                <option value="path">{tr("文件夹路径")}</option>
+              </LibrarySelect>
+            )}
             {availableGenres.length > 0 && (
-              <label className="music-filter-field">
-                <span>{tr("流派")}</span>
-                <select
-                  aria-label={tr("流派")}
-                  value={genreFilter}
-                  onChange={(e) => setGenreFilter(e.target.value)}
-                >
-                  <option value="">{tr("全部流派")}</option>
-                  {availableGenres.map((g) => (
-                    <option key={g} value={g}>
-                      {g}
-                    </option>
-                  ))}
-                </select>
-              </label>
+              <LibrarySelect label={tr("流派")} value={genreFilter} onChange={setGenreFilter}>
+                <option value="">{tr("全部流派")}</option>
+                {availableGenres.map((g) => (
+                  <option key={g} value={g}>{g}</option>
+                ))}
+              </LibrarySelect>
             )}
             {availableYears.length > 0 && (
-              <label className="music-filter-field">
-                <span>{tr("年份")}</span>
-                <select
-                  aria-label={tr("年份")}
-                  value={yearFilter}
-                  onChange={(e) => setYearFilter(e.target.value)}
-                >
-                  <option value="">{tr("全部年份")}</option>
-                  {availableYears.map((y) => (
-                    <option key={y} value={y}>
-                      {y}
-                    </option>
-                  ))}
-                  <option value="unknown">{tr("未知年份")}</option>
-                </select>
-              </label>
+              <LibrarySelect label={tr("年份")} value={yearFilter} onChange={setYearFilter}>
+                <option value="">{tr("全部年份")}</option>
+                {availableYears.map((y) => (
+                  <option key={y} value={y}>{y}</option>
+                ))}
+                <option value="unknown">{tr("未知年份")}</option>
+              </LibrarySelect>
             )}
             {availableBuckets.length > 1 && (
-              <label className="music-filter-field">
-                <span>{tr("来源")}</span>
-                <select
-                  aria-label={tr("来源")}
-                  value={bucketFilter}
-                  onChange={(e) => setBucketFilter(e.target.value)}
-                >
-                  <option value="">{tr("全部来源")}</option>
-                  {availableBuckets.map((b) => (
-                    <option key={b} value={b}>
-                      {b}
-                    </option>
-                  ))}
-                </select>
-              </label>
+              <LibrarySelect label={tr("来源")} value={bucketFilter} onChange={setBucketFilter}>
+                <option value="">{tr("全部来源")}</option>
+                {availableBuckets.map((b) => (
+                  <option key={b} value={b}>{b}</option>
+                ))}
+              </LibrarySelect>
             )}
-            <label className="music-filter-field">
-              <span>{tr("封面")}</span>
-              <select
-                aria-label={tr("封面")}
-                value={coverFilter}
-                onChange={(e) => setCoverFilter(e.target.value as CoverFilter)}
-              >
-                <option value="">{tr("全部")}</option>
-                <option value="has_cover">{tr("有封面")}</option>
-                <option value="missing_cover">{tr("无封面")}</option>
-              </select>
-            </label>
-            {hasFilters && (
-              <button type="button" className="btn" onClick={resetFilters}>
-                {tr("重置筛选")}
-              </button>
-            )}
-          </div>
+            <LibrarySelect label={tr("封面")} value={coverFilter} onChange={setCoverFilter}>
+              <option value="">{tr("全部")}</option>
+              <option value="has_cover">{tr("有封面")}</option>
+              <option value="missing_cover">{tr("无封面")}</option>
+            </LibrarySelect>
+            {hasFilters && <ResetLibraryFilters onClick={resetFilters} />}
+          </>
         )}
+      </LibraryToolbar>
       {saved && (
         <p role="status" className="notice">
           {typeof saved === "number" ? tr("已同步 {0} 个文件。", saved) : tr.message(saved)}

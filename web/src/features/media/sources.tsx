@@ -3,6 +3,7 @@
 import { useTranslation } from "@/i18n/provider";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { RotateCw } from "lucide-react";
 import { Loading, QueryError } from "@/components/workspace";
 import { BucketSources } from "@/features/settings/bucket-sources";
 import { tasksQuery } from "@/features/dashboard/tasks";
@@ -62,10 +63,12 @@ function ScanDetails({ source, legacy = false }: { source: Source; legacy?: bool
         </p>
         <div className="actions">
           <button
+            type="button"
             className="btn"
             disabled={change.isPending || isScanning(source)}
             onClick={() => change.mutate("refresh")}
           >
+            <RotateCw size={15} aria-hidden="true" />
             {tr("重新扫描")}
           </button>
           <button
@@ -173,6 +176,7 @@ export function MediaSources() {
           return {
             option: (
               <select
+                className="media-source-kind"
                 aria-label={name + tr(" 的内容类型")}
                 value={source?.kind ?? kinds[id] ?? "movie"}
                 disabled={!!source}

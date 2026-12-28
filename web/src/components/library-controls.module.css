@@ -1,0 +1,224 @@
+.heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 14px 24px;
+  margin-bottom: 22px;
+}
+
+.heading p {
+  margin-top: 5px;
+  color: var(--muted);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.actions :global(.btn) {
+  min-height: 38px;
+}
+
+.actions svg {
+  color: var(--green);
+}
+
+.review[data-pending="true"] {
+  background: var(--pale);
+  color: var(--green);
+  border-color: #c7daca;
+}
+
+.review[data-pending="true"]:hover {
+  background: #dbeadd;
+}
+
+.spinning {
+  animation: library-refresh 1s linear infinite;
+}
+
+@keyframes library-refresh {
+  to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spinning { animation: none; }
+}
+
+.toolbar {
+  container-type: inline-size;
+  margin-bottom: 20px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: white;
+}
+
+.browse,
+.filters {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px 12px;
+}
+
+.browse {
+  justify-content: space-between;
+  gap: 10px 16px;
+}
+
+.views {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  max-width: 100%;
+  padding: 3px;
+  border-radius: 9px;
+  background: #f0f3ee;
+}
+
+.views button {
+  min-height: 34px;
+  padding: 4px 12px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 550;
+}
+
+.views button:hover {
+  background: var(--pale);
+  color: var(--green);
+}
+
+.views button[aria-pressed="true"] {
+  background: white;
+  color: var(--green);
+  box-shadow: 0 0 0 1px var(--line), 0 1px 2px #192d2514;
+}
+
+.search {
+  display: flex;
+  flex: 1 1 230px;
+  align-items: center;
+  gap: 8px;
+  max-width: 420px;
+  min-height: 40px;
+  margin-inline-start: auto;
+  padding-inline: 10px 4px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--muted);
+}
+
+.search input {
+  flex: 1;
+  align-self: stretch;
+  width: 100%;
+  min-width: 0;
+  padding: 0 4px 0 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--ink);
+  font-size: 13px;
+}
+
+.search input::placeholder { color: var(--muted); }
+.search input::-webkit-search-cancel-button { appearance: none; }
+
+.search input:focus-visible,
+.select select:focus-visible {
+  outline: none;
+}
+
+.search:focus-within,
+.select:focus-within {
+  border-color: var(--green);
+  outline: 2px solid #78ae8a;
+  outline-offset: 1px;
+}
+
+.filters {
+  border-top: 1px solid var(--line);
+  border-radius: 0 0 11px 11px;
+  background: #f8faf7;
+}
+
+.select {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  min-height: 36px;
+  padding-inline-start: 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: white;
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.select:hover { border-color: #a5b7a9; }
+
+.select[data-active="true"] {
+  border-color: #a5c2ae;
+  background: var(--pale);
+  color: var(--green);
+}
+
+.select select {
+  appearance: none;
+  align-self: stretch;
+  min-width: 0;
+  max-width: min(20ch, 46vw);
+  padding: 0 28px 0 2px;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 550;
+  text-overflow: ellipsis;
+}
+
+.select[data-sort="true"] select { max-width: min(31ch, 65vw); }
+.select[data-active="true"] select { color: var(--green); }
+
+.select > svg:last-child {
+  position: absolute;
+  right: 8px;
+  pointer-events: none;
+}
+
+.filters .reset {
+  border-color: transparent;
+  background: transparent;
+  color: var(--green);
+  padding-inline: 8px;
+}
+
+.filters .reset:hover { background: var(--pale); }
+
+@container (max-width: 620px) {
+  .search {
+    flex-basis: 100%;
+    max-width: none;
+  }
+}
+
+@media (max-width: 650px) {
+  .heading { margin-bottom: 16px; }
+  .actions :global(.btn) { padding-inline: 10px; }
+  .browse, .filters { padding: 8px; }
+  .views button { padding-inline: 9px; }
+  .select { min-height: 40px; }
+}
