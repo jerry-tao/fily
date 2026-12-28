@@ -331,6 +331,7 @@ export function fetchTrackLyrics(body: {
   artist?: string;
   album?: string;
   save?: boolean;
+  saveIfMissing?: boolean;
 }) {
   return request<LyricsFetchResult>(
     "/api/music/lyrics/fetch",

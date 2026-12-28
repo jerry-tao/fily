@@ -2,8 +2,11 @@ package music
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -13,6 +16,7 @@ import (
 	"github.com/jerry-tao/fily/pkg/scraper/itunes"
 	"github.com/jerry-tao/fily/pkg/scraper/lrclib"
 	"github.com/jerry-tao/fily/pkg/scraper/musicbrainz"
+	"github.com/stretchr/testify/require"
 )
 
 type roundTripFunc func(*http.Request) (*http.Response, error)
@@ -56,6 +60,90 @@ func TestLyricsRelPath(t *testing.T) {
 	if got := cueLyricsRelPath("/Adele/21/Album.flac", "A/B:C?"); got != "/Adele/21/lyrics/A B C.lrc" {
 		t.Fatalf("unexpected sanitized cueLyricsRelPath: %q", got)
 	}
+}
+
+func TestFetchLyricsSaveIfMissing(t *testing.T) {
+	needsTools(t)
+	s, b, add := setupMusic(t)
+	ctx := context.Background()
+	ape := silentAPE()
+	fresh := add("Fresh.ape", ape)
+	plain := add("Plain.ape", ape)
+	missing := add("Missing.ape", ape)
+	instrumental := add("Instrumental.ape", ape)
+	existing := add("Existing.ape", ape)
+	late := add("Late.ape", ape)
+	cue := add("Disc.ape", ape)
+	embedded := add("Embedded.flac", synthTags(t, "flac", "Artist", "Album"))
+	add("Existing.lrc", []byte("Existing local lyrics\n"))
+	add("Disc.cue", []byte("FILE \"Disc.ape\" WAVE\nTRACK 01 AUDIO\nTITLE \"Intro\"\nINDEX 01 00:00:00\nTRACK 02 AUDIO\nTITLE \"Cue / Mix\"\nINDEX 01 00:00:06"))
+
+	requests := map[string]int{}
+	latePath := filepath.Join(b.Location, "lyrics", "Late.lrc")
+	client := mockHTTPClient(func(w http.ResponseWriter, r *http.Request) {
+		name := r.URL.Query().Get("q")
+		requests[name]++
+		switch name {
+		case "Plain":
+			fmt.Fprint(w, `[{"plainLyrics":"Plain sample line"}]`)
+		case "Missing":
+			fmt.Fprint(w, `[]`)
+		case "Instrumental":
+			fmt.Fprint(w, `[{"instrumental":true}]`)
+		case "Late":
+			require.NoError(t, os.WriteFile(latePath, []byte("Lyrics saved while searching\n"), 0600))
+			fallthrough
+		default:
+			fmt.Fprint(w, `[{"syncedLyrics":"[00:00.01] Sample line","plainLyrics":"Sample line"}]`)
+		}
+	})
+	reg := scraper.NewRegistry()
+	require.NoError(t, reg.Register(lrclib.New(lrclib.Options{HTTPClient: client})))
+	s.SetScrapers(reg)
+	require.NoError(t, s.SetSource(b.ID, true))
+	startIndexer(t, s)
+	waitIndexed(t, s)
+
+	for _, tc := range []struct {
+		id          int
+		trackID     string
+		path        string
+		wantLyrics  string
+		saved       bool
+		trackLyrics bool
+	}{
+		{id: fresh, path: "lyrics/Fresh.lrc", wantLyrics: "[00:00.01] Sample line\n", saved: true},
+		{id: plain, path: "lyrics/Plain.lrc", wantLyrics: "Plain sample line\n", saved: true},
+		{id: missing, path: "lyrics/Missing.lrc"},
+		{id: instrumental, path: "lyrics/Instrumental.lrc"},
+		{id: existing, path: "Existing.lrc", wantLyrics: "Existing local lyrics\n"},
+		{id: late, path: "lyrics/Late.lrc", wantLyrics: "Lyrics saved while searching\n"},
+		{id: cue, trackID: fmt.Sprintf("%d.2", cue), path: "lyrics/Cue   Mix.lrc", wantLyrics: "[00:00.01] Sample line\n", saved: true, trackLyrics: true},
+		{id: embedded, wantLyrics: "unmodified"},
+	} {
+		t.Run(first(tc.path, "embedded"), func(t *testing.T) {
+			trackID := first(tc.trackID, fmt.Sprint(tc.id))
+			req := LyricsFetchRequest{TrackID: trackID, SaveIfMissing: true}
+			result, err := s.FetchLyrics(ctx, 1, req)
+			require.NoError(t, err)
+			require.Equal(t, tc.saved, result.Saved)
+			plan, err := s.Playback(ctx, tc.id, trackID)
+			require.NoError(t, err)
+			require.Equal(t, tc.wantLyrics, plan.Lyrics)
+			require.Equal(t, tc.trackLyrics, plan.TrackLyrics)
+			if tc.saved {
+				file, err := os.ReadFile(filepath.Join(b.Location, tc.path))
+				require.NoError(t, err)
+				require.Equal(t, tc.wantLyrics, string(file))
+				result, err = s.FetchLyrics(ctx, 1, req)
+				require.NoError(t, err)
+				require.False(t, result.Saved)
+			} else if tc.wantLyrics == "" {
+				require.NoFileExists(t, filepath.Join(b.Location, tc.path))
+			}
+		})
+	}
+	require.Equal(t, map[string]int{"Fresh": 1, "Plain": 1, "Missing": 1, "Instrumental": 1, "Late": 1, "Cue / Mix": 1}, requests)
 }
 
 func TestPatchAlbumNFOPreservesTrackArtists(t *testing.T) {

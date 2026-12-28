@@ -763,42 +763,13 @@ func (s *Service) Playback(ctx context.Context, id int, trackID string) (Playbac
 			return Playback{}, errors.New("曲目已更改，请刷新音乐库")
 		}
 	}
-	lyrics := first(m.Tags["syncedlyrics"], m.Tags["lyrics"], m.Tags["unsyncedlyrics"])
-	for k, v := range m.Tags {
-		if lyrics == "" && strings.HasPrefix(k, "lyrics-") {
-			lyrics = v
-		}
-	}
 	t.Path = f.row.Path
 	t.Bucket = f.bucket.Name
-	trackLyrics := false
-	if t.ID != fmt.Sprint(id) && path.Base(t.Title) == t.Title && !strings.ContainsAny(t.Title, "/\\") {
-		for _, rel := range []string{
-			path.Join(path.Dir(f.row.Path), lyricsDirName, t.Title+".lrc"),
-			path.Join(path.Dir(f.row.Path), t.Title+".lrc"),
-		} {
-			if p, e := safePath(f.bucket.Location, rel); e == nil {
-				if data, e := readText(p); e == nil {
-					lyrics = data
-					trackLyrics = true
-					break
-				}
-			}
-		}
+	cueTitle := ""
+	if t.ID != fmt.Sprint(id) {
+		cueTitle = t.Title
 	}
-	if !trackLyrics {
-		for _, rel := range []string{rec.LyricsPath, lyricsRelPath(f.row.Path), legacyLyricsRelPath(f.row.Path)} {
-			if rel == "" {
-				continue
-			}
-			if p, e := safePath(f.bucket.Location, rel); e == nil {
-				if data, e := readText(p); e == nil {
-					lyrics = data
-					break
-				}
-			}
-		}
-	}
+	lyrics, trackLyrics := localLyrics(f, m.Tags, cueTitle, rec.LyricsPath)
 	opts := m.options()
 	for i := range opts {
 		if opts[i].Mode != "original" {

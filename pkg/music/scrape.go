@@ -85,6 +85,49 @@ func findDiskLyrics(root, audioPath string) string {
 	return ""
 }
 
+func readLyricsSidecar(root string, paths ...string) string {
+	for _, rel := range paths {
+		if rel == "" {
+			continue
+		}
+		if p, err := safePath(root, rel); err == nil {
+			if lyrics, err := readText(p); err == nil && strings.TrimSpace(lyrics) != "" {
+				return lyrics
+			}
+		}
+	}
+	return ""
+}
+
+func localLyrics(f sourceFile, tags map[string]string, cueTitle, indexedPath string) (string, bool) {
+	root, audioPath := f.bucket.Location, f.row.Path
+	if cueTitle != "" {
+		var paths []string
+		if path.Base(cueTitle) == cueTitle && !strings.ContainsAny(cueTitle, "/\\") {
+			dir := path.Dir(audioPath)
+			paths = append(paths, path.Join(dir, lyricsDirName, cueTitle+".lrc"), path.Join(dir, cueTitle+".lrc"))
+		}
+		if sanitizeFileName(cueTitle) != cueTitle {
+			paths = append(paths, cueLyricsRelPath(audioPath, cueTitle))
+		}
+		if lyrics := readLyricsSidecar(root, paths...); lyrics != "" {
+			return lyrics, true
+		}
+	}
+	if lyrics := readLyricsSidecar(root, indexedPath, lyricsRelPath(audioPath), legacyLyricsRelPath(audioPath)); lyrics != "" {
+		return lyrics, false
+	}
+	if lyrics := first(tags["syncedlyrics"], tags["lyrics"], tags["unsyncedlyrics"]); lyrics != "" {
+		return lyrics, false
+	}
+	for key, value := range tags {
+		if strings.HasPrefix(key, "lyrics-") && strings.TrimSpace(value) != "" {
+			return value, false
+		}
+	}
+	return "", false
+}
+
 var (
 	leadingTrackNumPattern = regexp.MustCompile(`^\s*\d{1,3}\s*[-._)]\s*`)
 	bracketTagPattern      = regexp.MustCompile(`(?i)\s*[\[(](?:flac|mp3|wav|ape|alac|hi-?res|24bit|16bit|lossless|320k)[\])]\s*`)
@@ -118,12 +161,13 @@ type ScrapeFetchRequest struct {
 
 // LyricsFetchRequest fetches (and optionally writes) lyrics for a track.
 type LyricsFetchRequest struct {
-	TrackID     string   `json:"trackId"`
-	ProviderIDs []string `json:"providerIds,omitempty"`
-	Title       string   `json:"title,omitempty"`
-	Artist      string   `json:"artist,omitempty"`
-	Album       string   `json:"album,omitempty"`
-	Save        bool     `json:"save,omitempty"`
+	TrackID       string   `json:"trackId"`
+	ProviderIDs   []string `json:"providerIds,omitempty"`
+	Title         string   `json:"title,omitempty"`
+	Artist        string   `json:"artist,omitempty"`
+	Album         string   `json:"album,omitempty"`
+	Save          bool     `json:"save,omitempty"`
+	SaveIfMissing bool     `json:"saveIfMissing,omitempty"`
 }
 
 // LyricsFetchResult returns fetched lyrics and whether they were written to disk.
@@ -409,6 +453,17 @@ func (s *Service) FetchLyrics(ctx context.Context, account int, req LyricsFetchR
 		return LyricsFetchResult{}, err
 	}
 
+	res := LyricsFetchResult{TrackID: req.TrackID}
+	cueTitle := ""
+	if t.preview.Cue {
+		cueTitle = first(t.preview.Values["title"], t.preview.Fallback["title"], req.Title)
+	}
+	if req.SaveIfMissing {
+		if lyrics, _ := localLyrics(t.audio, t.meta.Tags, cueTitle, ""); lyrics != "" {
+			return res, nil
+		}
+	}
+
 	lookup := scraper.LookupRequest{
 		Kind:   scraper.KindTrack,
 		Title:  first(req.Title, t.preview.Values["title"], cleanSearchTitle(t.preview.Fallback["title"])),
@@ -450,23 +505,22 @@ func (s *Service) FetchLyrics(ctx context.Context, account int, req LyricsFetchR
 		if lastErr != nil {
 			return LyricsFetchResult{}, lastErr
 		}
+		if req.SaveIfMissing {
+			return res, nil
+		}
 		return LyricsFetchResult{}, scraper.ErrNotFound
 	}
 
 	lrcRel := lyricsRelPath(t.audio.row.Path)
 	if t.preview.Cue {
-		trackName := first(t.preview.Values["title"], t.preview.Fallback["title"], req.Title)
-		lrcRel = cueLyricsRelPath(t.audio.row.Path, trackName)
+		lrcRel = cueLyricsRelPath(t.audio.row.Path, cueTitle)
 		if lrcRel == "" {
 			return LyricsFetchResult{}, errors.New("无法根据当前分轨标题生成歌词文件名")
 		}
 	}
-	res := LyricsFetchResult{
-		TrackID: req.TrackID,
-		Path:    t.audio.bucket.Name + lrcRel,
-		Lyrics:  lyrics,
-	}
-	if !req.Save {
+	res.Path = t.audio.bucket.Name + lrcRel
+	res.Lyrics = lyrics
+	if !req.Save && !req.SaveIfMissing {
 		return res, nil
 	}
 	content := strings.TrimSpace(lyrics.Synced)
@@ -474,13 +528,24 @@ func (s *Service) FetchLyrics(ctx context.Context, account int, req LyricsFetchR
 		content = strings.TrimSpace(lyrics.Plain)
 	}
 	if content == "" {
+		if req.SaveIfMissing {
+			return res, nil
+		}
 		return res, errors.New("该曲目为纯音乐或未返回可保存的歌词内容")
 	}
 	content += "\n"
 
 	s.editMu.Lock()
-	err = s.writeLyrics(ctx, account, t, lrcRel, []byte(content))
-	s.editMu.Unlock()
+	defer s.editMu.Unlock()
+	if req.SaveIfMissing {
+		if lyrics, _ := localLyrics(t.audio, t.meta.Tags, cueTitle, ""); lyrics != "" {
+			return LyricsFetchResult{TrackID: req.TrackID}, nil
+		}
+	}
+	err = s.writeLyrics(ctx, account, t, lrcRel, []byte(content), req.SaveIfMissing)
+	if req.SaveIfMissing && errors.Is(err, os.ErrExist) {
+		return LyricsFetchResult{TrackID: req.TrackID}, nil
+	}
 	if err != nil {
 		return res, err
 	}
@@ -488,7 +553,7 @@ func (s *Service) FetchLyrics(ctx context.Context, account int, req LyricsFetchR
 	return res, nil
 }
 
-func (s *Service) writeLyrics(ctx context.Context, account int, t *editTarget, lrcRel string, content []byte) error {
+func (s *Service) writeLyrics(ctx context.Context, account int, t *editTarget, lrcRel string, content []byte, createOnly bool) error {
 	a := t.audio
 	albumDirDisk := filepath.Dir(a.path)
 	lrcDirDisk := filepath.Join(albumDirDisk, lyricsDirName)
@@ -527,6 +592,8 @@ func (s *Service) writeLyrics(ctx context.Context, account int, t *editTarget, l
 		}
 	} else if err != nil {
 		return err
+	} else if createOnly {
+		return os.ErrExist
 	} else {
 		if !info.Mode().IsRegular() || info.Size() > maxLyricsSize {
 			return errors.New("歌词文件无效")

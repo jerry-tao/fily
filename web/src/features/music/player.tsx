@@ -19,6 +19,7 @@ import {
   type Playback,
   type Spec,
   type Option,
+  fetchTrackLyrics,
   quality,
   libraryQuery,
 } from "./api";
@@ -42,6 +43,7 @@ export function MusicProvider({ children }: { children: ReactNode }) {
   const [output, setOutput] = useState<{ label: string; spec: Spec }>();
   const serial = useRef(0);
   const prepreparedKey = useRef(0);
+  const lyricsRequests = useRef(new WeakMap<Entry, ReturnType<typeof fetchTrackLyrics>>());
   const advance = useRef<() => void>(() => {});
   const seekAction = useRef<(t: number, forcePlay?: boolean) => void>(() => {});
   const index = queue.findIndex((i) => i.key === key);
@@ -191,6 +193,7 @@ export function MusicProvider({ children }: { children: ReactNode }) {
     let reachedEnd = false;
     let streamOffset = 0;
     let autoPlayOnLoad = true;
+    let requestedLyrics = false;
     let boundary: ReturnType<typeof setTimeout> | undefined;
     function fail(e: unknown) {
       if (!signal.aborted)
@@ -360,6 +363,27 @@ export function MusicProvider({ children }: { children: ReactNode }) {
       setPlaying(true);
       setMessage("");
       update();
+      if (!entry || !info || info.lyrics.trim() || requestedLyrics) return;
+      requestedLyrics = true;
+      let lookup = lyricsRequests.current.get(entry);
+      if (!lookup) {
+        lookup = fetchTrackLyrics({
+          trackId: info.track.id,
+          saveIfMissing: true,
+        });
+        lyricsRequests.current.set(entry, lookup);
+      }
+      void lookup
+        .then((result) => {
+          if (signal.aborted || !result.saved) return;
+          const lyrics = result.lyrics?.synced?.trim() || result.lyrics?.plain?.trim();
+          if (!lyrics) return;
+          info = { ...info, lyrics, trackLyrics: info.track.id.includes(".") };
+          setPlan(info);
+        })
+        .catch(() => {
+          // Lyrics lookup is optional and can finish after a track change.
+        });
     }
     function paused() {
       setPlaying(false);
