@@ -1,17 +1,22 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
+import { captureEvent } from '../analytics'
+
+declare const __FILY_VERSION__: string
 
 const props = withDefaults(defineProps<{ locale?: 'zh' | 'en' }>(), {
   locale: 'zh',
 })
 
-type OS = 'windows' | 'macos' | 'linux' | 'unknown'
+type OS = 'windows' | 'macos' | 'linux' | 'android' | 'unknown'
 const detectedOS = ref<OS>('unknown')
 
 onMounted(() => {
   const ua = navigator.userAgent.toLowerCase()
   const platform = (navigator.platform || '').toLowerCase()
-  if (ua.includes('win') || platform.includes('win')) {
+  if (ua.includes('android')) {
+    detectedOS.value = 'android'
+  } else if (ua.includes('win') || platform.includes('win')) {
     detectedOS.value = 'windows'
   } else if (ua.includes('mac') || platform.includes('mac')) {
     detectedOS.value = 'macos'
@@ -54,7 +59,29 @@ const items = [
     },
     cta: { zh: '下载 .tar.gz', en: 'Download .tar.gz' },
   },
+  {
+    os: 'android' as OS,
+    title: 'Android',
+    file: 'Fily-latest-arm64.apk',
+    url: 'https://dl-fily.jerry-tao.com/mobile/android/Fily-latest-arm64.apk',
+    desc: {
+      zh: '移动端应用（ARM64），下载 APK 后直接安装即可。',
+      en: 'Mobile app (ARM64). Download the APK and install directly.',
+    },
+    cta: { zh: '下载 .apk', en: 'Download .apk' },
+  },
 ]
+
+function trackDownload(item: (typeof items)[number]) {
+  captureEvent('download_click', {
+    os: item.os,
+    detected_os: detectedOS.value,
+    is_recommended: detectedOS.value === item.os,
+    file: item.file,
+    version: typeof __FILY_VERSION__ === 'string' ? __FILY_VERSION__ : '',
+    locale: props.locale,
+  })
+}
 </script>
 
 <template>
@@ -73,7 +100,14 @@ const items = [
       </div>
       <p class="fily-dl-desc">{{ item.desc[props.locale] }}</p>
       <code class="fily-dl-file">{{ item.file }}</code>
-      <a class="fily-dl-btn" :href="item.url" target="_blank" rel="noopener">
+      <a
+        class="fily-dl-btn"
+        :href="item.url"
+        target="_blank"
+        rel="noopener"
+        data-ph-event="download_click"
+        @click="trackDownload(item)"
+      >
         {{ item.cta[props.locale] }}
       </a>
     </div>

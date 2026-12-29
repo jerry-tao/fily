@@ -35,8 +35,8 @@ Fily mobile apps may request the following system permissions solely to provide 
 
 ## 5. Third-Party Analytics & Advertising
 
-- Fily contains **no advertising SDKs**.
-- Fily integrates **no third-party analytics, behavioral tracking, or telemetry services**.
+- **Fily software itself** (iOS, Android, desktop, web, and server) contains **no advertising SDKs** and integrates **no third-party analytics, behavioral tracking, or telemetry services**.
+- **The Fily website and documentation site** uses cookieless, anonymous web analytics (PostHog in memory-only mode — no cookies or local storage written, no personal user profiles created, and respects browser Do Not Track settings) solely to understand page traffic, referral sources, and download distribution so we can improve our documentation and product.
 
 ## 6. Children's Privacy
 
