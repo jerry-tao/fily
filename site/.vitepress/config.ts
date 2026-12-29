@@ -93,6 +93,8 @@ export default defineConfig({
               items: [
                 { text: '后台任务、通知与审计日志', link: '/guide/tasks-and-audit' },
                 { text: '常见问题与许可', link: '/guide/faq' },
+                { text: '技术支持', link: '/support' },
+                { text: '隐私政策', link: '/privacy' },
               ],
             },
           ],
@@ -109,7 +111,7 @@ export default defineConfig({
           text: '最后更新',
         },
         footer: {
-          message: '基于 Apache License 2.0 开源',
+          message: '基于 Apache License 2.0 开源 · <a href="/privacy">隐私政策</a> · <a href="/support">技术支持</a>',
           copyright: 'Copyright © Fily Contributors',
         },
       },
@@ -163,12 +165,14 @@ export default defineConfig({
               items: [
                 { text: 'Tasks, Notifications & Audit Log', link: '/en/guide/tasks-and-audit' },
                 { text: 'FAQ & License', link: '/en/guide/faq' },
+                { text: 'Support', link: '/en/support' },
+                { text: 'Privacy Policy', link: '/en/privacy' },
               ],
             },
           ],
         },
         footer: {
-          message: 'Released under the Apache License 2.0',
+          message: 'Released under the Apache License 2.0 · <a href="/en/privacy">Privacy Policy</a> · <a href="/en/support">Support</a>',
           copyright: 'Copyright © Fily Contributors',
         },
       },
