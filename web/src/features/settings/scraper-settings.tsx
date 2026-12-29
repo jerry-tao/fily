@@ -185,7 +185,7 @@ function ScraperForm({
     proxy_url: proxyUrl.trim(),
     assrt_token: String(values.assrt_token ?? "").trim(),
     opensubtitles_api_key: String(values.opensubtitles_api_key ?? "").trim(),
-    tmdb_api_key: hasBuiltinKey && !useCustomKey ? "" : tmdbKey.trim(),
+    tmdb_api_key: !useCustomKey ? "" : tmdbKey.trim(),
   };
   const dirty = raw.items.some(({ key }) => changes[key] !== initial[key]);
 
@@ -245,8 +245,8 @@ function ScraperForm({
     <form className="provider-settings" onSubmit={(event) => {
       event.preventDefault();
       if (!checkProxy()) return;
-      if (hasBuiltinKey && useCustomKey && !tmdbKey.trim()) {
-        setError("请输入自定义 TMDB API Key，或关闭覆盖以使用内置 Key。");
+      if (useCustomKey && !tmdbKey.trim()) {
+        setError("请输入自定义 TMDB API Key，或关闭自定义开关。");
         return;
       }
       setError("");
@@ -273,57 +273,41 @@ function ScraperForm({
         <div className="settings-body form">
           <ProviderGroups groups={mediaGroups} providers={media} {...providerProps} />
           {tmdb && (
-            <details className="provider-key">
-              <summary>
-                <span className="provider-key-title">
-                  <strong>{tr("TMDB API Key / Read Access Token")}</strong>
-                  <span className={(hasBuiltinKey || Boolean(tmdbKey.trim())) ? "task-state active" : "task-state"}>
-                    {hasBuiltinKey
-                      ? (useCustomKey ? tr("已使用自定义 Key") : tr("已使用内置 Key"))
-                      : (tmdbKey.trim() ? tr("已使用自定义 Key") : tr("未配置"))}
+            <div className="provider-key">
+              <div className="provider-key-header">
+                <div className="provider-key-heading">
+                  <strong>{tr("自定义 TMDB API Key")}</strong>
+                  <span className={(useCustomKey ? Boolean(tmdbKey.trim()) : hasBuiltinKey) ? "task-state active" : "task-state"}>
+                    {useCustomKey
+                      ? (tmdbKey.trim() ? tr("已使用自定义 Key") : tr("待填写 Key"))
+                      : (hasBuiltinKey ? tr("已使用内置 Key") : tr("已关闭"))}
                   </span>
-                </span>
-              </summary>
+                </div>
+                <label className="provider-toggle">
+                  <span>{useCustomKey ? tr("已开启") : tr("已关闭")}</span>
+                  <input
+                    type="checkbox"
+                    role="switch"
+                    aria-label={tr("自定义 TMDB API Key")}
+                    checked={useCustomKey}
+                    disabled={busy}
+                    onChange={(event) => {
+                      setCustomKeyOverride(event.target.checked);
+                      setSaved(false);
+                      setError("");
+                    }}
+                  />
+                </label>
+              </div>
               <div className="form provider-key-fields">
-                {hasBuiltinKey && (
-                  <div className="provider-key-modes" role="radiogroup" aria-label={tr("TMDB API Key / Read Access Token")}>
-                    <label className={`provider-key-mode${!useCustomKey ? " active" : ""}`}>
-                      <input
-                        type="radio"
-                        name="tmdb-key-mode"
-                        checked={!useCustomKey}
-                        disabled={busy}
-                        onChange={() => {
-                          setCustomKeyOverride(false);
-                          setSaved(false);
-                          setError("");
-                        }}
-                      />
-                      <span>
-                        <strong>{tr("使用内置 Key（默认）")}</strong>
-                        <small>{tr("当前版本已内置默认 TMDB Key，无需配置即可直接刮削电影与剧集。")}</small>
-                      </span>
-                    </label>
-                    <label className={`provider-key-mode${useCustomKey ? " active" : ""}`}>
-                      <input
-                        type="radio"
-                        name="tmdb-key-mode"
-                        checked={useCustomKey}
-                        disabled={busy}
-                        onChange={() => {
-                          setCustomKeyOverride(true);
-                          setSaved(false);
-                          setError("");
-                        }}
-                      />
-                      <span>
-                        <strong>{tr("使用自定义 Key")}</strong>
-                        <small>{tr("保存后将覆盖内置 Key；切回内置即可恢复默认配置。")}</small>
-                      </span>
-                    </label>
-                  </div>
-                )}
-                {(!hasBuiltinKey || useCustomKey) && (
+                <small className="provider-key-hint">
+                  {useCustomKey
+                    ? tr("保存后将优先使用你填写的 TMDB Key；关闭开关即可恢复默认配置。")
+                    : hasBuiltinKey
+                      ? tr("当前默认使用内置 TMDB Key，无需配置即可直接刮削电影与剧集；开启开关可改用自己的 Key。")
+                      : tr("默认不配置自定义 Key；当前构建未注入内置 Key，如需使用 TMDB 刮削请开启开关并填写自定义 Key。")}
+                </small>
+                {useCustomKey && (
                   <div className="provider-key-fields">
                     <label htmlFor="tmdb-api-key">{tr("TMDB API Key / Read Access Token")}</label>
                     <div className="provider-key-input">
@@ -342,7 +326,7 @@ function ScraperForm({
                 )}
                 <small>{tr("本产品使用 TMDB API，但未获得 TMDB 的认可或认证。")}</small>
               </div>
-            </details>
+            </div>
           )}
           {subtitleKeys.some(({ key }) => key in initial) && (
             <section className="provider-group">
