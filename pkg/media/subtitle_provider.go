@@ -95,7 +95,7 @@ func (c subtitleClient) request(ctx context.Context, endpoint string, body []byt
 	case http.StatusNotFound:
 		return nil, scraper.ErrNotFound
 	}
-	if res.StatusCode != http.StatusOK {
+	if res.StatusCode != http.StatusOK && !(c.id == "assrt" && authenticated && res.StatusCode == http.StatusBadRequest) {
 		return nil, fmt.Errorf("字幕源请求失败（HTTP %d）", res.StatusCode)
 	}
 	data, err := io.ReadAll(io.LimitReader(res.Body, maxSubtitleBytes+1))
@@ -152,22 +152,151 @@ type assrtFile struct {
 	URL  string `json:"url"`
 }
 
+type assrtFileList []assrtFile
+
+func (l *assrtFileList) UnmarshalJSON(data []byte) error {
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		*l = nil
+		return nil
+	}
+	if trimmed[0] == '[' {
+		var list []assrtFile
+		if err := json.Unmarshal(trimmed, &list); err != nil {
+			return err
+		}
+		*l = list
+		return nil
+	}
+	if trimmed[0] == '{' {
+		var byKey map[string]assrtFile
+		if err := json.Unmarshal(trimmed, &byKey); err != nil {
+			return err
+		}
+		list := make([]assrtFile, 0, len(byKey))
+		for _, item := range byKey {
+			list = append(list, item)
+		}
+		*l = list
+		return nil
+	}
+	*l = nil
+	return nil
+}
+
+type assrtLangMap map[string]bool
+
+func (m *assrtLangMap) UnmarshalJSON(data []byte) error {
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) || trimmed[0] == '[' {
+		*m = nil
+		return nil
+	}
+	if trimmed[0] == '{' {
+		var raw map[string]bool
+		if err := json.Unmarshal(trimmed, &raw); err != nil {
+			var loose map[string]any
+			if err := json.Unmarshal(trimmed, &loose); err != nil {
+				return err
+			}
+			raw = make(map[string]bool, len(loose))
+			for k, v := range loose {
+				if b, ok := v.(bool); ok {
+					raw[k] = b
+				}
+			}
+		}
+		*m = raw
+		return nil
+	}
+	*m = nil
+	return nil
+}
+
+type assrtLang struct {
+	Desc string       `json:"desc"`
+	List assrtLangMap `json:"langlist"`
+}
+
+func (l *assrtLang) UnmarshalJSON(data []byte) error {
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) || trimmed[0] != '{' {
+		*l = assrtLang{}
+		return nil
+	}
+	type alias assrtLang
+	var decoded alias
+	if err := json.Unmarshal(trimmed, &decoded); err != nil {
+		return err
+	}
+	*l = assrtLang(decoded)
+	return nil
+}
+
+type assrtSub struct {
+	ID       int           `json:"id"`
+	Name     string        `json:"native_name"`
+	Release  string        `json:"videoname"`
+	Filename string        `json:"filename"`
+	URL      string        `json:"url"`
+	Files    assrtFileList `json:"filelist"`
+	Lang     assrtLang     `json:"lang"`
+}
+
+type assrtSubList []assrtSub
+
+func (l *assrtSubList) UnmarshalJSON(data []byte) error {
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		*l = nil
+		return nil
+	}
+	if trimmed[0] == '[' {
+		var list []assrtSub
+		if err := json.Unmarshal(trimmed, &list); err != nil {
+			return err
+		}
+		*l = list
+		return nil
+	}
+	if trimmed[0] == '{' {
+		var byKey map[string]assrtSub
+		if err := json.Unmarshal(trimmed, &byKey); err != nil {
+			return err
+		}
+		list := make([]assrtSub, 0, len(byKey))
+		for _, item := range byKey {
+			list = append(list, item)
+		}
+		*l = list
+		return nil
+	}
+	*l = nil
+	return nil
+}
+
+type assrtSubBlock struct {
+	Subs assrtSubList `json:"subs"`
+}
+
+func (b *assrtSubBlock) UnmarshalJSON(data []byte) error {
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) || trimmed[0] != '{' {
+		*b = assrtSubBlock{}
+		return nil
+	}
+	type alias assrtSubBlock
+	var decoded alias
+	if err := json.Unmarshal(trimmed, &decoded); err != nil {
+		return err
+	}
+	*b = assrtSubBlock(decoded)
+	return nil
+}
+
 type assrtResponse struct {
-	Status int `json:"status"`
-	Sub    struct {
-		Subs []struct {
-			ID       int         `json:"id"`
-			Name     string      `json:"native_name"`
-			Release  string      `json:"videoname"`
-			Filename string      `json:"filename"`
-			URL      string      `json:"url"`
-			Files    []assrtFile `json:"filelist"`
-			Lang     struct {
-				Desc string          `json:"desc"`
-				List map[string]bool `json:"langlist"`
-			} `json:"lang"`
-		} `json:"subs"`
-	} `json:"sub"`
+	Status int           `json:"status"`
+	Sub    assrtSubBlock `json:"sub"`
 }
 
 func (c subtitleClient) assrt(ctx context.Context, action string, query url.Values) (assrtResponse, error) {

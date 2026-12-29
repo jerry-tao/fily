@@ -14,7 +14,7 @@ import { systemSettingsEndpoint, type SettingGroup } from "./s3-api";
 import "./scraper-settings.css";
 
 const subtitleKeys = [
-  { key: "assrt_token", label: "ASSRT Token", website: "https://secure.assrt.net/usercp" },
+  { key: "assrt_token", label: "ASSRT Token", website: "https://secure.assrt.net/user/register.xml" },
   { key: "opensubtitles_api_key", label: "OpenSubtitles API Key", website: "https://www.opensubtitles.com/consumers" },
 ];
 
@@ -169,6 +169,7 @@ function ScraperForm({
   const [customKeyOverride, setCustomKeyOverride] = useState<boolean>();
   const useCustomKey = customKeyOverride ?? Boolean(String(initial.tmdb_api_key ?? "").trim());
   const [showKey, setShowKey] = useState(false);
+  const [visibleKeys, setVisibleKeys] = useState<Record<string, boolean>>({});
   const [error, setError] = useState("");
   const [saved, setSaved] = useState(false);
   const tmdb = media.find((provider) => provider.id === "tmdb");
@@ -274,22 +275,53 @@ function ScraperForm({
           {tmdb && (
             <details className="provider-key">
               <summary>
-                <strong>{tr("TMDB API Key / Read Access Token")}</strong>
-                <span className={tmdb.configured ? "task-state active" : "task-state"}>
-                  {tmdb.keySource === "custom" ? tr("已使用自定义 Key") :
-                    hasBuiltinKey ? tr("已使用内置 Key") : tr("未配置")}
+                <span className="provider-key-title">
+                  <strong>{tr("TMDB API Key / Read Access Token")}</strong>
+                  <span className={(hasBuiltinKey || Boolean(tmdbKey.trim())) ? "task-state active" : "task-state"}>
+                    {hasBuiltinKey
+                      ? (useCustomKey ? tr("已使用自定义 Key") : tr("已使用内置 Key"))
+                      : (tmdbKey.trim() ? tr("已使用自定义 Key") : tr("未配置"))}
+                  </span>
                 </span>
               </summary>
               <div className="form provider-key-fields">
                 {hasBuiltinKey && (
-                  <label className="token-perm-option">
-                    <input type="checkbox" checked={useCustomKey} disabled={busy} onChange={(event) => {
-                      setCustomKeyOverride(event.target.checked);
-                      setSaved(false);
-                      setError("");
-                    }} />
-                    <span><strong>{tr("使用自定义 TMDB API Key 覆盖内置配置")}</strong></span>
-                  </label>
+                  <div className="provider-key-modes" role="radiogroup" aria-label={tr("TMDB API Key / Read Access Token")}>
+                    <label className={`provider-key-mode${!useCustomKey ? " active" : ""}`}>
+                      <input
+                        type="radio"
+                        name="tmdb-key-mode"
+                        checked={!useCustomKey}
+                        disabled={busy}
+                        onChange={() => {
+                          setCustomKeyOverride(false);
+                          setSaved(false);
+                          setError("");
+                        }}
+                      />
+                      <span>
+                        <strong>{tr("使用内置 Key（默认）")}</strong>
+                        <small>{tr("当前版本已内置默认 TMDB Key，无需配置即可直接刮削电影与剧集。")}</small>
+                      </span>
+                    </label>
+                    <label className={`provider-key-mode${useCustomKey ? " active" : ""}`}>
+                      <input
+                        type="radio"
+                        name="tmdb-key-mode"
+                        checked={useCustomKey}
+                        disabled={busy}
+                        onChange={() => {
+                          setCustomKeyOverride(true);
+                          setSaved(false);
+                          setError("");
+                        }}
+                      />
+                      <span>
+                        <strong>{tr("使用自定义 Key")}</strong>
+                        <small>{tr("保存后将覆盖内置 Key；切回内置即可恢复默认配置。")}</small>
+                      </span>
+                    </label>
+                  </div>
                 )}
                 {(!hasBuiltinKey || useCustomKey) && (
                   <div className="provider-key-fields">
@@ -312,24 +344,54 @@ function ScraperForm({
               </div>
             </details>
           )}
-          {subtitleKeys.filter(({ key }) => key in initial).map(({ key, label, website }) => (
-            <details className="provider-key" key={key}>
-              <summary>
-                <strong>{label}</strong>
-                {String(initial[key]).trim() === "" && <span className="task-state">{tr("未配置")}</span>}
-              </summary>
-              <div className="form provider-key-fields">
-                <label>
-                  {label}
-                  <input type="password" autoComplete="off" value={String(values[key] ?? "")} disabled={busy}
-                    onChange={(event) => change(key, event.target.value)} />
-                </label>
-                <a href={website} target="_blank" rel="noopener noreferrer">
-                  {tr("获取字幕源密钥")} <ExternalLink size={12} aria-hidden />
-                </a>
+          {subtitleKeys.some(({ key }) => key in initial) && (
+            <section className="provider-group">
+              <h3>{tr("字幕")}</h3>
+              <div className="provider-key-fields">
+                {subtitleKeys.filter(({ key }) => key in initial).map(({ key, label, website }) => {
+                  const val = String(values[key] ?? "");
+                  const configured = String(initial[key] ?? "").trim() !== "";
+                  const visible = Boolean(visibleKeys[key]);
+                  return (
+                    <details className="provider-key" key={key}>
+                      <summary>
+                        <span className="provider-key-title">
+                          <strong>{label}</strong>
+                          <span className={configured ? "task-state active" : "task-state"}>
+                            {configured ? tr("已配置") : tr("未配置")}
+                          </span>
+                        </span>
+                      </summary>
+                      <div className="form provider-key-fields">
+                        <label htmlFor={`subtitle-key-${key}`}>{label}</label>
+                        <div className="provider-key-input">
+                          <input
+                            id={`subtitle-key-${key}`}
+                            type={visible ? "text" : "password"}
+                            autoComplete="off"
+                            value={val}
+                            disabled={busy}
+                            onChange={(event) => change(key, event.target.value)}
+                          />
+                          <button
+                            type="button"
+                            className="btn"
+                            aria-label={visible ? tr("隐藏密钥") : tr("显示密钥")}
+                            onClick={() => setVisibleKeys((curr) => ({ ...curr, [key]: !curr[key] }))}
+                          >
+                            {visible ? <EyeOff size={15} /> : <Eye size={15} />}
+                          </button>
+                        </div>
+                        <a href={website} target="_blank" rel="noopener noreferrer">
+                          {tr("获取字幕源密钥")} <ExternalLink size={12} aria-hidden />
+                        </a>
+                      </div>
+                    </details>
+                  );
+                })}
               </div>
-            </details>
-          ))}
+            </section>
+          )}
           <label>
             {tr("默认影视刮削语言")}
             <select value={String(values.tmdb_language || "zh-CN")} disabled={busy}

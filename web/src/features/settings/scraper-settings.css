@@ -150,9 +150,63 @@
   cursor: pointer;
 }
 
+.provider-key-title {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: calc(100% - 18px);
+  vertical-align: middle;
+}
+
 .provider-key summary .task-state {
   display: inline-flex;
-  margin-inline-start: 10px;
+  flex-shrink: 0;
+}
+
+.provider-key-modes {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.form .provider-key-mode {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.form .provider-key-mode.active {
+  border-color: var(--green);
+  background: color-mix(in srgb, var(--green) 7%, transparent);
+}
+
+.form .provider-key-mode input {
+  width: auto;
+  margin: 3px 0 0;
+  accent-color: var(--green);
+}
+
+.form .provider-key-mode span {
+  display: grid;
+  gap: 3px;
+}
+
+.form .provider-key-mode small {
+  margin: 0;
+  color: var(--muted);
+  font-weight: 400;
+}
+
+@media (max-width: 600px) {
+  .provider-key-modes {
+    grid-template-columns: 1fr;
+  }
 }
 
 .provider-key-fields {

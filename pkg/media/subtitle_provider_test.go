@@ -58,6 +58,46 @@ func TestASSRTSelectsSubtitleFromArchive(t *testing.T) {
 	require.ErrorIs(t, err, errSubtitleDownload)
 }
 
+func TestASSRTHandlesPHPStyleEmptyArraysAndObjects(t *testing.T) {
+	client := subtitleClient{id: "assrt", key: "test-token", http: &http.Client{
+		Transport: subtitleTransport(func(req *http.Request) (*http.Response, error) {
+			switch req.URL.Query().Get("q") {
+			case "empty":
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Body:       io.NopCloser(strings.NewReader(`{"status":0,"sub":{"subs":{}}}`)),
+				}, nil
+			case "mixed":
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Body: io.NopCloser(strings.NewReader(
+						`{"status":0,"sub":{"subs":[{"id":1,"native_name":"A","lang":{"desc":"","langlist":[]},"filelist":{}},{"id":2,"native_name":"B","lang":[],"filelist":[{"f":"b.srt"}]}]}}`,
+					)),
+				}, nil
+			default:
+				return &http.Response{
+					StatusCode: http.StatusBadRequest,
+					Body:       io.NopCloser(strings.NewReader(`{"status":20001,"errmsg":"invalid token"}`)),
+				}, nil
+			}
+		}),
+	}}
+	ctx := context.Background()
+	empty, err := client.searchASSRT(ctx, "empty", false)
+	require.NoError(t, err)
+	require.Empty(t, empty)
+
+	mixed, err := client.searchASSRT(ctx, "mixed", false)
+	require.NoError(t, err)
+	require.Equal(t, []SubtitleCandidate{
+		{ID: 1, File: -1, Name: "A"},
+		{ID: 2, File: 0, Name: "b.srt"},
+	}, mixed)
+
+	_, err = client.searchASSRT(ctx, "bad-token", false)
+	require.EqualError(t, err, "ASSRT Token 无效")
+}
+
 func TestOpenSubtitlesUsesFileIDAndKeepsCredentialsOffDownload(t *testing.T) {
 	client := subtitleClient{id: "opensubtitles", key: "test-key", http: &http.Client{
 		Transport: subtitleTransport(func(req *http.Request) (*http.Response, error) {
