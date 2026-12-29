@@ -23,10 +23,15 @@ description: Fily 使用帮助、Fily Premium 购买恢复、常见问题与问�
 - 如果局域网自动扫描未列出服务器，可在登录页直接手动输入完整的服务器地址（如 `http://192.168.x.x:8080` 或您的 HTTPS 域名）。
 
 ### 2. Fily Premium 购买、恢复与退款
-- **一次性买断权益**：Fily Premium 为非消耗型一次性买断项目，绑定您的 Apple Account，无需按月续费。
-- **换机或重装恢复**：在 App 中进入 **设置 → Fily Premium**，点击 **恢复购买** 即可同步您此前已购买的权益或有效试用记录。
-- **兑换码（Promo Code）**：在 **设置 → Fily Premium** 页面点击 **使用兑换码**，直接通过 Apple 官方兑换界面完成兑换。
-- **申请退款**：iOS 应用内购买由 Apple 统一结算与处理退款，请登录 [reportaproblem.apple.com](https://reportaproblem.apple.com) 提交退款申请。
+- **一次性买断权益**：Fily Premium 为一次性买断项目，无自动续费订阅，支持先免费试用再决定是否买断。
+- **iOS（App Store）**：
+  - 权益绑定您的 Apple Account；换机或重装后，进入 **设置 → Fily Premium** 点击 **恢复购买** 即可同步。
+  - 兑换码在 **设置 → Fily Premium** 点击 **使用兑换码**，通过 Apple 官方界面核销。
+  - 退款由 Apple 统一处理，请访问 [reportaproblem.apple.com](https://reportaproblem.apple.com)。
+- **Android 自发包（Creem 激活码）**：
+  - 付款或 0 元领取试用后，请在 **设置 → Fily Premium** 点击 **输入激活码** 粘贴收据邮件中的 License Key 即可激活。
+  - 换机时可在旧设备的 **设置 → Fily Premium** 点击 **解绑当前设备** 释放激活名额（单个永久码支持最多 5 台设备）。
+  - 购买 14 天内如需退款，请携带购买邮箱或订单号联系 [fily.server.support@gmail.com](mailto:fily.server.support@gmail.com)（详见 [服务条款与退款政策](/terms)）。
 
 ### 3. 相册备份与离线缓存
 - 如无法选择或备份手机照片，请在系统 **设置 → Fily → 照片** 中授予完整照片访问权限。
