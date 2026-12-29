@@ -1,68 +1,70 @@
-# 快速开始
+# Quick Start
 
-Fily 是一款面向个人和家庭的文件管理与备份工具。你可以直接用家里的 Windows 电脑、Mac 或 Linux 主机收集手机照片、整理文件、播放影音，并为重要的文件夹单独设置备份——无需安装专用 NAS 系统、格式化硬盘或配置 RAID。
+Fily is a file manager and backup tool for individuals and families. Use a Windows PC, Mac, or Linux host to collect photos from your phone, organize files, play media, and back up the folders you care about — with no NAS OS, disk reformatting, or RAID required.
 
-## 核心理念：文件留在原处
+## Core idea: keep your files where they are
 
-同一块硬盘上，可能有 2 TB 可以重新下载的电影，也有 20 GB 记录孩子成长的照片。用 Fily，**每个文件夹备份几份、放在哪里、是否加密，都由你决定**。
+Suppose one drive holds 2 TB of movies you can download again and 20 GB of irreplaceable family photos. With Fily, **you choose the number of copies, their locations, and whether to encrypt each one, folder by folder.**
 
-下例中，D 盘和 E 盘位于两块不同的物理硬盘上：
+In this example, drives D and E are on separate physical drives:
 
-| 原文件夹 | 另一块硬盘 | 网盘客户端的本地同步目录 |
+| Original folder | Second drive | Local folder synced by a cloud app |
 | --- | --- | --- |
-| `D:\家庭照片` | `E:\备份\家庭照片`，可直接打开 | `C:\网盘\Fily\家庭照片`，加密 |
-| `D:\工作文档` | `E:\备份\工作文档`，可直接打开 | 不同步 |
-| `D:\电影` | 不备份 | 不同步 |
+| `D:\Family Photos` | `E:\Backups\Family Photos`, readable directly | `C:\Cloud\Fily\Family Photos`, encrypted |
+| `D:\Work` | `E:\Backups\Work`, readable directly | No sync |
+| `D:\Movies` | No backup | No sync |
 
-Fily 直接使用已有的文件夹，无需移动原文件。原件和未加密的副本都保留原来的文件名和目录结构，即使退出 Fily，也能用文件资源管理器或 Finder 直接打开它们。
+Fily works directly with your existing folders. Originals and unencrypted copies keep their names and folder structure, so you can open them in File Explorer or Finder even after quitting Fily.
 
-## 首次启动与创建管理员
+## First launch & administrator setup
 
-1. 前往[下载页](/download)安装对应平台版本（更多部署方式见[安装与部署详解](/guide/installation)）。
-2. **桌面版首次启动**时，Fily 会在 `127.0.0.1` 上随机选择一个空闲端口，并用默认浏览器打开工作空间。如果浏览器无法自动启动，请手动打开弹窗中显示的地址。
-3. **创建管理员账户**：账户保存在数据目录的 `fily.db` 中，创建成功后自动登录。之后同一账户名和密码也用于 **WebDAV 客户端**。
-4. **监听 IP 和端口**：首次创建管理员时页面会填好默认值，保留即可仅在本机使用，以后每次启动都会复用这个地址。
-5. **后台驻留与自启**：关闭浏览器后 Fily 会继续在后台运行。点击菜单栏或系统托盘里的 Fily 图标，可以重新「打开工作空间」，也可以勾选「登录时自动启动」。托盘语言可单独切换。
+1. Go to the [download page](/download) and install Fily for your platform (see [Installation & Deployment](/guide/installation) for Linux and Docker options).
+2. On desktop first launch, Fily picks a free port on `127.0.0.1` and opens the workspace in your default browser. If it fails to open automatically, open the address shown in the dialog.
+3. **Create an administrator account**: stored in `fily.db` inside the data directory. The same credentials are used for **WebDAV clients**.
+4. **Listen IP & port**: keep the defaults for local-only access. Fily reuses this address on subsequent launches.
+5. **Tray & auto-start**: Fily keeps running in the background when you close the browser. Use the menu bar or system tray icon to choose **Open workspace** or enable **Start at login**. Tray language can be switched independently.
 
-## 界面语言
+## Interface language
 
-登录页、首次设置页和工作空间右上角都支持切换**简体中文**和**英文**：
+You can switch between **Simplified Chinese** and **English** on the sign-in screen, initial setup screen, and top-right menu of the workspace:
 
-- 首次访问时按浏览器的语言偏好自动选择支持的语言，未匹配时默认简体中文。
-- 切换无需刷新页面。
-- Web 版把选择保存在浏览器本地存储中，桌面版使用本机 Cookie，以便服务端口变化后仍能记住选择。
+- First visit follows your browser language preference (defaulting to Simplified Chinese).
+- Switching takes effect without reloading.
+- Web uses local storage; desktop uses a local cookie so your preference persists even if the port changes.
 
-## 修改监听地址
+## Change the listen address
 
-除了在首次创建管理员时修改，以后也可以随时进入 **「设置 → 监听地址」**，修改 IP 和端口后点击 **「保存并重启」**。
+Edit the IP and port during administrator setup or later under **Settings → Listen address**, then click **Save and restart**.
 
-- **仅本机使用**：保留 `127.0.0.1`。如果启动时端口被占用或 IP 不可用，Fily 会提示临时本机地址，并保留原设置，方便你登录后修改。
-- **让手机或局域网设备连接**：填写这台电脑的局域网 IP（例如 `192.168.1.20`）。填写 `0.0.0.0` 会监听所有 IPv4 网卡，其他设备仍需用电脑的实际 IP 连接。
-- **安全提示**：请只在可信局域网内使用 HTTP。
+- **For local access**: keep `127.0.0.1`. If the port is busy or the IP is unavailable at startup, Fily shows a temporary local address and preserves your saved settings.
+- **To connect from a phone or LAN**: enter the computer's LAN IP (for example `192.168.1.20`). Using `0.0.0.0` listens on all IPv4 interfaces; other devices still connect via the actual LAN IP.
+- **Security note**: use HTTP only on a trusted local network.
 
-::: tip 地址变更后记得更新客户端
-两种情况下 Fily 都会自动重启监听服务，页面会在服务就绪后自动跳转（若未跳转，点击页面上的地址或从托盘选择「打开工作空间」）。更换 IP 后可能需要重新登录；工作空间和 WebDAV 共用新地址，请同步更新书签和客户端配置。
+::: tip Remember to update clients
+The workspace and WebDAV share the new address, and changing the IP may require signing in again. Update your bookmarks and WebDAV clients accordingly.
 :::
 
-## 5 分钟完成第一份备份
+## Create your first backup in 5 minutes
 
-Fily 把你选来管理的文件夹称为**存储桶**。桌面版里的「服务器目录」就是这台电脑上的本地文件夹。
+Fily calls a folder you manage a **bucket**.
 
-1. 在「存储桶」里点击「新建存储桶」，名称填 `Photos`，在「服务器目录」选择已有的 `D:\家庭照片`。存储桶名称可以和磁盘上的文件夹名不同。
-2. 点击「添加备份地址」，在另一块硬盘上新建并选择空文件夹 `E:\备份\家庭照片`，先不勾选「加密」。
-3. 点击「保存存储桶」。Fily 会自动开始首次同步。在「仪表盘」看到「备份同步完成」后，去 E 盘打开一张照片确认副本可用。
+1. Go to **Buckets → New bucket**. Name it `Photos` and select `D:\Family Photos` under **Server folder**.
+2. Click **Add destination**. Create and select an empty folder on a second physical drive (e.g. `E:\Backups\Family Photos`) and leave **Encrypt** unchecked for now.
+3. Click **Save bucket** to start the first sync. When the **Dashboard** shows **Backup sync complete**, open a photo on drive E to confirm the copy works.
 
-只想管理电影而不备份时，另建一个存储桶，选好电影文件夹，留空备份地址即可。
+To manage movies without backing them up, create another bucket and leave destinations empty.
 
-## 下一步
+## Next steps
 
-- [安装与部署详解](/guide/installation) — Linux 安装脚本参数、`systemd`、Docker / Compose 与硬件转码
-- [文件管理、搜索与查重](/guide/files-and-search) — 上传预览、全局搜索 `Ctrl+K` / `⌘K`、重复文件与相似图片检测
-- [备份与同步](/guide/backup-and-sync) — 调度时间、文件监听、完整哈希与手动快照
-- [加密备份与恢复](/guide/encryption) — 本机加密上传网盘与灾备恢复演练
-- [照片库管理](/guide/photos) — 支持格式、EXIF/城市解析与实况照片识别
-- [本地人脸识别](/guide/face-recognition) — 离线模型、识别流程、人物归类与合并逻辑
-- [影视媒体库](/guide/media) — 电影剧集、BDMV、NFO、外挂字幕与 ArtPlayer 播放
-- [音乐库](/guide/music) — 音频格式、CUE 分轨、LRC 歌词与标签写回
-- [同步手机照片](/guide/phone-webdav) — 通过 WebDAV 轻松同步手机照片到电脑
-- [API、WebDAV 与 S3](/guide/api-and-protocols) — API Token、内置 OpenAPI 文档、WebDAV 与 S3 兼容协议
+- [Installation & Deployment](/guide/installation) — Linux script flags, `systemd`, Docker / Compose, hardware transcoding
+- [Files, Search & Deduplication](/guide/files-and-search) — uploads, previews, `Ctrl+K` / `⌘K` search, duplicates & similar images
+- [Backup & Sync](/guide/backup-and-sync) — schedules, file watching, full hashing, manual snapshots
+- [Encryption & Restore](/guide/encryption) — encrypted cloud backups and recovery drills
+- [Photo Library](/guide/photos) — supported formats, EXIF/city lookup, and Live Photos
+- [Face Recognition](/guide/face-recognition) — offline models, pipeline, clustering, and merging logic
+- [Media Library](/guide/media) — movies, TV shows, BDMV, NFO, subtitles, and ArtPlayer playback
+- [Music Library](/guide/music) — audio formats, CUE sheets, LRC lyrics, and tag write-back
+- [Metadata & Subtitle Providers](/guide/providers) — TMDB, TVMaze, iTunes, MusicBrainz, LRCLIB, Wikimedia, OpenSubtitles, and ASSRT
+- [Sync Phone Photos](/guide/phone-webdav) — easily sync phone photos over WebDAV
+- [WebDAV & S3](/guide/webdav-and-s3) — mount buckets over WebDAV or connect via the S3-compatible server
+- [HTTP / File API](/guide/api) — API tokens, built-in OpenAPI docs, and REST file endpoints

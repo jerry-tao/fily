@@ -19,7 +19,7 @@ function isLocalHost(): boolean {
 }
 
 export function detectLocale(pathname = typeof window !== 'undefined' ? window.location.pathname : '/'): 'zh' | 'en' {
-  return pathname === '/en' || pathname.startsWith('/en/') ? 'en' : 'zh'
+  return pathname === '/cn' || pathname.startsWith('/cn/') ? 'zh' : 'en'
 }
 
 export function captureEvent(event: string, properties: Record<string, unknown> = {}): void {

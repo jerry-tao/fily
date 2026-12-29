@@ -1,55 +1,55 @@
 ---
-title: 隐私政策
-description: Fily 隐私政策：了解 Fily 如何保护您的文件、相册与设备隐私。
+title: Privacy Policy
+description: Fily Privacy Policy — how Fily protects your files, photos, and device privacy.
 ---
 
-# Fily 隐私政策
+# Fily Privacy Policy
 
-**生效日期：2026 年 12 月 29 日**
+**Effective Date: December 29, 2026**
 
-Fily 是一款面向个人与家庭的自托管（Self-Hosted）文件管理、备份与媒体客户端。我们尊重并保护您的隐私：**Fily 开发者不收集、不存储，也不会向任何第三方出售您的个人数据或文件内容。**
+Fily is a self-hosted file management, backup, and media client designed for individuals and families. We respect and protect your privacy: **Fily developers do not collect, store, or sell your personal data or files to any third party.**
 
-## 1. 数据存储与传输
+## 1. Data Storage & Transmission
 
-- **完全自托管**：您在 Fily（包括 iOS、Android、桌面端与 Web 端）中浏览、上传、下载和备份的所有文件、照片、视频与音乐，均**仅在您的设备与您自行部署和控制的 Fily 服务器之间直接传输**。
-- **零云端中转**：Fily 开发者不运营集中式用户数据服务器，也无法访问您的服务器地址、账号凭证、目录结构或媒体内容。
+- **Fully Self-Hosted**: All files, photos, videos, and music you browse, upload, download, or back up through Fily (across iOS, Android, desktop, and web) are **transmitted directly between your device and the Fily server that you host and control**.
+- **No Cloud Relay**: Fily developers do not operate centralized user data servers and have no access to your server URLs, login credentials, folder structures, or media contents.
 
-## 2. 设备权限说明
+## 2. Device Permissions
 
-为实现相应功能，Fily 移动端可能会向您请求以下系统权限，所有权限均仅在您使用对应功能时生效，且可随时在系统设置中关闭：
+Fily mobile apps may request the following system permissions solely to provide the corresponding features. You can revoke any permission at any time in your device settings:
 
-- **照片库读取权限**：仅用于您主动开启「相册备份」功能时，将设备中的照片与视频增量同步到您的私有 Fily 服务器。
-- **照片库写入权限**：仅用于您主动将 Fily 服务器中的照片或视频下载保存到设备相册。
-- **本地网络（Local Network / Bonjour）权限**：仅用于在局域网内自动发现您的 Fily 服务器，以及通过 AirPlay 或 DLNA 将视频与音频投屏到附近设备。
-- **后台音频权限**：用于在锁屏或切换应用时持续播放您私有媒体库中的音频内容。
+- **Photo Library Read Access**: Used only when you enable Photo Backup to incrementally sync photos and videos from your device to your private Fily server.
+- **Photo Library Write Access**: Used only when you explicitly save downloaded photos or videos from your Fily server to your device photo library.
+- **Local Network (Bonjour)**: Used only to discover your Fily server on your local Wi-Fi network and to cast video or audio to nearby devices via AirPlay or DLNA.
+- **Background Audio**: Used to keep playing music or audio from your private library when the screen is locked or while switching apps.
 
-## 3. 本地存储与调试日志
+## 3. Local Storage & Debug Logs
 
-- **凭证与权益缓存**：服务器连接地址、登录会话令牌及 Fily Premium 权益状态仅保存在设备本地存储与系统安全区域（如 iOS Keychain）中，用于维持登录状态及离线启动体验。
-- **调试日志**：应用内的调试日志功能默认关闭。即使您手动开启，日志也仅保存在本地设备，不会自动上传至任何服务器；您可随时清除或自行导出用于问题排查。
+- **Credentials & Entitlements**: Your server address, session tokens, and Fily Premium entitlement state are stored locally on your device and in secure OS storage (such as the iOS Keychain) to keep you signed in and support offline startup.
+- **Debug Logging**: In-app debug logging is disabled by default. If you choose to enable it, logs remain strictly on your local device and are never automatically uploaded. You can clear or export them at your discretion for troubleshooting.
 
-## 4. 应用内购买（Fily Premium）
+## 4. In-App Purchases (Fily Premium)
 
-- 在 iOS 平台上，Fily Premium（包括一次性买断与免费试用）的交易均由 **Apple App Store（StoreKit 2）** 直接处理。
-- Fily 不会收集、接触或保存您的支付方式、银行卡信息或 Apple Account 密码，仅在设备本地验证 Apple 签发的交易记录以解锁相应功能。
+- On iOS, Fily Premium purchases (including the lifetime one-time unlock and free trial) are processed exclusively by **Apple App Store (StoreKit 2)**.
+- Fily never collects, accesses, or stores your payment card details, billing address, or Apple Account password. Transaction verification is performed locally via StoreKit to unlock Premium features.
 
-## 5. 第三方追踪与广告
+## 5. Third-Party Analytics & Advertising
 
-- **Fily 软件本身**（iOS、Android、桌面端、Web 端及服务端）**不包含任何广告 SDK**，也**不接入任何第三方行为分析、用户画像或遥测统计服务**。
-- **Fily 官网与文档站**使用无 Cookie 的匿名访问统计（PostHog，仅内存态运行、不写入 Cookie 或本地存储、不建立个人用户画像、遵循浏览器 Do Not Track 设置），仅用于了解页面访问量、来源渠道与安装包下载分布，以改进文档和产品体验。
+- **Fily software itself** (iOS, Android, desktop, web, and server) contains **no advertising SDKs** and integrates **no third-party analytics, behavioral tracking, or telemetry services**.
+- **The Fily website and documentation site** uses cookieless, anonymous web analytics (PostHog in memory-only mode — no cookies or local storage written, no personal user profiles created, and respects browser Do Not Track settings) solely to understand page traffic, referral sources, and download distribution so we can improve our documentation and product.
 
-## 6. 儿童隐私
+## 6. Children's Privacy
 
-由于 Fily 不收集任何用户的个人信息，我们不会主动收集或处理任何儿童（包括 13 岁以下或适用法律规定年龄以下的未成年人）的个人数据。
+Because Fily does not collect personal data from any users, we do not knowingly collect or process personal information from children under 13 (or the applicable age of digital consent in your jurisdiction).
 
-## 7. 政策更新
+## 7. Changes to This Policy
 
-随着功能迭代，我们可能会不时更新本隐私政策。更新后的版本将发布在本页面并注明新的生效日期。
+We may update this Privacy Policy from time to time as Fily evolves. Any updates will be posted on this page with an updated effective date.
 
-## 8. 联系我们
+## 8. Contact Us
 
-如果您对本隐私政策有任何疑问或建议，请通过以下方式联系我们：
+If you have questions or concerns about this Privacy Policy, please reach out through:
 
-- 支持邮箱：[fily.server.support@gmail.com](mailto:fily.server.support@gmail.com)
-- 技术支持页面：[Fily 技术支持](/support)
-- GitHub Issues：[https://github.com/jerry-tao/fily/issues](https://github.com/jerry-tao/fily/issues)
+- Support Email: [fily.server.support@gmail.com](mailto:fily.server.support@gmail.com)
+- Support Page: [Fily Support](/support)
+- GitHub Issues: [https://github.com/jerry-tao/fily/issues](https://github.com/jerry-tao/fily/issues)

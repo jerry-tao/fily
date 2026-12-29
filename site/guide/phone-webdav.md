@@ -1,41 +1,23 @@
-# 同步手机照片
+# Sync Phone Photos
 
-Fily 内置 WebDAV 服务，使用任意支持 WebDAV 的手机备份应用都可以轻松将手机照片同步到电脑，也可以从其他设备和软件挂载访问你的存储桶。
+Use the **Fily mobile app** (iOS & Android) to back up your phone's photo library directly to your home computer — with incremental deduplication, resumable uploads, and zero cloud relay.
 
-## 推荐的手机备份应用
+<div class="fily-doc-phone">
+  <img src="/mobile/photos-en.webp" alt="Fily mobile app photo library synced with your home server" />
+</div>
 
-- **[Pho](https://pho.tools/zh/)**
-- **[西瓜备份](https://watermelonbackup.com/zh-Hans/)**
+## Set Up with the Fily Mobile App
 
-### 配置步骤
+1. [Change the listen address](/guide/getting-started#change-the-listen-address) to your computer's LAN IP (e.g. `192.168.1.20`) so your phone can reach Fily on the same network.
+2. Install the Fily app on iOS or Android (see the [Download page](/download)) and sign in to your Fily server.
+3. On the **Home** tab, open **Photo Backup**, pick your destination bucket (such as `Photos`), and select the albums you want to sync.
+4. Enable `Photos` under **Settings → Photo sources** so newly synced photos are automatically organized by date, city, and people.
+5. If that bucket has backup destinations configured, Fily will also back up your new phone photos to your secondary drive or encrypted cloud storage on schedule.
 
-1. 先按[修改监听地址](/guide/getting-started#修改监听地址)把 Fily 切换到这台电脑的局域网 IP（例如 `192.168.1.20`）。
-2. 在手机备份应用中配置 WebDAV（参数见下方）。
-3. 将手机照片上传到 `Photos` 存储桶对应的目录（例如 `/webdav/Photos/Phone/`）。
-4. 在 Fily 的 **「设置 → 照片来源」** 勾选 `Photos` 并点击 **「确认并扫描」**，即可在「照片」中按日期和城市浏览。
-5. 如果该存储桶绑定了备份地址，Fily 会按计划自动备份新照片。
-
-## WebDAV 连接参数
-
-- **认证方式**：选择 **Basic（基本认证）**。
-- **用户名和密码**：与 Fily 登录的管理员账户名和密码相同。
-- **地址格式**：`http://主机:端口/webdav/存储桶名称/子目录/`
-
-在本机使用时，复制浏览器地址栏中从 `http://` 到端口号的部分，再加上 `/webdav/`。以下示例假设监听端口为 `51342`：
-
-| 要访问的位置 | WebDAV 地址 |
-| --- | --- |
-| 所有存储桶 | `http://127.0.0.1:51342/webdav/` |
-| `Photos` 存储桶 | `http://127.0.0.1:51342/webdav/Photos/` |
-| `Photos` 下的 `Phone` 文件夹 | `http://127.0.0.1:51342/webdav/Photos/Phone/` |
-
-如果客户端要求分开填写「服务器」和「路径」：
-
-- **服务器**：`http://127.0.0.1:51342`（手机访问时改为局域网 IP，如 `http://192.168.1.20:51342`）
-- **路径**：`/webdav/Photos/Phone/`
-
-其中 `Photos` 是你在 Fily 中设置的存储桶名称，对应电脑上的原文件夹（如 `D:\家庭照片`）。
-
-::: warning 注意
-通过 WebDAV 修改或删除文件会**直接修改或删除磁盘上的原件**。请只在可信局域网内使用 HTTP。
+::: tip Free vs. Fily Premium
+Manual photo uploads and full photo library browsing are free in the Fily mobile app. Automatic background camera-roll backup is part of [Fily Premium](/pricing) (one-time Lifetime unlock with a free trial).
 :::
+
+## Or Use Other Software with WebDAV / S3
+
+Or you could use other third-party backup apps and sync tools over Fily's built-in WebDAV or S3-compatible protocols — see [WebDAV & S3](/guide/webdav-and-s3) for connection settings and examples.

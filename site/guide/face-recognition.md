@@ -1,68 +1,63 @@
-# 本地人脸识别
+# Face Recognition
 
-桌面版和 Linux 便携包内置了完全离线运行的本地人物识别模型（**YuNet + SFace**，基于 OpenCV 4.10.0 / GoCV 0.39.0，合计约 39 MB）。所有检测、特征提取和归类都在本机 CPU 上完成，无需联网，也不会上传任何照片。
+Desktop and portable Linux builds bundle offline **YuNet + SFace** face recognition models (~39 MB total, powered by OpenCV 4.10.0 / GoCV 0.39.0). Detection, feature extraction, and clustering run locally on CPU — no photos ever leave your machine.
 
-## 开启识别
+## Enable Recognition
 
-1. 先在 **「设置 → 照片来源」** 中勾选并扫描至少一个存储桶（见[照片库管理](/guide/photos)）。
-2. 进入 **「设置 → 人脸识别」**，点击 **「启用识别」**。
-3. 后台会按需启动识别任务，可以在仪表盘 **「后台任务」** 中查看处理进度。
+1. Enable and scan at least one bucket in **Settings → Photo sources** (see [Photo Library](/guide/photos)).
+2. Open **Settings → Face recognition** and click **Enable recognition**.
+3. Track progress in **Background tasks** on the Dashboard.
 
-## 内置模型与校验
+## Bundled Models & Integrity Checks
 
-首次扫描时，Fily 会自动将内置模型释放到数据目录的 `models/face/`。每次启动识别进程时都会校验 SHA-256，复用完整文件，并在缺失或损坏时自动从程序内恢复：
+On first scan, Fily extracts the bundled models to `models/face/` inside the data directory and verifies their SHA-256 on startup (restoring automatically if missing or corrupted):
 
-| 模型文件 | 用途 | 许可证 | SHA-256 |
+| Model File | Purpose | License | SHA-256 |
 | --- | --- | --- | --- |
-| `face_detection_yunet_2023mar.onnx` | 人脸检测（YuNet） | MIT | `8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4` |
-| `face_recognition_sface_2021dec.onnx` | 特征提取（SFace） | Apache 2.0 | `0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79` |
+| `face_detection_yunet_2023mar.onnx` | Face detection (YuNet) | MIT | `8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4` |
+| `face_recognition_sface_2021dec.onnx` | Feature extraction (SFace) | Apache 2.0 | `0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79` |
 
-## 识别流水线是怎么工作的
+## How the Recognition Pipeline Works
 
-1. **独立子进程与资源控制**：后台通过 `face-worker` 子进程在 CPU 上运行推理，并将 OpenCV 线程数限制为 `2`，尽量不影响日常使用。
-2. **内容完整性校验**：解码前使用 `xxh3` 核对照片摘要；如果发现文件内容已变化，会跳过该照片并等待重新索引。
-3. **图像解码与方向矫正**：
-   - 先用 OpenCV 直接解码常规图片；
-   - 遇到 HEIC 等 OpenCV 不直接支持的格式时，回退调用 `libvips`（`vips autorot`）按 EXIF 方向旋转一次后再识别，确保人脸框坐标与显示方向一致；
-   - RAW / DNG 走专门的解码回退流程。
-4. **人脸检测与特征提取**：
-   - YuNet 默认使用置信度阈值 `0.85`、NMS 阈值 `0.3` 检测人脸位置和关键点；
-   - SFace 提取归一化人脸特征向量，并生成 `112px` 人脸头像缩略图。
+1. **Isolated worker process**: inference runs on CPU in a `face-worker` subprocess with OpenCV capped at `2` threads to keep the system responsive.
+2. **Content check**: verifies the photo's `xxh3` checksum before decoding; changed files are deferred until re-indexed.
+3. **Decoding & orientation**:
+   - Standard formats decode directly via OpenCV.
+   - Formats outside OpenCV's codecs (such as HEIC) fall back to `libvips` (`vips autorot`) to apply EXIF orientation once so face coordinates match display orientation.
+   - RAW / DNG files use a dedicated fallback path.
+4. **Detection & embeddings**:
+   - YuNet runs with score threshold `0.85` and NMS threshold `0.3` to locate faces and landmarks.
+   - SFace extracts normalized face embeddings and saves `112px` avatar thumbnails.
 
-## 人物归类、命名与合并逻辑
+## Clustering, Naming & Merging Logic
 
-### 分组与「待命名」门槛
+### Thresholds & review queues
 
-- **已命名人物**：「照片 → 人物」默认展示已命名人物，点击进入个人相册，点击照片可展开原图。
-- **待命名**：默认累计 **5 张**内容不同的可见照片后，该分组才会出现在「待命名」入口。在设置中修改张数阈值后，会立即重新计算待命名名单。
-- **待归类**：低质量、尺寸/分数偏低，或与多个不同人物得分接近的人脸，会保留在「待归类」中等待手动指定人物。
+- **Named people**: **Photos → People** displays named people by default; click a person to browse their album.
+- **To name**: a cluster appears after **5 distinct visible photos** by default. Changing the threshold recomputes the list immediately.
+- **To assign**: low-quality detections or ambiguous close matches stay in **To assign** for manual review.
 
-### 代表脸选取
+### Representative face selection
 
-首次归类时，每个分组优先从**不同照片**中挑选最多 **3 张代表脸**：
+During initial clustering, each group picks up to **3 representative faces** from distinct photos based on detection score, face size, head yaw/pose estimated from eye/nose landmarks, and embedding diversity.
 
-- 先筛选检测分数和尺寸达标的人脸；
-- 再结合眼鼻位置估计的转头方向和人脸特征差异挑选最具代表性的样本；
-- 旧样本缺少朝向信息时，仍会按特征差异选取。
+### Merge suggestions
 
-### 智能合并建议
+- The Photos view highlights suggested merges for review.
+- Compare 2–3 representative photos per group and choose **Confirm merge** or **Different people**.
+- Marking two groups as **Different people** persists the exclusion so they are not suggested again.
 
-- 照片页会自动提醒待确认的合并建议。
-- 点开建议可核对每组 2–3 张代表照片，选择 **「确认并入」** 或 **「不同人物」**。
-- 标记为「不同人物」后，系统会记住这次人工排除关系，后续不再重复推荐合并。
+### Manual merging
 
-### 手动合并
+- Manual merges retain samples from both original groups so future matches to either group flow into the merged person.
+- Only eligible, non-review samples from active photo sources are used for matching. Multiple original groups matching the same person count as a single candidate.
 
-- 手动合并人物会**保留两边已有的人脸样本**。
-- 此后新照片只要匹配到任一原分组，都会归入合并后的人物（例如把 `#37`、`#44` 合入 `#7` 后，匹配到原 `#44` 的新照片会出现在 `#7` 下）。
-- 识别只使用当前来源中质量合格且无需复核的样本；多个原分组同时匹配同一人物时只算一个候选人。
+## Pause, Retries & Data Backup
 
-## 暂停、失败重试与数据备份
-
-- **暂停与恢复**：点击暂停会在当前照片完成后生效；恢复后会继续处理积压照片。
-- **失败重试**：失败的照片会间隔自动重试；仍然失败可在 **「设置 → 人脸识别」** 查看原因并手动重试。
-- **数据存储与清理**：
-  - 人物姓名、稳定 ID、人脸框、模型版本、归一化向量、`112px` 头像和人工排除关系保存在 `fily.db` 中；
-  - 启用开关和待命名张数阈值保存在 `settings.db` 中。
-  - 取消某个照片来源会隐藏其样本；删除照片会清理对应的特征和头像。
-  - **备份提示**：要保留人物整理结果，请连同数据目录的 **`fily.db`** 和 **`settings.db`** 一起备份。
+- **Pause & resume**: pausing takes effect after the current photo completes; resuming picks up the backlog.
+- **Failed photos**: retry automatically with backoff and can be inspected/retried in **Settings → Face recognition**.
+- **Storage**:
+  - People names, stable IDs, bounding boxes, normalized embeddings, `112px` avatars, and exclusions live in `fily.db`.
+  - Enable toggle and threshold settings live in `settings.db`.
+  - Removing a photo source hides its samples; deleting a photo clears its embeddings and avatars.
+  - Back up both **`fily.db`** and **`settings.db`** to preserve your people library.

@@ -1,42 +1,42 @@
-# 照片库管理
+# Photo Library
 
-Fily 的照片来源与备份地址相互独立。你可以从任意已有的存储桶中选择要纳入照片库的文件夹，按日期、城市和人物浏览照片与视频。
+Photo sources are independent of backup destinations. Choose any existing buckets to include in your photo library and browse by date, city, or people.
 
-## 配置照片来源
+## Configure Photo Sources
 
-在 **「设置 → 照片来源」** 中，可以一次勾选多个存储桶：
+In **Settings → Photo sources**, you can select multiple buckets at once:
 
-1. 勾选需要作为照片库的存储桶。
-2. 核对待添加和待移除的来源列表。
-3. 点击 **「确认并扫描」** 后才会保存并在后台开始扫描；仅取消勾选时点击 **「确认移除」** 生效；点击「取消」会放弃未保存的更改。
+1. Check the buckets to include in your photo library.
+2. Review additions and removals.
+3. Click **Confirm and scan** to save and scan in the background (or **Confirm removal** when only unchecking; **Cancel** discards changes).
 
-> 移除照片来源只会隐藏该来源的内容，**保留磁盘原件**。
+> Removing a photo source hides its content while keeping originals on disk.
 
-## 支持的格式
+## Supported Formats
 
-| 类别 | 支持的扩展名（不区分大小写） |
+| Category | Supported Extensions (case-insensitive) |
 | --- | --- |
-| **常规图片** | `.jpg`、`.jpeg`、`.png`、`.heic`、`.webp`、`.gif`、`.tiff` |
-| **相机 RAW / DNG** | `.dng`、`.arw`、`.cr2`、`.cr3`、`.nef`、`.nrw`、`.raf`、`.rw2`、`.orf`、`.pef`、`.srw` |
-| **视频与伴随文件** | `.mp4`、`.mov`、`.lrv` |
+| **Standard images** | `.jpg`, `.jpeg`, `.png`, `.heic`, `.webp`, `.gif`, `.tiff` |
+| **Camera RAW / DNG** | `.dng`, `.arw`, `.cr2`, `.cr3`, `.nef`, `.nrw`, `.raf`, `.rw2`, `.orf`, `.pef`, `.srw` |
+| **Videos & companions** | `.mp4`, `.mov`, `.lrv` |
 
-系统会自动忽略以下缩略图/缓存后缀：`.live.jpg`、`.thumbnail.jpg`、`.quarter.jpg`。
+Generated cache suffixes (`.live.jpg`, `.thumbnail.jpg`, `.quarter.jpg`) are ignored automatically.
 
-## 照片与元数据是怎么识别的
+## How Photos & Metadata Are Recognized
 
-- **EXIF 与拍摄信息**：
-  - `JPEG`、`PNG`、`WebP` 直接从文件头/容器流式读取 EXIF，避免把大图整张读入内存。
-  - `TIFF` 与相机 `RAW` / `DNG` 使用专门的元数据解析器。
-  - 其他格式回退到 `libvips` 或有界窗口扫描。
-  - `GIF` 不提取 EXIF。
-  - 提取字段包括：拍摄时间、设备制造商/型号、镜头制造商/型号、分辨率、方向、曝光时间、曝光程序、光圈、ISO、焦距（含 35mm 等效焦距）和 GPS 坐标。
-- **城市与地点**：若存在 GPS 坐标，Fily 使用内置离线逆地理编码库（`rgeo`）解析城市名称，在「照片」页按**日期**或**城市**浏览。
-- **RAW / DNG 预览**：优先读取文件内嵌的预览图；只有缺失可用内嵌预览时，才回退调用 `dcraw_emu` 解码生成预览。
-- **实况照片（Live Photo）**：自动配对同目录、同名的 `.heic` + `.mov`（或 `.MOV`），按需提取并缓存 `.live.mp4` 播放片段。
-- **LRV 伴随视频**：自动识别同目录、同名的 `.lrv`/`.LRV` 低清伴随文件（包括 GoPro 的 `GLxxxx.lrv` ↔ `GXxxxx.mp4` / `GHxxxx.mp4` 命名规则）并与主视频关联。
-- **自动复查**：照片在服务启动时和每天 `00:00` 各自复查；桶索引发现变更后也会更新对应来源，文件和来源状态都没变化时不会触发额外扫描。
+- **EXIF extraction**:
+  - `JPEG`, `PNG`, and `WebP` are read from headers/containers via streaming reads so large files are never loaded into memory in full.
+  - `TIFF` and camera `RAW`/`DNG` use dedicated metadata parsing.
+  - Other formats fall back to `libvips` or bounded window scanning.
+  - `GIF` does not extract EXIF.
+  - Extracted fields include capture time, camera/lens make and model, dimensions, orientation, exposure time, exposure program, aperture, ISO, focal length (including 35mm equivalent), and GPS coordinates.
+- **City lookup**: GPS coordinates are resolved offline using `rgeo` so you can browse by **date** or **city**.
+- **RAW / DNG previews**: Fily prefers embedded preview images and falls back to `dcraw_emu` only when no usable embedded preview exists.
+- **Live Photos**: pairs matching `.heic` + `.mov` (or `.MOV`) files in the same folder and caches `.live.mp4` clips on demand.
+- **LRV companion videos**: pairs same-name `.lrv`/`.LRV` proxy files (including GoPro `GLxxxx.lrv` ↔ `GXxxxx.mp4` / `GHxxxx.mp4`) with their main video.
+- **Automatic recheck**: rechecks on startup and daily at `00:00`, as well as after bucket index changes when files actually changed.
 
-## 相关功能
+## Related Guides
 
-- 想把手机拍的照片自动传进电脑？查看 [同步手机照片](/guide/phone-webdav)。
-- 想按人物自动归类照片？查看 [本地人脸识别](/guide/face-recognition)。
+- Want to auto-upload phone photos to your computer? See [Sync Phone Photos](/guide/phone-webdav).
+- Want to group photos by people locally? See [Face Recognition](/guide/face-recognition).

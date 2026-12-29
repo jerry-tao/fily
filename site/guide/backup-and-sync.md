@@ -1,52 +1,51 @@
-# 备份与同步
+# Backup & Sync
 
-Fily 支持为一个存储桶绑定**多个备份地址**，每个地址都可以独立选择**明文备份**或**加密备份**。
+Each bucket can have **multiple backup destinations**, and each destination can independently be **plain (unencrypted)** or **encrypted**.
 
-## 备份目录要求
+## Destination Requirements
 
-- 每个备份地址必须使用**独立目录**，不能与原文件夹或其他备份目录重叠、相互包含。
-- 首次**明文备份**必须选择空目录。
-- 已有备份目录里的 `.sync/` 保存索引等信息，请**保留不要删除**。
-- 需要更改某个备份地址的加密方式时，请换用一个**新的空目录**。
-- 移除备份地址会停止向该目录同步，磁盘上的已有副本会保留。
+- Each destination must be a **separate folder** that does not overlap or contain the source or another destination.
+- A first-time **plain backup** must use an empty folder.
+- Keep the `.sync/` directory inside every backup destination — it stores the backup index.
+- When changing encryption mode for a destination, pick a **new empty folder**.
+- Removing a destination stops future syncs while keeping existing copies on disk.
 
-## 明文备份的工作方式
+## How Plain Backups Work
 
-未加密的备份会保留原始文件名和目录结构，退出 Fily 也能直接用文件资源管理器或 Finder 打开：
+Plain backups preserve original filenames and folder structures so you can browse them directly in Explorer or Finder:
 
-1. **暂存与校验**：同步会先在目标盘暂存本轮新增和变更的文件，确认复制完整后再替换旧副本。请为本轮变更预留足够空间。
-2. **保留额外文件**：目标目录中未列入备份清单的额外文件会被保留。
-3. **特殊文件**：符号链接和其他特殊文件会跳过并记录警告。
-4. **校验策略**：
-   - 旧备份首次同步时会读取已有副本进行校验，耗时可能较长。
-   - 此后默认核对目标文件的大小和修改时间，发现异常时再校验或重建。
-   - 若需要每次逐份读取并校验目标内容，可在 CLI 配置对应的目标里设置 `"verify": true`。
+1. **Stage & verify**: new and modified files are staged and verified before replacing old copies. Reserve enough free space for each batch.
+2. **Extra files preserved**: files not listed in the backup manifest are kept.
+3. **Special files**: symbolic links and special files are skipped with warnings.
+4. **Verification mode**:
+   - First sync on a legacy backup reads existing copies to verify them (may take longer).
+   - Subsequent syncs check size and modified time, re-verifying or rebuilding on mismatch.
+   - To verify full contents on every run, set `"verify": true` on the target in the CLI config.
 
-## 定时调度与实时监听
+## Schedules & Real-Time File Watching
 
-在 **「设置 → 任务调度」** 中可以分别配置「文件索引」和「备份同步」的运行时间：
+Under **Settings → Task schedules**, configure **File indexing** and **Backup sync** independently:
 
-- 两者默认每天 `00:00` 运行。只有已绑定备份目标的存储桶会执行同步。
-- 升级时，旧版的每小时整点索引会一次性调整为每天 `00:00`（其他自定义时间保留），你也可以随时手动改回每小时整点。
-- 若电脑夜间关机，可调整到白天方便的时间，或在接好移动硬盘后手动点击 **「立即备份」**。同步期间请保持 Fily 运行。
-- **实时文件监听**：Windows 和 macOS 会实时监听存储桶目录，合并变更并更新相应路径；定时全量索引则用来补上停机或网络共享漏报的改动。
-  - 监听正常时不再每 30 秒轮询读取桶标记；断线后逐步延长重试间隔，重连后自动补扫。
-  - 文件仍在复制写入时，索引会延后收录；备份也会独立检查源文件，自动同步遇到持续写入会在 **30 秒后重试**。
-  - macOS 上长时间暂停的外部写入可能看起来已完成；若需严格控制入库时机，可先在桶外同一卷写完文件，再移入存储桶。
+- Both default to `00:00` daily. Only buckets with backup destinations are synced.
+- If your computer is off overnight, adjust the schedule or click **Back up** after connecting your external drive. Keep Fily running during syncs.
+- **File watching**: Windows and macOS watch bucket directories in real time and coalesce updates; scheduled full scans catch anything missed while offline or on network shares.
+  - While watching is healthy, Fily avoids polling bucket markers every 30 seconds; on disconnect, retries back off and rescan on reconnect.
+  - Active writes defer indexing; automatic sync retries in **30 seconds** if a source file is still being written.
+  - On macOS, long-paused external writes may appear complete; for strict publish timing, finish writing on the same volume outside the bucket and move the file in.
 
-## 完整哈希计算开关
+## Full Hash Option
 
-在 **「设置 → 任务调度 → 存储桶文件索引」** 中，「计算所有文件的完整哈希」**默认关闭**：
+In **Settings → Task schedules → Bucket file indexing**, **Compute full hash for all files** is **off by default**:
 
-- 关闭时：索引只记录元数据，查重时按大小筛选、大文件先抽样；**备份任务仍会按需计算源文件的完整哈希（包括加密备份）**。
-- 开启后：下次索引会补齐缺少的哈希，大小和修改时间均未变的文件会直接复用已有结果。
+- When off: indexing records metadata only; deduplication filters by size first, and **backups still compute full source hashes on demand (including encrypted backups)**.
+- When on: the next index fills missing hashes while reusing results for unchanged files.
 
-## 镜像同步与手动快照
+## Mirror Sync & Manual Snapshots
 
-::: warning 默认同步只保留最新状态
-在默认自动同步模式下，如果删除了原文件夹中的照片，**下次同步也会从备份目录中移除它**。
+::: warning Default sync mirrors the latest state
+If you delete a photo from the source folder, the next scheduled sync also removes it from the backup destination.
 :::
 
-批量整理或删除文件前，建议先在[密钥管理](/guide/encryption#密钥管理)中配置全局密钥，然后到存储桶列表点击 **「创建手动快照」**，填写目标目录即可创建独立的加密快照。手动快照会单独保留整理前的文件状态，后续自动同步不会改动它。
+Before a big cleanup, configure a global key in [Key management](/guide/encryption#key-management) and choose **Create manual snapshot** on the bucket to keep an independent encrypted snapshot untouched by scheduled syncs.
 
-手动快照与自动加密备份共用服务器设置库中的全局密钥 `Sync.key`，密钥由服务器在任务开始时读取。
+Manual snapshots and scheduled encrypted backups share the global `Sync.key` stored in the server settings database.

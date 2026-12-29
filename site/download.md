@@ -1,32 +1,32 @@
-# 下载 Fily
+# Download Fily
 
-<VersionBadge locale="zh" />
+<VersionBadge locale="en" />
 
-选择对应平台的最新稳定版安装包。其他版本和 `SHA256SUMS` 校验文件见 [GitHub Releases](https://github.com/jerry-tao/fily/releases)。
+Download the latest stable installer for your platform. See [GitHub Releases](https://github.com/jerry-tao/fily/releases) for other versions and `SHA256SUMS`.
 
-<QuickDownload locale="zh" />
+<QuickDownload locale="en" />
 
-::: tip 首次运行提示
-Windows 安装包尚未签名，macOS 应用未经 Apple 公证，系统可能会提示无法验证开发者。只需下载对应平台的一个文件即可安装。
+::: tip First launch note
+Windows may warn that the installer is unsigned. Apple hasn't notarized the macOS app, so macOS may also warn that it cannot verify the developer. You only need the installer for your platform.
 :::
 
-## Linux 与 Docker 部署
+## Linux & Docker
 
-### 方式一：安装脚本（推荐）
+### Option 1: Install script (recommended)
 
-自动识别架构、下载并校验最新 Linux 便携包，并直接从上游 Jellyfin FFmpeg 拉取 `ffmpeg` 和 `ffprobe`：
+Automatically detects your architecture, downloads and verifies the portable Linux archive, and fetches `ffmpeg` and `ffprobe` from upstream Jellyfin FFmpeg releases:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/jerry-tao/fily/main/packaging/linux/install.sh | bash
 ```
 
-如需同时注册并启动 `systemd` 服务，可传 `--systemd`：
+Pass `--systemd` to register and start a systemd service:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/jerry-tao/fily/main/packaging/linux/install.sh | bash -s -- --systemd --listen 0.0.0.0:8000
 ```
 
-### 方式二：Docker 快速启动
+### Option 2: Docker quick start
 
 ```sh
 docker run -d --name fily \
@@ -36,4 +36,4 @@ docker run -d --name fily \
   ghcr.io/jerry-tao/fily:latest
 ```
 
-启动后在浏览器打开 `http://127.0.0.1:8000/` 创建管理员账户。
+Open `http://127.0.0.1:8000/` in your browser to create the administrator account.

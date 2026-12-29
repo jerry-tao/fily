@@ -46,15 +46,14 @@ export default defineConfig({
   },
   locales: {
     root: {
-      label: '简体中文',
-      lang: 'zh-CN',
-      description: '文件留在原处，重要的多存几份。面向个人和家庭的文件管理与备份工具。',
+      label: 'English',
+      lang: 'en-US',
+      description: 'Organize files, sync and encrypt backups, back up photos, and play movies, TV shows, and music on the computer you already own.',
       themeConfig: {
         nav: [
-          { text: '下载', link: '/download' },
-          { text: '使用指南', link: '/guide/getting-started' },
-          { text: '备份与加密', link: '/guide/backup-and-sync' },
-          { text: '常见问题', link: '/guide/faq' },
+          { text: 'Download', link: '/download' },
+          { text: 'Guide', link: '/guide/getting-started' },
+          { text: 'FAQ', link: '/guide/faq' },
           {
             text: releaseLabel,
             link: releaseUrl,
@@ -63,39 +62,126 @@ export default defineConfig({
         sidebar: {
           '/guide/': [
             {
-              text: '入门',
+              text: 'Getting Started',
               items: [
-                { text: '快速开始', link: '/guide/getting-started' },
-                { text: '安装与部署详解', link: '/guide/installation' },
+                { text: 'Quick Start', link: '/guide/getting-started' },
+                { text: 'Installation & Deployment', link: '/guide/installation' },
               ],
             },
             {
-              text: '核心功能',
+              text: 'Files & Backup',
               items: [
-                { text: '文件管理、搜索与查重', link: '/guide/files-and-search' },
-                { text: '备份与同步', link: '/guide/backup-and-sync' },
-                { text: '加密备份与恢复', link: '/guide/encryption' },
-                { text: '影视媒体库', link: '/guide/media' },
-                { text: '音乐库', link: '/guide/music' },
-                { text: 'API、WebDAV 与 S3', link: '/guide/api-and-protocols' },
+                { text: 'Files, Search & Deduplication', link: '/guide/files-and-search' },
+                { text: 'Backup & Sync', link: '/guide/backup-and-sync' },
+                { text: 'Encryption & Restore', link: '/guide/encryption' },
+              ],
+            },
+            {
+              text: 'Photos',
+              items: [
+                { text: 'Photo Library', link: '/guide/photos' },
+                { text: 'Sync Phone Photos', link: '/guide/phone-webdav' },
+                { text: 'Face Recognition', link: '/guide/face-recognition' },
+              ],
+            },
+            {
+              text: 'Media & Music',
+              items: [
+                { text: 'Media Library', link: '/guide/media' },
+                { text: 'Music Library', link: '/guide/music' },
+                { text: 'Metadata & Subtitle Providers', link: '/guide/providers' },
+              ],
+            },
+            {
+              text: 'Protocols & API',
+              items: [
+                { text: 'WebDAV & S3', link: '/guide/webdav-and-s3' },
+                { text: 'HTTP / File API', link: '/guide/api' },
+              ],
+            },
+            {
+              text: 'Operations & Reference',
+              items: [
+                { text: 'Audit Log', link: '/guide/audit-log' },
+                { text: 'FAQ & License', link: '/guide/faq' },
+                { text: 'Pricing', link: '/pricing' },
+                { text: 'Support', link: '/support' },
+                { text: 'Terms & Refund Policy', link: '/terms' },
+                { text: 'Privacy Policy', link: '/privacy' },
+              ],
+            },
+          ],
+        },
+        footer: {
+          message: 'Released under the Apache License 2.0 · <a href="/pricing">Pricing</a> · <a href="/terms">Terms & Refunds</a> · <a href="/privacy">Privacy Policy</a> · <a href="/support">Support</a>',
+          copyright: 'Copyright © Fily Contributors',
+        },
+      },
+    },
+    cn: {
+      label: '简体中文',
+      lang: 'zh-CN',
+      link: '/cn/',
+      description: '把家里的电脑用作私人数字中心：整理文件、同步与加密备份、管理照片，以及播放电影、剧集和音乐。直接使用已有硬盘和文件夹。',
+      themeConfig: {
+        nav: [
+          { text: '下载', link: '/cn/download' },
+          { text: '使用指南', link: '/cn/guide/getting-started' },
+          { text: '常见问题', link: '/cn/guide/faq' },
+          {
+            text: releaseLabel,
+            link: releaseUrl,
+          },
+        ],
+        sidebar: {
+          '/cn/guide/': [
+            {
+              text: '入门',
+              items: [
+                { text: '快速开始', link: '/cn/guide/getting-started' },
+                { text: '安装与部署详解', link: '/cn/guide/installation' },
+              ],
+            },
+            {
+              text: '文件与备份',
+              items: [
+                { text: '文件管理、搜索与查重', link: '/cn/guide/files-and-search' },
+                { text: '备份与同步', link: '/cn/guide/backup-and-sync' },
+                { text: '加密备份与恢复', link: '/cn/guide/encryption' },
               ],
             },
             {
               text: '照片',
               items: [
-                { text: '照片库管理', link: '/guide/photos' },
-                { text: '同步手机照片', link: '/guide/phone-webdav' },
-                { text: '本地人脸识别', link: '/guide/face-recognition' },
+                { text: '照片库管理', link: '/cn/guide/photos' },
+                { text: '同步手机照片', link: '/cn/guide/phone-webdav' },
+                { text: '本地人脸识别', link: '/cn/guide/face-recognition' },
+              ],
+            },
+            {
+              text: '影视与音乐',
+              items: [
+                { text: '影视媒体库', link: '/cn/guide/media' },
+                { text: '音乐库', link: '/cn/guide/music' },
+                { text: '元数据与字幕 Provider', link: '/cn/guide/providers' },
+              ],
+            },
+            {
+              text: '协议与 API',
+              items: [
+                { text: 'WebDAV 与 S3', link: '/cn/guide/webdav-and-s3' },
+                { text: 'HTTP / File API', link: '/cn/guide/api' },
               ],
             },
             {
               text: '运维与参考',
               items: [
-                { text: '后台任务、通知与审计日志', link: '/guide/tasks-and-audit' },
-                { text: '常见问题与许可', link: '/guide/faq' },
-                { text: '技术支持', link: '/support' },
-                { text: '服务条款与退款政策', link: '/terms' },
-                { text: '隐私政策', link: '/privacy' },
+                { text: '审计日志', link: '/cn/guide/audit-log' },
+                { text: '常见问题与许可', link: '/cn/guide/faq' },
+                { text: '定价', link: '/cn/pricing' },
+                { text: '技术支持', link: '/cn/support' },
+                { text: '服务条款与退款政策', link: '/cn/terms' },
+                { text: '隐私政策', link: '/cn/privacy' },
               ],
             },
           ],
@@ -112,69 +198,7 @@ export default defineConfig({
           text: '最后更新',
         },
         footer: {
-          message: '基于 Apache License 2.0 开源 · <a href="/terms">服务条款与退款</a> · <a href="/privacy">隐私政策</a> · <a href="/support">技术支持</a>',
-          copyright: 'Copyright © Fily Contributors',
-        },
-      },
-    },
-    en: {
-      label: 'English',
-      lang: 'en-US',
-      link: '/en/',
-      description: 'Keep your files where they are. Make extra copies of what matters.',
-      themeConfig: {
-        nav: [
-          { text: 'Download', link: '/en/download' },
-          { text: 'Guide', link: '/en/guide/getting-started' },
-          { text: 'Backup & Crypto', link: '/en/guide/backup-and-sync' },
-          { text: 'FAQ', link: '/en/guide/faq' },
-          {
-            text: releaseLabel,
-            link: releaseUrl,
-          },
-        ],
-        sidebar: {
-          '/en/guide/': [
-            {
-              text: 'Getting Started',
-              items: [
-                { text: 'Quick Start', link: '/en/guide/getting-started' },
-                { text: 'Installation & Deployment', link: '/en/guide/installation' },
-              ],
-            },
-            {
-              text: 'Core Features',
-              items: [
-                { text: 'Files, Search & Deduplication', link: '/en/guide/files-and-search' },
-                { text: 'Backup & Sync', link: '/en/guide/backup-and-sync' },
-                { text: 'Encryption & Restore', link: '/en/guide/encryption' },
-                { text: 'Media Library', link: '/en/guide/media' },
-                { text: 'Music Library', link: '/en/guide/music' },
-                { text: 'API, WebDAV & S3', link: '/en/guide/api-and-protocols' },
-              ],
-            },
-            {
-              text: 'Photos',
-              items: [
-                { text: 'Photo Library', link: '/en/guide/photos' },
-                { text: 'Sync Phone Photos', link: '/en/guide/phone-webdav' },
-                { text: 'Face Recognition', link: '/en/guide/face-recognition' },
-              ],
-            },
-            {
-              text: 'Operations & Reference',
-              items: [
-                { text: 'Tasks, Notifications & Audit Log', link: '/en/guide/tasks-and-audit' },
-                { text: 'FAQ & License', link: '/en/guide/faq' },
-                { text: 'Support', link: '/en/support' },
-                { text: 'Terms & Refund Policy', link: '/en/terms' },
-                { text: 'Privacy Policy', link: '/en/privacy' },
-              ],
-            },
-          ],
-        },
-        footer: {
-          message: 'Released under the Apache License 2.0 · <a href="/en/terms">Terms & Refunds</a> · <a href="/en/privacy">Privacy Policy</a> · <a href="/en/support">Support</a>',
+          message: '基于 Apache License 2.0 开源 · <a href="/cn/pricing">定价</a> · <a href="/cn/terms">服务条款与退款</a> · <a href="/cn/privacy">隐私政策</a> · <a href="/cn/support">技术支持</a>',
           copyright: 'Copyright © Fily Contributors',
         },
       },
