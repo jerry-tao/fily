@@ -54,6 +54,7 @@ func TestScheduledBucketRefreshesLibrariesOnlyOnChange(t *testing.T) {
 	s := &Service{db: store, fs: fs.NewFS(store), buckets: map[int]*bucketWorker{b.ID: w}}
 	s.media, err = media.New(root, store, nil)
 	require.NoError(t, err)
+	s.media.SetAutoScrape(false, "")
 	t.Cleanup(func() { require.NoError(t, s.media.Close()) })
 	_, err = s.media.Add(media.Source{Kind: "movie", BucketID: b.ID})
 	require.NoError(t, err)

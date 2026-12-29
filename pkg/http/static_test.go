@@ -47,6 +47,10 @@ func requestStatic(handler http.Handler, target, accept string) *httptest.Respon
 
 func TestStaticSiteServesDeepPagePaths(t *testing.T) {
 	handler := StaticSiteFS(testStaticFS(t))
+	root := requestStatic(handler, "/", "")
+	if root.Code != http.StatusOK || root.Body.String() != "root" {
+		t.Fatalf("expected root index without Accept header, got %d %q", root.Code, root.Body.String())
+	}
 	recorder := requestStatic(handler, "/files/42/notes/sub", "text/html")
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d", recorder.Code)

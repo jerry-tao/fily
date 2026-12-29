@@ -74,13 +74,20 @@ func isStaticFile(fsys iofs.FS, name string) bool {
 
 func findStaticFile(fsys iofs.FS, name string) string {
 	rel := staticRelative(name)
-	info, err := iofs.Stat(fsys, rel)
+	statPath := rel
+	if statPath == "" {
+		statPath = "."
+	}
+	info, err := iofs.Stat(fsys, statPath)
 	if err != nil {
 		return ""
 	}
 	if info.IsDir() {
 		index := path.Join(rel, "index.html")
-		return staticRelative(index)
+		if isStaticFile(fsys, index) {
+			return staticRelative(index)
+		}
+		return ""
 	}
 	return rel
 }

@@ -24,10 +24,11 @@ import (
 
 func TestNewService(t *testing.T) {
 	root := t.TempDir()
-	realPath := filepath.Join(root, "buckets", "tb")
-	realPath2 := filepath.Join(root, "buckets", "tb1")
-	realBackupPath := filepath.Join(root, "buckets", "btb")
-	target := filepath.Join(root, "new-target")
+	bucketsRoot := t.TempDir()
+	realPath := filepath.Join(bucketsRoot, "tb")
+	realPath2 := filepath.Join(bucketsRoot, "tb1")
+	realBackupPath := filepath.Join(bucketsRoot, "btb")
+	target := filepath.Join(bucketsRoot, "new-target")
 	for _, dir := range []string{realPath, realPath2, realBackupPath} {
 		require.NoError(t, os.MkdirAll(dir, 0o755))
 	}
@@ -110,7 +111,7 @@ func TestNewService(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(bucket.Location, "sample.txt"), []byte("moved source"), 0o600))
 	require.NoError(t, api.UpdateBucket(bucket))
 	checkMirror("moved source")
-	bucket.Location = filepath.Join(root, "offline", "source")
+	bucket.Location = filepath.Join(bucketsRoot, "offline", "source")
 	require.NoError(t, api.UpdateBucket(bucket))
 	checkMirror("moved source")
 	require.NoDirExists(t, bucket.Location)
