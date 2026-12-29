@@ -4,19 +4,28 @@ import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Dialog } from "@/components/workspace";
 import { useTranslation } from "@/i18n/provider";
-import { libraryQuery, mergeArtists, type Track } from "./api";
+import { invalidateMusicQueries, mergeArtists, type Track } from "./api";
 
 type Props = {
   artist: string;
-  tracks: Track[];
+  tracks?: Track[];
+  albumCount?: number;
+  trackCount?: number;
   close: (message?: string, nextArtist?: string) => void;
 };
 
-export function ArtistRenameDialog({ artist, tracks, close }: Props) {
+export function ArtistRenameDialog({
+  artist,
+  tracks,
+  albumCount: albumCountProp,
+  trackCount: trackCountProp,
+  close,
+}: Props) {
   const tr = useTranslation();
   const client = useQueryClient();
   const [name, setName] = useState(artist);
-  const albumCount = new Set(tracks.map((track) => track.group)).size;
+  const albumCount = albumCountProp ?? new Set((tracks ?? []).map((track) => track.group)).size;
+  const trackCount = trackCountProp ?? (tracks?.length ?? 0);
   const nextName = name.trim();
   const unchanged = nextName === artist.trim();
 
@@ -29,7 +38,7 @@ export function ArtistRenameDialog({ artist, tracks, close }: Props) {
       }),
     onSuccess: async (result) => {
       await Promise.all([
-        client.invalidateQueries({ queryKey: libraryQuery.queryKey }),
+        invalidateMusicQueries(client),
         client.invalidateQueries({ queryKey: ["music", "artist-aliases"] }),
         client.invalidateQueries({ queryKey: ["music", "artist-suggestions"] }),
       ]);
@@ -70,7 +79,7 @@ export function ArtistRenameDialog({ artist, tracks, close }: Props) {
             {tr(
               "将批量更新该艺术家的 {0} 张专辑、{1} 首歌曲的专辑艺术家信息。",
               albumCount,
-              tracks.length,
+              trackCount,
             )}
           </small>
         </div>

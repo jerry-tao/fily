@@ -14,7 +14,6 @@ import (
 	"path"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -477,34 +476,14 @@ func (s *Service) Library(ctx context.Context) (Library, error) {
 			}
 		}
 	}
-	rows, err := s.store.Indexed(ctx)
+	rows, err := s.store.PublishedTracks(ctx)
 	if err != nil {
 		return out, err
 	}
+	out.Tracks = make([]Track, 0, len(rows))
 	for _, row := range rows {
-		var tracks []Track
-		if err := json.Unmarshal(row.Tracks, &tracks); err != nil {
-			return out, err
-		}
-		for _, t := range tracks {
-			t.Bucket = row.Bucket
-			t.Offline = reports[row.BucketID].offline
-			out.Tracks = append(out.Tracks, t)
-		}
+		out.Tracks = append(out.Tracks, trackFromRow(row, reports[row.BucketID].offline))
 	}
-	sort.SliceStable(out.Tracks, func(i, j int) bool {
-		a, b := out.Tracks[i], out.Tracks[j]
-		if a.Group != b.Group {
-			return a.Group < b.Group
-		}
-		if a.Disc != b.Disc {
-			return a.Disc < b.Disc
-		}
-		if a.Number != b.Number {
-			return a.Number < b.Number
-		}
-		return a.Path < b.Path
-	})
 	if aliases, aErr := s.store.ListArtistAliases(ctx); aErr == nil && len(aliases) > 0 {
 		out.ArtistAliases = aliases
 		aliasMap := buildAliasMap(aliases)

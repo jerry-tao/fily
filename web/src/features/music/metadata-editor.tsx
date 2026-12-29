@@ -9,6 +9,7 @@ import {
   applyMetadata,
   coverUrl,
   trackTitle,
+  invalidateMusicQueries,
   libraryQuery,
   previewMetadata,
   saveAlbumCover,
@@ -368,7 +369,7 @@ export function MetadataEditor({ items, album, close }: Props) {
           url: coverDataUrl ? undefined : coverUrlInput.trim(),
         });
       }
-      void client.invalidateQueries({ queryKey: libraryQuery.queryKey });
+      void invalidateMusicQueries(client);
       if (allTextOk) {
         close(savedCount || "已更新专辑信息。", nextGroup);
       }

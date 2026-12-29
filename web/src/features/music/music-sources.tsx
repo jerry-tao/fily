@@ -6,7 +6,7 @@ import { RotateCw } from "lucide-react";
 import { tasksQuery } from "@/features/dashboard/tasks";
 import { BucketSources } from "@/features/settings/bucket-sources";
 import { fetchResponse } from "@/lib/api-client";
-import { libraryQuery, setSource, sourcesQuery } from "./api";
+import { invalidateMusicQueries, setSource, sourcesQuery } from "./api";
 
 export function MusicSources() {
   const tr = useTranslation();
@@ -22,7 +22,7 @@ export function MusicSources() {
     select: (tasks) => tasks.find((task) => task.name === "indexMusic"),
   });
   const refresh = () => Promise.all([
-    client.invalidateQueries({ queryKey: libraryQuery.queryKey }),
+    invalidateMusicQueries(client),
     client.invalidateQueries({ queryKey: tasksQuery.queryKey }),
   ]);
   const scan = useMutation({

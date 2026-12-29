@@ -6,7 +6,7 @@ import { Dialog, Loading } from "@/components/workspace";
 import { useTranslation } from "@/i18n/provider";
 import {
   fetchTrackLyrics,
-  libraryQuery,
+  invalidateMusicQueries,
   trackTitle,
   type LyricsFetchResult,
   type Track,
@@ -35,7 +35,7 @@ export function LyricsDialog({ track, close }: Props) {
     mutationFn: fetchTrackLyrics,
     retry: false,
     onSuccess: () => {
-      void client.invalidateQueries({ queryKey: libraryQuery.queryKey });
+      void invalidateMusicQueries(client);
       close("已保存歌词文件。");
     },
   });

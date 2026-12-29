@@ -113,6 +113,69 @@ func NewMusicAPI(s *music.Service, store *db.MusicStore) http.Handler {
 		out, err := s.Library(r.Context())
 		musicResponse(w, out, err)
 	}).Methods("GET")
+	router.HandleFunc("/summary", func(w http.ResponseWriter, r *http.Request) {
+		out, err := s.LibrarySummary(r.Context())
+		musicResponse(w, out, err)
+	}).Methods("GET")
+	parseCatalogQuery := func(r *http.Request) music.CatalogQuery {
+		q := r.URL.Query()
+		limit, _ := strconv.Atoi(q.Get("limit"))
+		offset, _ := strconv.Atoi(q.Get("offset"))
+		return music.CatalogQuery{
+			Query:       q.Get("q"),
+			Sort:        q.Get("sort"),
+			Genre:       q.Get("genre"),
+			Year:        q.Get("year"),
+			Bucket:      q.Get("bucket"),
+			Cover:       q.Get("cover"),
+			Group:       q.Get("group"),
+			Dir:         q.Get("dir"),
+			ReviewOnly:  q.Get("review") == "1" || q.Get("review") == "true",
+			TrackArtist: q.Get("trackArtist") == "1" || q.Get("trackArtist") == "true",
+			Original:    q.Get("original") == "1" || q.Get("original") == "true",
+			Limit:       limit,
+			Offset:      offset,
+		}
+	}
+	router.HandleFunc("/albums", func(w http.ResponseWriter, r *http.Request) {
+		out, err := s.AlbumsPage(r.Context(), parseCatalogQuery(r))
+		musicResponse(w, out, err)
+	}).Methods("GET")
+	router.HandleFunc("/artists", func(w http.ResponseWriter, r *http.Request) {
+		out, err := s.ArtistsPage(r.Context(), parseCatalogQuery(r))
+		musicResponse(w, out, err)
+	}).Methods("GET")
+	router.HandleFunc("/artists/detail", func(w http.ResponseWriter, r *http.Request) {
+		name := r.URL.Query().Get("name")
+		if name == "" {
+			ErrorResponse(ErrInvalidParam, w)
+			return
+		}
+		out, err := s.ArtistDetail(r.Context(), name, parseCatalogQuery(r))
+		musicResponse(w, out, err)
+	}).Methods("GET")
+	router.HandleFunc("/tracks", func(w http.ResponseWriter, r *http.Request) {
+		out, err := s.TracksPage(r.Context(), parseCatalogQuery(r))
+		musicResponse(w, out, err)
+	}).Methods("GET")
+	router.HandleFunc("/tracks/lookup", func(w http.ResponseWriter, r *http.Request) {
+		var input struct {
+			IDs []string `json:"ids"`
+		}
+		if !musicBody(w, r, &input) {
+			return
+		}
+		if len(input.IDs) > 2000 {
+			ErrorResponse(ErrInvalidParam, w)
+			return
+		}
+		tracks, err := s.TracksByIDs(r.Context(), input.IDs)
+		musicResponse(w, map[string]any{"tracks": tracks}, err)
+	}).Methods("POST")
+	router.HandleFunc("/folders", func(w http.ResponseWriter, r *http.Request) {
+		items, err := s.Folders(r.Context())
+		musicResponse(w, map[string]any{"items": items}, err)
+	}).Methods("GET")
 	sources := func(w http.ResponseWriter, r *http.Request) {
 		out, err := store.Sources()
 		musicResponse(w, out, err)

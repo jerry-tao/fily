@@ -142,10 +142,25 @@ func (s *MusicStore) Record(id int) (MusicRecord, error) {
 	return rec, err
 }
 func (s *MusicStore) Index(f *File, version string, data []byte) error {
-	_, err := s.db.Exec(`INSERT INTO music_index(file_id,version,metadata)
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	res, err := tx.Exec(`INSERT INTO music_index(file_id,version,metadata)
  SELECT id,?,? FROM files WHERE id=? AND bucket_id=? AND path=?
  ON CONFLICT(file_id) DO UPDATE SET version=excluded.version,metadata=excluded.metadata`, version, data, f.ID, f.BucketID, f.Path)
-	return err
+	if err != nil {
+		return err
+	}
+	if n, e := res.RowsAffected(); e != nil {
+		return e
+	} else if n > 0 {
+		if err := syncMusicTracksTx(tx, f, data); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 type MusicCollection struct {
@@ -270,6 +285,9 @@ func (s *MusicStore) Edited(nfoFile, sourceFile, audio *File, stamp string, data
 	}
 	if n, e := res.RowsAffected(); e != nil || n != 1 {
 		return sql.ErrNoRows
+	}
+	if err := syncMusicTracksTx(tx, audio, data); err != nil {
+		return err
 	}
 	return tx.Commit()
 }

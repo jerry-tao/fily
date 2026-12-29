@@ -84,6 +84,204 @@ export type Library = {
   scanning: boolean;
   warnings: string[];
 };
+
+export type MusicSummary = {
+  sources: Source[];
+  scanning: boolean;
+  warnings: string[];
+  totalTracks: number;
+  totalAlbums: number;
+  genres: string[];
+  years: string[];
+  buckets: string[];
+  artistAliases?: ArtistAlias[];
+};
+
+export type AlbumCard = {
+  group: string;
+  title: string;
+  album: string;
+  artist: string;
+  rawArtist?: string;
+  year?: string;
+  bucket: string;
+  samplePath: string;
+  trackCount: number;
+  coverFileId: number;
+  hasCover: boolean;
+  hasMissingAlbum?: boolean;
+  hasMissingArtist?: boolean;
+  offline?: boolean;
+};
+
+export type AlbumPage = {
+  items: AlbumCard[];
+  total: number;
+  offset: number;
+  limit: number;
+  more: boolean;
+};
+
+export type ArtistCard = {
+  key: string;
+  name: string;
+  mbid?: string;
+  albumCount: number;
+  trackCount: number;
+  coverFileId: number;
+  hasCover: boolean;
+  offline?: boolean;
+};
+
+export type ArtistPage = {
+  items: ArtistCard[];
+  total: number;
+  offset: number;
+  limit: number;
+  more: boolean;
+};
+
+export type ArtistDetail = {
+  key: string;
+  name: string;
+  mbid?: string;
+  albums: AlbumCard[];
+  tracks: Track[];
+};
+
+export type TrackPage = {
+  items: Track[];
+  total: number;
+  offset: number;
+  limit: number;
+  more: boolean;
+};
+
+export type FolderEntry = {
+  key: string;
+  bucket: string;
+  dir: string;
+  trackCount: number;
+  coverFileId: number;
+  hasCover: boolean;
+  offline?: boolean;
+};
+
+export type CatalogParams = {
+  q?: string;
+  sort?: string;
+  genre?: string;
+  year?: string;
+  bucket?: string;
+  cover?: string;
+  group?: string;
+  dir?: string;
+  review?: boolean;
+  trackArtist?: boolean;
+  original?: boolean;
+  limit?: number;
+  offset?: number;
+};
+
+function catalogSearchParams(p: CatalogParams): string {
+  const qs = new URLSearchParams();
+  if (p.q?.trim()) qs.set("q", p.q.trim());
+  if (p.sort) qs.set("sort", p.sort);
+  if (p.genre) qs.set("genre", p.genre);
+  if (p.year) qs.set("year", p.year);
+  if (p.bucket) qs.set("bucket", p.bucket);
+  if (p.cover) qs.set("cover", p.cover);
+  if (p.group) qs.set("group", p.group);
+  if (p.dir) qs.set("dir", p.dir);
+  if (p.review) qs.set("review", "1");
+  if (p.trackArtist) qs.set("trackArtist", "1");
+  if (p.original) qs.set("original", "1");
+  if (p.limit !== undefined) qs.set("limit", String(p.limit));
+  if (p.offset !== undefined) qs.set("offset", String(p.offset));
+  const str = qs.toString();
+  return str ? "?" + str : "";
+}
+
+export const musicSummaryQuery = queryOptions({
+  queryKey: ["music", "summary"],
+  queryFn: ({ signal }) => request<MusicSummary>("/api/music/summary", { signal }),
+  staleTime: 10_000,
+  refetchInterval: ({ state }) => (state.data?.scanning ? 3000 : false),
+});
+
+export function albumsPageQuery(params: CatalogParams) {
+  return queryOptions({
+    queryKey: ["music", "albums", params],
+    queryFn: ({ signal }) =>
+      request<AlbumPage>("/api/music/albums" + catalogSearchParams(params), { signal }),
+    staleTime: 10_000,
+  });
+}
+
+export function artistsPageQuery(params: CatalogParams) {
+  return queryOptions({
+    queryKey: ["music", "artists", params],
+    queryFn: ({ signal }) =>
+      request<ArtistPage>("/api/music/artists" + catalogSearchParams(params), { signal }),
+    staleTime: 10_000,
+  });
+}
+
+export function artistDetailQuery(name: string, params: Omit<CatalogParams, "limit" | "offset"> = {}) {
+  const qs = new URLSearchParams();
+  qs.set("name", name);
+  if (params.genre) qs.set("genre", params.genre);
+  if (params.year) qs.set("year", params.year);
+  if (params.bucket) qs.set("bucket", params.bucket);
+  if (params.cover) qs.set("cover", params.cover);
+  if (params.trackArtist) qs.set("trackArtist", "1");
+  if (params.original) qs.set("original", "1");
+  return queryOptions({
+    queryKey: ["music", "artist-detail", name, params],
+    queryFn: ({ signal }) =>
+      request<ArtistDetail>("/api/music/artists/detail?" + qs.toString(), { signal }),
+    staleTime: 10_000,
+  });
+}
+
+export function tracksPageQuery(params: CatalogParams) {
+  return queryOptions({
+    queryKey: ["music", "tracks", params],
+    queryFn: ({ signal }) =>
+      request<TrackPage>("/api/music/tracks" + catalogSearchParams(params), { signal }),
+    staleTime: 10_000,
+  });
+}
+
+export function fetchTracksPage(params: CatalogParams, signal?: AbortSignal) {
+  return request<TrackPage>("/api/music/tracks" + catalogSearchParams(params), { signal });
+}
+
+export function lookupTracksByIds(ids: string[], signal?: AbortSignal) {
+  return request<{ tracks: Track[] }>(
+    "/api/music/tracks/lookup",
+    { ...jsonBody("POST", { ids }), signal },
+  );
+}
+
+export const musicFoldersQuery = queryOptions({
+  queryKey: ["music", "folders"],
+  queryFn: ({ signal }) =>
+    request<{ items: FolderEntry[] }>("/api/music/folders", { signal }),
+  staleTime: 10_000,
+});
+
+export function invalidateMusicQueries(client: ReturnType<typeof useQueryClient>) {
+  return Promise.all([
+    client.invalidateQueries({ queryKey: ["music-library"] }),
+    client.invalidateQueries({ queryKey: ["music", "summary"] }),
+    client.invalidateQueries({ queryKey: ["music", "albums"] }),
+    client.invalidateQueries({ queryKey: ["music", "artists"] }),
+    client.invalidateQueries({ queryKey: ["music", "artist-detail"] }),
+    client.invalidateQueries({ queryKey: ["music", "tracks"] }),
+    client.invalidateQueries({ queryKey: ["music", "folders"] }),
+  ]);
+}
 export type Spec = {
   codec: string;
   rate: number;

@@ -9,24 +9,23 @@ import { useTranslation } from "@/i18n/provider";
 import {
   artistAliasesQuery,
   artistMergeSuggestionsQuery,
+  artistsPageQuery,
   enrichArtistsMusicBrainz,
+  invalidateMusicQueries,
   isVariousArtists,
   mergeArtists,
-  splitAlbumArtists,
   unmergeArtist,
   type ArtistMergeSuggestion,
   type ArtistStat,
-  type Track,
 } from "./api";
 
 type Tab = "suggestions" | "manual" | "rules";
 
 type Props = {
-  tracks: Track[];
   close: () => void;
 };
 
-export function ArtistMergeDialog({ tracks, close }: Props) {
+export function ArtistMergeDialog({ close }: Props) {
   const tr = useTranslation();
   const client = useQueryClient();
   const [tab, setTab] = useState<Tab>("suggestions");
@@ -42,7 +41,7 @@ export function ArtistMergeDialog({ tracks, close }: Props) {
 
   const invalidate = async () => {
     await Promise.all([
-      client.invalidateQueries({ queryKey: ["music-library"] }),
+      invalidateMusicQueries(client),
       client.invalidateQueries({ queryKey: ["music", "artist-aliases"] }),
       client.invalidateQueries({ queryKey: ["music", "artist-suggestions"] }),
     ]);
@@ -116,31 +115,26 @@ export function ArtistMergeDialog({ tracks, close }: Props) {
     enrichMutation.isPending ||
     unmergeMutation.isPending;
 
-  const allArtists = useMemo<ArtistStat[]>(() => {
-    const map = new Map<string, { tracks: number; albums: Set<string> }>();
-    for (const t of tracks) {
-      const names = t.albumArtist ? splitAlbumArtists(t.albumArtist) : [t.artist.trim()];
-      for (const name of names) {
-        if (!name || isVariousArtists(name)) continue;
-        let st = map.get(name);
-        if (!st) {
-          st = { tracks: 0, albums: new Set() };
-          map.set(name, st);
-        }
-        st.tracks++;
-        if (t.group) st.albums.add(t.group);
-      }
-    }
-    return Array.from(map.entries())
-      .map(([name, st]) => ({ name, trackCount: st.tracks, albumCount: st.albums.size }))
-      .sort((a, b) => b.trackCount - a.trackCount || a.name.localeCompare(b.name));
-  }, [tracks]);
+  const manualArtistsQuery = useQuery({
+    ...artistsPageQuery({
+      q: manualSearch,
+      sort: "tracks_desc",
+      original: true,
+      limit: 200,
+      offset: 0,
+    }),
+    enabled: tab === "manual",
+  });
 
-  const filteredArtists = useMemo(() => {
-    const q = manualSearch.trim().toLocaleLowerCase();
-    if (!q) return allArtists;
-    return allArtists.filter((a) => a.name.toLocaleLowerCase().includes(q));
-  }, [allArtists, manualSearch]);
+  const filteredArtists = useMemo<ArtistStat[]>(() => {
+    return (manualArtistsQuery.data?.items ?? [])
+      .filter((a) => a.key !== "\0" && !isVariousArtists(a.name))
+      .map((a) => ({
+        name: a.name,
+        trackCount: a.trackCount,
+        albumCount: a.albumCount,
+      }));
+  }, [manualArtistsQuery.data]);
 
   const toggleArtist = (name: string) => {
     setSelectedNames((prev) => {
