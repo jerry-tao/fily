@@ -5,7 +5,7 @@ import (
 	"runtime/debug"
 )
 
-const Version = "0.1.5"
+const Version = "0.2.0"
 
 // The desktop packager sets Commit and overrides buildVersion for dev builds.
 var Commit string
