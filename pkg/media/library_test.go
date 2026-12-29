@@ -10,6 +10,7 @@ import (
 
 	"github.com/jerry-tao/fily/pkg/db"
 	"github.com/jerry-tao/fily/pkg/fs"
+	"github.com/jerry-tao/fily/pkg/scraper"
 	"github.com/stretchr/testify/require"
 )
 
@@ -24,8 +25,9 @@ func testService(t *testing.T) (*Service, db.Database) {
 	root := t.TempDir()
 	database, err := db.Initialize(root)
 	require.NoError(t, err)
-	s, err := New(root, database, nil)
+	s, err := New(root, database, nil, scraper.NewRegistry())
 	require.NoError(t, err)
+	s.SetAutoScrape(false, "zh-CN")
 	t.Cleanup(func() { require.NoError(t, s.Close()); require.NoError(t, database.Close()) })
 	return s, database
 }

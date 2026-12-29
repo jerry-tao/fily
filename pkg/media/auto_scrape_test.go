@@ -81,6 +81,7 @@ func TestAutoScrapeMatchedAmbiguousAndIncrementalSkip(t *testing.T) {
 	reg := scraper.NewRegistry()
 	require.NoError(t, reg.Register(provider))
 	s.SetScrapers(reg)
+	s.SetAutoScrape(true, "zh-CN")
 
 	root := filepath.Join(t.TempDir(), "movies")
 	// 1) High-confidence movie (exact title + year) -> auto-matched & NFO written.
